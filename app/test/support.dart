@@ -2,12 +2,12 @@ import 'dart:io';
 
 import 'package:fluent_ui/fluent_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:galley/agent/bridge.dart';
-import 'package:galley/app_settings.dart';
-import 'package:galley/engine.dart';
-import 'package:galley/session.dart';
-import 'package:galley/ui/shell.dart';
-import 'package:galley/ui/theme.dart';
+import 'package:palimpsest/agent/bridge.dart';
+import 'package:palimpsest/app_settings.dart';
+import 'package:palimpsest/engine.dart';
+import 'package:palimpsest/session.dart';
+import 'package:palimpsest/ui/shell.dart';
+import 'package:palimpsest/ui/theme.dart';
 import 'package:path/path.dart' as p;
 
 /// A file of testdata/, at the top of the repository.

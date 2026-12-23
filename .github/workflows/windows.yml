@@ -83,6 +83,6 @@ jobs:
       - uses: actions/upload-artifact@v7
         if: success()
         with:
-          name: galley-windows-x64
+          name: palimpsest-windows-x64
           path: app/build/windows/x64/runner/Release/
           retention-days: 14

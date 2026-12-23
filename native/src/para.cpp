@@ -6,7 +6,7 @@
 
 #include <algorithm>
 
-namespace galley {
+namespace palimpsest {
 
 namespace {
 
@@ -1176,4 +1176,4 @@ json typeText(Doc& doc, const json& request) {
   return described(std::move(result));
 }
 
-}  // namespace galley
+}  // namespace palimpsest

@@ -1,7 +1,7 @@
 import 'dart:async';
 
 import 'package:fluent_ui/fluent_ui.dart';
-import 'package:galley_core/galley_core.dart';
+import 'package:palimpsest_core/palimpsest_core.dart';
 import 'package:paper_clay/agent.dart';
 import 'package:paper_clay/lists.dart';
 import 'package:paper_clay/tokens.dart';

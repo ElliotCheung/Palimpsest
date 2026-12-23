@@ -120,7 +120,7 @@ class _StartPageState extends State<StartPage> {
                       ),
                       const SizedBox(height: 14),
                       Text(
-                        'Galley opens any PDF, also one with a password or a '
+                        'Palimpsest opens any PDF, also one with a password or a '
                         'form, and changes its text where it stands, so the '
                         'page keeps its layout.',
                         textAlign: TextAlign.center,

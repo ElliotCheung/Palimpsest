@@ -1,8 +1,8 @@
-// galley_native: the PDF engine behind Galley, as one small C interface.
+// palimpsest_native: the PDF engine behind Palimpsest, as one small C interface.
 //
-//   char* galley_call(const char* request)       JSON in, JSON out
-//   uint8_t* galley_render(const char* request, int32_t* width, int32_t* height)
-//   void galley_free(char*), void galley_free_pixels(uint8_t*)
+//   char* palimpsest_call(const char* request)       JSON in, JSON out
+//   uint8_t* palimpsest_render(const char* request, int32_t* width, int32_t* height)
+//   void palimpsest_free(char*), void palimpsest_free_pixels(uint8_t*)
 //
 // Every request names an "op". A reply is {"ok":true,...} or
 // {"ok":false,"code":"...","error":"..."}; the codes are stable, the messages
@@ -35,7 +35,7 @@
 // that; info says so in restricted, mayChange, mayCopy and mayPrint.
 //   version {}
 //
-// galley_render takes {doc, page, scale, clip?} and returns RGBA pixels, four
+// palimpsest_render takes {doc, page, scale, clip?} and returns RGBA pixels, four
 // bytes each, rows top to bottom; null on failure.
 #include "engine.h"
 
@@ -44,12 +44,12 @@
 #include <mutex>
 
 #ifdef _WIN32
-#define GALLEY_API extern "C" __declspec(dllexport)
+#define PALIMPSEST_API extern "C" __declspec(dllexport)
 #else
-#define GALLEY_API extern "C" __attribute__((visibility("default")))
+#define PALIMPSEST_API extern "C" __attribute__((visibility("default")))
 #endif
 
-namespace galley {
+namespace palimpsest {
 void setFontFolders(const std::vector<std::string>& folders);
 
 namespace {
@@ -65,7 +65,7 @@ char* reply(const json& value) {
 
 json dispatch(const json& request) {
   const std::string op = request.value("op", "");
-  if (op == "version") return {{"engine", "galley"}, {"mupdf", FZ_VERSION}};
+  if (op == "version") return {{"engine", "palimpsest"}, {"mupdf", FZ_VERSION}};
   if (op == "config") {
     std::vector<std::string> folders;
     if (request.contains("fontFolders") && request["fontFolders"].is_array())
@@ -126,10 +126,10 @@ json dispatch(const json& request) {
 }
 
 }  // namespace
-}  // namespace galley
+}  // namespace palimpsest
 
-GALLEY_API char* galley_call(const char* request) {
-  using namespace galley;
+PALIMPSEST_API char* palimpsest_call(const char* request) {
+  using namespace palimpsest;
   std::lock_guard<std::recursive_mutex> hold(g_lock);
   json answer;
   try {
@@ -149,8 +149,8 @@ GALLEY_API char* galley_call(const char* request) {
   return reply(answer);
 }
 
-GALLEY_API uint8_t* galley_render(const char* request, int32_t* width, int32_t* height) {
-  using namespace galley;
+PALIMPSEST_API uint8_t* palimpsest_render(const char* request, int32_t* width, int32_t* height) {
+  using namespace palimpsest;
   std::lock_guard<std::recursive_mutex> hold(g_lock);
   if (width) *width = 0;
   if (height) *height = 0;
@@ -168,5 +168,5 @@ GALLEY_API uint8_t* galley_render(const char* request, int32_t* width, int32_t* 
   }
 }
 
-GALLEY_API void galley_free(char* text) { std::free(text); }
-GALLEY_API void galley_free_pixels(uint8_t* pixels) { std::free(pixels); }
+PALIMPSEST_API void palimpsest_free(char* text) { std::free(text); }
+PALIMPSEST_API void palimpsest_free_pixels(uint8_t* pixels) { std::free(pixels); }

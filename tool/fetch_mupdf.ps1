@@ -1,7 +1,7 @@
 #Requires -Version 7.0
 # Fetches MuPDF 1.28.7 for Windows x64, prebuilt, into third_party/mupdf:
-#   bin/mupdfcpp64.dll   shipped beside galley.exe
-#   lib/mupdfcpp64.lib   linked by galley_native.dll
+#   bin/mupdfcpp64.dll   shipped beside palimpsest.exe
+#   lib/mupdfcpp64.lib   linked by palimpsest_native.dll
 #   include/             MuPDF's headers
 # It comes from the PyMuPDF 2.3 wheel on PyPI, which Artifex (MuPDF's maker)
 # publishes. The download is checked against the SHA-256 below and refused if

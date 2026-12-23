@@ -202,16 +202,16 @@ class _Activity extends StatelessWidget {
   }
 }
 
-/// The command an assistant host runs to reach this Galley.
+/// The command an assistant host runs to reach this Palimpsest.
 String assistantCommand(String key, {String? exe}) {
   final path = exe ?? Platform.resolvedExecutable;
-  return 'claude mcp add galley -- "$path" --mcp --key $key';
+  return 'claude mcp add palimpsest -- "$path" --mcp --key $key';
 }
 
 String assistantConfig(String key, {String? exe}) =>
     const JsonEncoder.withIndent('  ').convert({
       'mcpServers': {
-        'galley': {
+        'palimpsest': {
           'command': exe ?? Platform.resolvedExecutable,
           'args': ['--mcp', '--key', key],
         },
@@ -223,10 +223,10 @@ Future<void> setUpAssistant(BuildContext context, AppSettings settings) async {
   final name = await showTextPrompt(
     context,
     title: 'Set up an assistant',
-    label: 'Its name in Galley',
+    label: 'Its name in Palimpsest',
     initial: 'Claude Code',
     help:
-        'Galley makes a pairing key for it. With the key it connects without asking; '
+        'Palimpsest makes a pairing key for it. With the key it connects without asking; '
         'you can forget it here at any time.',
   );
   final clean = name?.trim() ?? '';
@@ -252,7 +252,7 @@ Future<void> setUpAssistant(BuildContext context, AppSettings settings) async {
           _CopyBox(assistantConfig(key)),
           const SizedBox(height: 12),
           Text(
-            'The key is shown only now. Galley must be open for the assistant to connect, '
+            'The key is shown only now. Palimpsest must be open for the assistant to connect, '
             'and it works on the file open in the window.',
             style: context.caption,
           ),
@@ -346,7 +346,7 @@ class AssistantSettings extends StatelessWidget {
               description: switch (b.state) {
                 AgentState.attached =>
                   b.remembered
-                      ? 'Set up in Galley.'
+                      ? 'Set up in Palimpsest.'
                       : 'Allowed for this session.',
                 AgentState.waiting =>
                   'Allow or decline it at the top of the window.',

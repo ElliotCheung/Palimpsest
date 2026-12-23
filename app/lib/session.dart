@@ -1,7 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/foundation.dart';
-import 'package:galley_core/galley_core.dart';
+import 'package:palimpsest_core/palimpsest_core.dart';
 import 'package:path/path.dart' as p;
 
 import 'engine.dart';
@@ -1080,7 +1080,7 @@ class DocSession extends ChangeNotifier {
             by: s.by,
           );
         default:
-          return stale('Galley does not know this kind of change.');
+          return stale('Palimpsest does not know this kind of change.');
       }
       s.state = SuggestionState.accepted;
       _changed();

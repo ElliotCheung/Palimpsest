@@ -1,5 +1,5 @@
-name: galley
-description: Galley, a PDF viewer and editor for Windows that changes text where it stands and keeps the page as it was.
+name: palimpsest
+description: Palimpsest, a PDF viewer and editor for Windows that changes text where it stands and keeps the page as it was.
 publish_to: none
 version: 0.2.0+2
 environment:
@@ -8,7 +8,7 @@ environment:
 dependencies:
   flutter:
     sdk: flutter
-  galley_core:
+  palimpsest_core:
     path: ../core
   crypto: ^3.0.7
   path: ^1.9.1

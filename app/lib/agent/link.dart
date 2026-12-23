@@ -1,7 +1,7 @@
-/// The `galley.exe --mcp` helper's side of the connection: it finds the open
-/// Galley windows (each answers a small pipe with who it is: document, build,
+/// The `palimpsest.exe --mcp` helper's side of the connection: it finds the open
+/// Palimpsest windows (each answers a small pipe with who it is: document, build,
 /// Windows session, which helper holds it), attaches to the one the
-/// assistant chose, follows it when Galley restarts, and lets go of it when
+/// assistant chose, follows it when Palimpsest restarts, and lets go of it when
 /// the assistant has been idle. Nothing here lists processes or reads
 /// command lines, and the pairing key never appears in what it reports.
 ///
@@ -38,7 +38,7 @@ class AgentLink {
   /// The next call attaches again.
   final Duration idleAfter;
 
-  /// How long to wait for Galley to come back after its window closed.
+  /// How long to wait for Palimpsest to come back after its window closed.
   final Duration followFor;
   final Future<void> Function(Duration) pause;
 
@@ -55,7 +55,7 @@ class AgentLink {
   Map<String, dynamic>? _window;
   bool _open = false;
 
-  /// The assistant's galley_connect arguments, replayed to attach again.
+  /// The assistant's palimpsest_connect arguments, replayed to attach again.
   Map<String, dynamic>? _connect;
 
   /// The document the assistant last saw ([_seen] once it has seen one).
@@ -83,7 +83,7 @@ class AgentLink {
     Map<String, dynamic> arguments, {
     bool background = false,
   }) async {
-    if (tool == 'galley_windows') return _windowsTool();
+    if (tool == 'palimpsest_windows') return _windowsTool();
     if (background) {
       if (!_open || _window == null) throw StateError('Not connected.');
       final outcome = await _once(tool, arguments);
@@ -105,10 +105,10 @@ class AgentLink {
     String tool,
     Map<String, dynamic> arguments,
   ) async {
-    if (tool == 'galley_connect') return _connectTool(arguments);
+    if (tool == 'palimpsest_connect') return _connectTool(arguments);
     if (_connect == null || _window == null) {
       throw StateError(
-        'Not connected: call galley_connect first. galley_windows lists the open Galley windows.',
+        'Not connected: call palimpsest_connect first. palimpsest_windows lists the open Palimpsest windows.',
       );
     }
     if (!_open) await _attachAgain();
@@ -116,7 +116,7 @@ class AgentLink {
     var outcome = await _once(tool, arguments);
     if (outcome.failed case final failed?) {
       final reason = failed['reason'];
-      // The window closed before it got the request (Galley restarted), or a
+      // The window closed before it got the request (Palimpsest restarted), or a
       // read was cut off: anything the window never received, and any read,
       // is safe to send again once. A change that may have arrived is not.
       if (reason == 'gone') {
@@ -229,9 +229,9 @@ class AgentLink {
       'you': _you(),
       'windows': [for (final w in all) _summary(w)],
       'notice': all.isEmpty
-          ? 'No Galley window is open, or assistant connections are off in Settings > Assistants.'
-          : 'Pass a window id or part of a document title to galley_connect as window to choose one. '
-                'A window held by another helper is not yours to free: ask the person, and never end Galley processes yourself.',
+          ? 'No Palimpsest window is open, or assistant connections are off in Settings > Assistants.'
+          : 'Pass a window id or part of a document title to palimpsest_connect as window to choose one. '
+                'A window held by another helper is not yours to free: ask the person, and never end Palimpsest processes yourself.',
     };
   }
 
@@ -243,21 +243,21 @@ class AgentLink {
     final String notice;
     if (all.isEmpty) {
       throw StateError(
-        'Galley is not open, or assistant connections are off in Galley\'s Settings > Assistants.',
+        'Palimpsest is not open, or assistant connections are off in Palimpsest\'s Settings > Assistants.',
       );
     } else if (selector != null && pool.isEmpty) {
-      notice = 'No open Galley window matches "$selector".';
+      notice = 'No open Palimpsest window matches "$selector".';
     } else if (pool.isEmpty) {
       notice =
-          'No Galley window of this build (${_self?['build'] ?? 'this copy'}) is open; '
+          'No Palimpsest window of this build (${_self?['build'] ?? 'this copy'}) is open; '
           'the open ones are other builds. Choose one only if the person wants that build.';
     } else {
-      notice = 'Several Galley windows are open.';
+      notice = 'Several Palimpsest windows are open.';
     }
     return {
       'status': 'choose_window',
       'notice':
-          '$notice Call galley_connect again with window set to the id or part of the document title of the one to use, or ask the person which.',
+          '$notice Call palimpsest_connect again with window set to the id or part of the document title of the one to use, or ask the person which.',
       'windows': [for (final w in pool.isEmpty ? all : pool) _summary(w)],
     };
   }
@@ -290,18 +290,18 @@ class AgentLink {
       _seen = false;
     }
     _window = target;
-    final outcome = await _once('galley_connect', forward);
+    final outcome = await _once('palimpsest_connect', forward);
     if (outcome.failed case final failed?) {
       throw StateError(_withNotices(failed['error'] as String));
     }
-    final result = _result('galley_connect', outcome.response!);
+    final result = _result('palimpsest_connect', outcome.response!);
     _connect = forward;
     return {...result, 'window': _summary(target)};
   }
 
   /// Attaches to the same window again, after the helper let go of it.
   Future<void> _attachAgain() async {
-    final outcome = await _once('galley_connect', _connect!);
+    final outcome = await _once('palimpsest_connect', _connect!);
     if (outcome.failed case final failed?) {
       if (failed['reason'] == 'gone') return _follow();
       throw StateError(_withNotices(failed['error'] as String));
@@ -309,7 +309,7 @@ class AgentLink {
     _attached(outcome.response!, again: true);
   }
 
-  /// The window closed: find the one Galley opened in its place (the same
+  /// The window closed: find the one Palimpsest opened in its place (the same
   /// build), attach to it and say so.
   Future<void> _follow() async {
     final old = _window!;
@@ -324,9 +324,9 @@ class AgentLink {
       if (fresh.length > 1) {
         throw StateError(
           _withNotices(
-            'The Galley window ${old['id']} closed, and several Galley windows are open now: '
+            'The Palimpsest window ${old['id']} closed, and several Palimpsest windows are open now: '
             '${fresh.map(_describe).join('; ')}. Nothing was sent. '
-            'Call galley_connect with window set to the id or document title of the one to use.',
+            'Call palimpsest_connect with window set to the id or document title of the one to use.',
           ),
         );
       }
@@ -337,19 +337,19 @@ class AgentLink {
       if (DateTime.now().isAfter(end)) {
         throw StateError(
           _withNotices(
-            'The Galley window ${old['id']}${_documentTitle == null ? '' : ' ("$_documentTitle")'} closed and no other opened. '
-            'Nothing was sent. galley_windows lists what is open; ask the person before choosing another build.',
+            'The Palimpsest window ${old['id']}${_documentTitle == null ? '' : ' ("$_documentTitle")'} closed and no other opened. '
+            'Nothing was sent. palimpsest_windows lists what is open; ask the person before choosing another build.',
           ),
         );
       }
       await pause(const Duration(milliseconds: 500));
     }
-    final outcome = await _once('galley_connect', _connect!);
+    final outcome = await _once('palimpsest_connect', _connect!);
     if (outcome.failed case final failed?) {
       throw StateError(_withNotices(failed['error'] as String));
     }
     _notices.add(
-      'Galley restarted: now connected to window ${_describe(_window!)}.',
+      'Palimpsest restarted: now connected to window ${_describe(_window!)}.',
     );
     _attached(outcome.response!, again: true);
   }
@@ -361,7 +361,7 @@ class AgentLink {
     final result = (response['result'] as Map).cast<String, dynamic>();
     if (result['status'] == 'awaiting_approval') {
       _notices.add(
-        'The person has to allow you again in that window; call galley_wait to learn when.',
+        'The person has to allow you again in that window; call palimpsest_wait to learn when.',
       );
     }
     // A replayed connect does not show the assistant the document, so it does
@@ -426,8 +426,8 @@ class AgentLink {
     if (_seen && id != _document) {
       _notices.add(
         id == null
-            ? 'No document is open in Galley now${_documentTitle == null ? '' : ' (it had "$_documentTitle")'}.'
-            : 'Galley now has "$title" open${_documentTitle == null ? '' : ', not "$_documentTitle"'}.',
+            ? 'No document is open in Palimpsest now${_documentTitle == null ? '' : ' (it had "$_documentTitle")'}.'
+            : 'Palimpsest now has "$title" open${_documentTitle == null ? '' : ', not "$_documentTitle"'}.',
       );
     }
     _seen = true;
@@ -455,7 +455,7 @@ class AgentLink {
     final result = (response['result'] as Map).cast<String, dynamic>();
     return {
       ...result,
-      if (tool == 'galley_status')
+      if (tool == 'palimpsest_status')
         'connection': {
           'window': ?(_window == null ? null : _summary(_window!)),
           'you': _you(),

@@ -2,7 +2,7 @@ import 'dart:async';
 
 import 'package:fluent_ui/fluent_ui.dart';
 import 'package:flutter/services.dart';
-import 'package:galley_core/galley_core.dart';
+import 'package:palimpsest_core/palimpsest_core.dart';
 import 'package:paper_clay/tokens.dart';
 
 import '../session.dart';
@@ -481,7 +481,7 @@ class _LockedState extends State<_Locked> {
             ),
             const SizedBox(height: 8),
             Text(
-              'Type its password to open ${widget.session.name}. Galley uses '
+              'Type its password to open ${widget.session.name}. Palimpsest uses '
               'it for this file only and does not keep it.',
               textAlign: TextAlign.center,
               style: context.bodySecondary,
@@ -818,10 +818,10 @@ class _LineEditorState extends State<_LineEditor> {
     'a drawn (Type 3) font' =>
       'It is set in a drawn (Type 3) font, which has shapes but no letters to type with.',
     'vertical writing' =>
-      'It is written from top to bottom, which Galley cannot change yet.',
+      'It is written from top to bottom, which Palimpsest cannot change yet.',
     final w? when w.startsWith('hidden text') =>
       'It is the hidden text layer of a scan: the letters you see are a picture.',
-    _ => 'Galley cannot tell what font it is set in.',
+    _ => 'Palimpsest cannot tell what font it is set in.',
   };
 }
 

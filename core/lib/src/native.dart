@@ -1,4 +1,4 @@
-/// FFI binding to galley_native (native/src/api.cpp): the PDF engine, the
+/// FFI binding to palimpsest_native (native/src/api.cpp): the PDF engine, the
 /// Windows file dialogs and the local assistant connection. One JSON request
 /// in, one JSON reply out; page pictures come back as raw pixels.
 library;
@@ -41,37 +41,37 @@ class PagePixels {
   const PagePixels(this.width, this.height, this.rgba);
 }
 
-class GalleyNative {
+class PalimpsestNative {
   final DynamicLibrary _lib;
   late final _callFn = _lib.lookupFunction<_JsonCallC, _JsonCallC>(
-    'galley_call',
+    'palimpsest_call',
   );
   late final _renderFn = _lib.lookupFunction<_RenderC, _RenderC>(
-    'galley_render',
+    'palimpsest_render',
   );
-  late final _free = _lib.lookupFunction<_FreeC, _FreeDart>('galley_free');
+  late final _free = _lib.lookupFunction<_FreeC, _FreeDart>('palimpsest_free');
   late final _freePixels = _lib.lookupFunction<_FreePixelsC, _FreePixelsDart>(
-    'galley_free_pixels',
+    'palimpsest_free_pixels',
   );
   final _named = <String, Pointer<Utf8> Function(Pointer<Utf8>)>{};
 
-  GalleyNative._(this._lib);
+  PalimpsestNative._(this._lib);
 
-  static GalleyNative? _instance;
+  static PalimpsestNative? _instance;
 
   static String get _fileName => Platform.isWindows
-      ? 'galley_native.dll'
+      ? 'palimpsest_native.dll'
       : Platform.isMacOS
-      ? 'libgalley_native.dylib'
-      : 'libgalley_native.so';
+      ? 'libpalimpsest_native.dylib'
+      : 'libpalimpsest_native.so';
 
-  /// Loads the library from GALLEY_NATIVE, beside the executable, or the
+  /// Loads the library from PALIMPSEST_NATIVE, beside the executable, or the
   /// repo's build output. Throws with the places it looked.
-  static GalleyNative load() {
+  static PalimpsestNative load() {
     if (_instance != null) return _instance!;
     final name = _fileName;
     final candidates = <String>[
-      ?Platform.environment['GALLEY_NATIVE'],
+      ?Platform.environment['PALIMPSEST_NATIVE'],
       p.join(p.dirname(Platform.resolvedExecutable), name),
     ];
     // Development: walk up from the script and from here to the repo's
@@ -97,10 +97,10 @@ class GalleyNative {
         final mupdf = p.join(p.dirname(c), 'mupdfcpp64.dll');
         if (File(mupdf).existsSync()) DynamicLibrary.open(mupdf);
       }
-      return _instance = GalleyNative._(DynamicLibrary.open(c));
+      return _instance = PalimpsestNative._(DynamicLibrary.open(c));
     }
     throw StateError(
-      '$name not found (run tool/build_native.ps1, or set GALLEY_NATIVE). Looked in:\n  ${candidates.join('\n  ')}',
+      '$name not found (run tool/build_native.ps1, or set PALIMPSEST_NATIVE). Looked in:\n  ${candidates.join('\n  ')}',
     );
   }
 
@@ -189,7 +189,7 @@ class GalleyNative {
   /// The local assistant connection (native/src/agent_pipe.cpp, Windows
   /// only). The app calls start, describe, poll, reply and stop, and wait
   /// (which blocks until a request arrives) on an isolate of its own;
-  /// `galley.exe --mcp` calls windows, exchange and disconnect. Throws
+  /// `palimpsest.exe --mcp` calls windows, exchange and disconnect. Throws
   /// [StateError] with the transport's message.
   Map<String, dynamic> agent(
     String call, [
@@ -207,7 +207,7 @@ class GalleyNative {
       'disconnect',
     };
     if (!calls.contains(call)) throw ArgumentError.value(call, 'call');
-    return _namedCall('galley_agent_$call', request);
+    return _namedCall('palimpsest_agent_$call', request);
   }
 
   /// The Windows file dialog: [kind] open, openMany, save or folder;
@@ -221,7 +221,7 @@ class GalleyNative {
     String? name,
     String? extension,
   }) {
-    final r = _namedCall('galley_pick', {
+    final r = _namedCall('palimpsest_pick', {
       'kind': kind,
       'title': ?title,
       'filters': [

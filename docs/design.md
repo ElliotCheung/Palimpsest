@@ -1,6 +1,6 @@
-# Galley: design
+# Palimpsest: design
 
-Galley is a PDF viewer and editor for Windows. It opens any PDF, including
+Palimpsest is a PDF viewer and editor for Windows. It opens any PDF, including
 protected ones and forms, and it changes text where it stands in a file that
 LaTeX or Word made, so the rest of the page stays as it was. An assistant can
 read and edit the open file through the window (MCP).
@@ -11,14 +11,14 @@ other formats, compare files, sign with certificates, run OCR or reflow a page.
 ## Parts
 
 ```
-app/      Flutter window (paper_clay look and voice)      galley.exe
-          and the MCP helper                              galley.exe --mcp
-core/     galley_core: Dart binding to the engine (FFI) and its models
-native/   galley_native.dll: the engine, C++ on MuPDF     JSON in, JSON out
+app/      Flutter window (paper_clay look and voice)      palimpsest.exe
+          and the MCP helper                              palimpsest.exe --mcp
+core/     palimpsest_core: Dart binding to the engine (FFI) and its models
+native/   palimpsest_native.dll: the engine, C++ on MuPDF     JSON in, JSON out
 ```
 
-- **Engine.** One C entry point, `galley_call(op, json)`, answers JSON;
-  `galley_render` returns page pixels. Everything that touches the PDF is here,
+- **Engine.** One C entry point, `palimpsest_call(op, json)`, answers JSON;
+  `palimpsest_render` returns page pixels. Everything that touches the PDF is here,
   so the window, the tests and an assistant all go through the same code.
 - **MuPDF 1.28.7** does the parsing, drawing, encryption and saving. It comes
   prebuilt from the PyMuPDF 2.3 wheel (`tool/fetch_mupdf.ps1`, pinned by
@@ -40,7 +40,7 @@ fields read from the same model.
 
 ## Changing text and keeping the layout
 
-A generated PDF holds no paragraphs, only glyphs at positions. Galley reads
+A generated PDF holds no paragraphs, only glyphs at positions. Palimpsest reads
 the paragraphs back, and changes as little of the page as a change needs.
 
 **Typing on the page.** With the edit tool, a click puts a cursor in the text
@@ -103,24 +103,24 @@ This is a choice, not a technical limit: it can be relaxed in one place
 
 ## Assistants (MCP)
 
-The design follows Folio and Imprint: the app is the server. `galley.exe --mcp`
+The design follows Folio and Imprint: the app is the server. `palimpsest.exe --mcp`
 is a small stdio helper that an MCP client starts; it relays each call over a
 local named pipe to the open window, which checks it again and acts. Nothing
 listens on the network.
 
 ```
-Claude Code ──stdio──► galley.exe --mcp ──named pipe──► Galley window ──► engine
+Claude Code ──stdio──► palimpsest.exe --mcp ──named pipe──► Palimpsest window ──► engine
 ```
 
 - **The person allows it.** The first call shows "<name> asks to work on your
   PDFs" in the window: allow this time, allow and remember (a pairing key), or
   decline. One assistant at a time.
-- **Suggestions, not edits.** `galley_edit` never changes the file. Each change
+- **Suggestions, not edits.** `palimpsest_edit` never changes the file. Each change
   becomes a suggestion marked on the page and listed under Changes; the person
   accepts or dismisses it. An accepted one is an ordinary undoable step with
   the assistant's name on it. A suggestion whose line has changed meanwhile is
   found again by its text, or reported stale.
-- **Copies, not overwrites.** `galley_save` writes "<name> (edited).pdf" beside
+- **Copies, not overwrites.** `palimpsest_save` writes "<name> (edited).pdf" beside
   the original. Only the person saves over the original.
 - **Passwords stay with the person.** No tool takes a password. A locked file
   waits for the person to type it in the window.
@@ -130,21 +130,21 @@ Claude Code ──stdio──► galley.exe --mcp ──named pipe──► Gall
 
 | Tool | What it does |
 |---|---|
-| `galley_connect` | Join a window (asks the person the first time) |
-| `galley_windows` | The open windows, without connecting |
-| `galley_status` | The open file, the page on screen, what is picked, waiting suggestions |
-| `galley_open` | Open a PDF in the window (refused while there are unsaved changes) |
-| `galley_read` | Text and editable lines of pages, or the outline |
-| `galley_search` | Find words, with page and line |
-| `galley_page` | A page or a region of it as a picture |
-| `galley_edit` | Suggest changes: `replace`, `text`, `remove`, `move`, `picture`, `fill` |
-| `galley_undo` | Take back the assistant's own waiting suggestions |
-| `galley_show` | Scroll the window to a page or suggestion |
-| `galley_wait` | Wait for the person to accept, dismiss, edit, save, open or close |
-| `galley_save` | Save a copy beside the original |
+| `palimpsest_connect` | Join a window (asks the person the first time) |
+| `palimpsest_windows` | The open windows, without connecting |
+| `palimpsest_status` | The open file, the page on screen, what is picked, waiting suggestions |
+| `palimpsest_open` | Open a PDF in the window (refused while there are unsaved changes) |
+| `palimpsest_read` | Text and editable lines of pages, or the outline |
+| `palimpsest_search` | Find words, with page and line |
+| `palimpsest_page` | A page or a region of it as a picture |
+| `palimpsest_edit` | Suggest changes: `replace`, `text`, `remove`, `move`, `picture`, `fill` |
+| `palimpsest_undo` | Take back the assistant's own waiting suggestions |
+| `palimpsest_show` | Scroll the window to a page or suggestion |
+| `palimpsest_wait` | Wait for the person to accept, dismiss, edit, save, open or close |
+| `palimpsest_save` | Save a copy beside the original |
 
 Pages are numbered from 1, as the window shows them. Resources
-`galley://status` and `galley://page`, and prompts `proofread` and `fill-form`,
+`palimpsest://status` and `palimpsest://page`, and prompts `proofread` and `fill-form`,
 are read through the same tools.
 
 ## Not built

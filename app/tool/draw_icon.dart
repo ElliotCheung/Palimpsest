@@ -1,6 +1,6 @@
-// Galley icon: one clay shape and one pen line on a pale tile. The chosen
-// design is a proof a little off register: a slip of clay and its outline in
-// pen, a step apart. Three others are kept beside it (see [_designs]).
+// Palimpsest icon: one clay shape and one pen line on a pale tile. A slip of
+// clay and its outline in pen, a step apart: one writing over another, with
+// the first still showing.
 // Drawn the way a hand would cut the clay and run a felt pen over it: plain
 // shapes and a line, steady but not ruled, that swells a little and starts
 // and ends lightly. The hand is seeded, so every run draws the same icon.
@@ -124,21 +124,6 @@ class _Hand {
 /// Eases a marker stroke in and out at its ends.
 double _ease(double t) => t * t * (3 - 2 * t);
 
-/// A smooth curve through [points], as a hand joins them (Catmull-Rom).
-Path _through(List<Offset> points) {
-  final path = Path()..moveTo(points.first.dx, points.first.dy);
-  for (var i = 0; i < points.length - 1; i++) {
-    final before = points[math.max(0, i - 1)];
-    final a = points[i];
-    final b = points[i + 1];
-    final after = points[math.min(points.length - 1, i + 2)];
-    final c1 = a + (b - before) / 6;
-    final c2 = b - (after - a) / 6;
-    path.cubicTo(c1.dx, c1.dy, c2.dx, c2.dy, b.dx, b.dy);
-  }
-  return path;
-}
-
 /// The tile every stroke sits on: pale, so the clay shape and the pen line
 /// are the whole picture.
 void _tile(Canvas canvas, _Hand hand) {
@@ -146,12 +131,6 @@ void _tile(Canvas canvas, _Hand hand) {
     ..addRRect(RRect.fromLTRBR(10, 10, 246, 246, const Radius.circular(60)));
   canvas.drawPath(hand.shape(tile), _fill(_tileColor));
 }
-
-/// The designs this file can draw, each one clay shape and one pen line.
-/// [_chosen] is the app's icon; the others are kept to be looked at side by
-/// side (`build/icon/<name>_<size>.png`).
-const _designs = ['register', 'upright', 'gee', 'tray'];
-const _chosen = 'register';
 
 /// A turn about a point, as the 4x4 matrix [Path.transform] takes.
 Float64List _turn(Offset about, double angle) {
@@ -174,117 +153,35 @@ Path _slab(_Hand hand, Rect box, double turn, [double corner = 22]) {
   return hand.shape(exact).transform(_turn(box.center, turn));
 }
 
-void _draw(Canvas canvas, int size, [String design = _chosen]) {
+void _draw(Canvas canvas, int size) {
   final s = size / 256.0;
   canvas.scale(s);
   final hand = _Hand(7, 1.6);
   // The pen never thins below a pixel and a half.
   final pen = math.max(11.0, 1.5 / s);
   _tile(canvas, hand);
-  final clay = _fill(_clay), ink = _fill(_ink);
-  switch (design) {
-    case 'upright':
-      // What is picked, and the cursor standing at its end.
-      canvas.drawPath(
-        _slab(hand, const Rect.fromLTRB(50, 84, 172, 176), -0.05, 26),
-        clay,
-      );
-      canvas.drawPath(
-        hand.line(
-          _through(const [
-            Offset(170, 48),
-            Offset(175, 92),
-            Offset(172, 130),
-            Offset(177, 170),
-            Offset(174, 210),
-          ]),
-          pen * 1.1,
-          taper: 0.2,
-        ),
-        ink,
-      );
-    case 'gee':
-      // A slip of clay and a g written over it in one go, its tail
-      // running on as the line it starts.
-      canvas.drawPath(
-        _slab(hand, const Rect.fromLTRB(58, 38, 178, 174), -0.06, 30),
-        clay,
-      );
-      canvas.drawPath(
-        hand.line(
-          _through(const [
-            Offset(152, 92),
-            Offset(128, 72),
-            Offset(98, 84),
-            Offset(92, 114),
-            Offset(114, 134),
-            Offset(144, 122),
-            Offset(156, 92),
-            Offset(158, 78),
-            Offset(158, 140),
-            Offset(150, 190),
-            Offset(126, 212),
-            Offset(100, 200),
-            Offset(104, 176),
-            Offset(140, 162),
-            Offset(180, 156),
-            Offset(220, 146),
-          ]),
-          pen,
-          taper: 0.25,
-        ),
-        ink,
-      );
-    case 'tray':
-      // A galley is a tray with three sides: the clay stands in it.
-      canvas.drawPath(
-        _slab(hand, const Rect.fromLTRB(88, 44, 170, 180), 0.07),
-        clay,
-      );
-      canvas.drawPath(
-        hand.line(
-          _through(const [
-            Offset(56, 104),
-            Offset(58, 160),
-            Offset(64, 194),
-            Offset(88, 206),
-            Offset(128, 206),
-            Offset(168, 205),
-            Offset(192, 194),
-            Offset(198, 160),
-            Offset(200, 100),
-          ]),
-          pen,
-          taper: 0.25,
-        ),
-        ink,
-      );
-    default:
-      // A proof a little off register: the clay, and its outline in pen,
-      // pulled a step to one side.
-      canvas.drawPath(
-        _slab(hand, const Rect.fromLTRB(64, 62, 168, 206), -0.06),
-        clay,
-      );
-      final outline = Path()
-        ..addRRect(
-          RRect.fromRectAndRadius(
-            const Rect.fromLTRB(92, 46, 196, 190),
-            const Radius.circular(22),
-          ),
-        );
-      canvas.drawPath(
-        hand
-            .line(outline, pen, from: 0.62, taper: 0.25)
-            .transform(_turn(const Offset(144, 118), 0.04)),
-        ink,
-      );
-  }
+  canvas.drawPath(
+    _slab(hand, const Rect.fromLTRB(64, 62, 168, 206), -0.06),
+    _fill(_clay),
+  );
+  final outline = Path()
+    ..addRRect(
+      RRect.fromRectAndRadius(
+        const Rect.fromLTRB(92, 46, 196, 190),
+        const Radius.circular(22),
+      ),
+    );
+  canvas.drawPath(
+    hand
+        .line(outline, pen, from: 0.62, taper: 0.25)
+        .transform(_turn(const Offset(144, 118), 0.04)),
+    _fill(_ink),
+  );
 }
 
-Future<Uint8List> _png(int size, [String design = _chosen]) async {
+Future<Uint8List> _png(int size) async {
   final recorder = PictureRecorder();
-  _draw(Canvas(recorder), size, design);
+  _draw(Canvas(recorder), size);
   final image = await recorder.endRecording().toImage(size, size);
   final bytes = await image.toByteData(format: ImageByteFormat.png);
   image.dispose();
@@ -322,14 +219,6 @@ void main() {
       final png = await _png(size);
       File('${previews.path}/icon_$size.png').writeAsBytesSync(png);
       images.add(png);
-    }
-    // Every design, large and small, to compare.
-    for (final design in _designs) {
-      for (final size in const [16, 32, 64, 256]) {
-        File(
-          '${previews.path}/${design}_$size.png',
-        ).writeAsBytesSync(await _png(size, design));
-      }
     }
     File('images/mark.png')
       ..parent.createSync(recursive: true)

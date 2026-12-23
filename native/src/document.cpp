@@ -6,7 +6,7 @@
 #include <filesystem>
 #include <mutex>
 
-namespace galley {
+namespace palimpsest {
 
 namespace fs = std::filesystem;
 
@@ -462,7 +462,7 @@ json saveDocument(Doc& doc, const json& request) {
         fontsNote = "whole";
       }
     }
-    temp = path + ".galley-saving";
+    temp = path + ".palimpsest-saving";
     guard([&] {
       pdf_write_options options = pdf_default_write_options;
       options.do_garbage = 3;
@@ -515,4 +515,4 @@ json saveDocument(Doc& doc, const json& request) {
   return result;
 }
 
-}  // namespace galley
+}  // namespace palimpsest

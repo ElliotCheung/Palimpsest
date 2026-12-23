@@ -6,7 +6,7 @@ import 'engine.dart';
 import 'ui/shell.dart';
 import 'ui/theme.dart';
 
-class GalleyApp extends StatefulWidget {
+class PalimpsestApp extends StatefulWidget {
   /// A file named on the command line.
   final String? initialFile;
   final AppSettings? settings;
@@ -17,7 +17,7 @@ class GalleyApp extends StatefulWidget {
   /// The assistant connection (none in tests).
   final AgentBridge? bridge;
 
-  const GalleyApp({
+  const PalimpsestApp({
     super.key,
     this.initialFile,
     this.settings,
@@ -26,10 +26,10 @@ class GalleyApp extends StatefulWidget {
   });
 
   @override
-  State<GalleyApp> createState() => _GalleyAppState();
+  State<PalimpsestApp> createState() => _PalimpsestAppState();
 }
 
-class _GalleyAppState extends State<GalleyApp> {
+class _PalimpsestAppState extends State<PalimpsestApp> {
   late final AppSettings _settings = widget.settings ?? AppSettings.load();
 
   @override
@@ -37,7 +37,7 @@ class _GalleyAppState extends State<GalleyApp> {
     listenable: _settings,
     builder: (context, _) {
       return FluentApp(
-        title: 'Galley',
+        title: 'Palimpsest',
         debugShowCheckedModeBanner: false,
         themeMode: switch (_settings.theme) {
           ThemeChoice.system => ThemeMode.system,

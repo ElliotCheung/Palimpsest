@@ -11,7 +11,7 @@
 #include <fstream>
 #include <mutex>
 
-namespace galley {
+namespace palimpsest {
 
 namespace fs = std::filesystem;
 
@@ -603,4 +603,4 @@ json fontReport(Doc& doc, const json& request) {
   return {{"fonts", std::move(list)}};
 }
 
-}  // namespace galley
+}  // namespace palimpsest

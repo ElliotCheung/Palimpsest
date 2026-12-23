@@ -17,7 +17,7 @@ const agentProtocolVersion = '2025-11-25';
 
 /// A minimal stdio MCP server: tools, read-only resources (with
 /// subscriptions) and prompts. It holds no state about the document: every call
-/// goes to the Galley window, which owns every decision. Adapted from
+/// goes to the Palimpsest window, which owns every decision. Adapted from
 /// Imprint.
 class AgentMcp {
   final AgentCall call;
@@ -63,7 +63,7 @@ class AgentMcp {
     try {
       final since = _cursor;
       final result = await _exclusive(
-        () => (background ?? call)('galley_wait', {
+        () => (background ?? call)('palimpsest_wait', {
           'since': ?since,
           'timeout': 0,
         }),
@@ -153,7 +153,7 @@ class AgentMcp {
             'resources': {'subscribe': true, 'listChanged': false},
             'prompts': {'listChanged': false},
           },
-          'serverInfo': {'name': 'galley', 'version': '0.2.0'},
+          'serverInfo': {'name': 'palimpsest', 'version': '0.2.0'},
           'instructions': agentInstructions,
         };
       case 'ping':

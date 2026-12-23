@@ -1,5 +1,5 @@
 import 'package:fluent_ui/fluent_ui.dart';
-import 'package:galley_core/galley_core.dart';
+import 'package:palimpsest_core/palimpsest_core.dart';
 
 import '../session.dart';
 import 'theme.dart';
@@ -347,7 +347,7 @@ class _ProtectionDialogState extends State<_ProtectionDialog> {
             Hint(
               mismatch
                   ? 'The two are not the same yet.'
-                  : 'Galley does not keep it. Without it the file cannot be opened again.',
+                  : 'Palimpsest does not keep it. Without it the file cannot be opened again.',
               tone: mismatch ? ChipTone.warn : ChipTone.neutral,
             ),
           ],

@@ -1,5 +1,5 @@
-name: galley_core
-description: Galley core, the binding to the PDF engine (galley_native) and what it answers with.
+name: palimpsest_core
+description: Palimpsest core, the binding to the PDF engine (palimpsest_native) and what it answers with.
 publish_to: none
 version: 0.2.0
 environment:

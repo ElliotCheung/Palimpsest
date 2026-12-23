@@ -1,4 +1,4 @@
-// Galley's PDF engine, on MuPDF. Everything here runs under one lock (see
+// Palimpsest's PDF engine, on MuPDF. Everything here runs under one lock (see
 // api.cpp): MuPDF contexts are not shared between threads, and the app calls
 // in from a worker isolate.
 #pragma once
@@ -21,7 +21,7 @@
 
 #include <nlohmann/json.hpp>
 
-namespace galley {
+namespace palimpsest {
 
 using json = nlohmann::json;
 
@@ -378,4 +378,4 @@ void operation(Doc& doc, const char* title, F&& change) {
   endOperation(doc, true);
 }
 
-}  // namespace galley
+}  // namespace palimpsest

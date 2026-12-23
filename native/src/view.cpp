@@ -5,7 +5,7 @@
 #include <cstdlib>
 #include <cstring>
 
-namespace galley {
+namespace palimpsest {
 
 namespace {
 
@@ -316,4 +316,4 @@ json linksOf(Doc& doc, const json& request) {
   return {{"page", page}, {"links", std::move(links)}};
 }
 
-}  // namespace galley
+}  // namespace palimpsest

@@ -1,5 +1,5 @@
-// The local assistant connection: `galley.exe --mcp` (the helper, started by
-// an assistant host) reaches a Galley window (the server) through a named
+// The local assistant connection: `palimpsest.exe --mcp` (the helper, started by
+// an assistant host) reaches a Palimpsest window (the server) through a named
 // pipe that only the same Windows user can open, and only from this machine.
 // One client at a time; one request at a time; a request the app does not
 // answer within 30 s fails and is never replayed. The same transport as Folio's and Imprint's agent
@@ -79,8 +79,8 @@ std::wstring userSid() {
   return value;
 }
 
-std::wstring prefix() { return L"galley-agent-" + userSid() + L"-"; }
-std::wstring windowPrefix() { return L"galley-window-" + userSid() + L"-"; }
+std::wstring prefix() { return L"palimpsest-agent-" + userSid() + L"-"; }
+std::wstring windowPrefix() { return L"palimpsest-window-" + userSid() + L"-"; }
 
 std::wstring pipeName(DWORD pid) { return L"\\\\.\\pipe\\" + prefix() + std::to_wstring(pid); }
 std::wstring windowPipeName(DWORD pid) {
@@ -309,7 +309,7 @@ struct Server {
   steady::time_point lastPoll = steady::now();
 
   // How many events have been queued, ever, and the signal that one was:
-  // galley_agent_wait sleeps on it, so the app need not ask again and again.
+  // palimpsest_agent_wait sleeps on it, so the app need not ask again and again.
   unsigned long long arrived = 0;
   std::condition_variable arrival;
 
@@ -362,7 +362,7 @@ struct Server {
             result = json{{"ok", false},
                           {"notDelivered", true},
                           {"error",
-                           "This Galley window is not responding (it may be closing or busy). "
+                           "This Palimpsest window is not responding (it may be closing or busy). "
                            "Nothing was sent to it."}}
                          .dump();
           } else {
@@ -400,7 +400,7 @@ struct Server {
 
   std::string describe() {
     json value = selfIdentity();
-    value["app"] = "galley";
+    value["app"] = "palimpsest";
     value["id"] = GetCurrentProcessId();
     std::lock_guard<std::mutex> lock(mutex);
     value["responsive"] = responsive();
@@ -511,7 +511,7 @@ Client& client() {
 }
 
 constexpr const char* notOpen =
-    "Galley is not open, or assistant connections are off in Galley's Settings > Assistants.";
+    "Palimpsest is not open, or assistant connections are off in Palimpsest's Settings > Assistants.";
 
 // Process ids of the pipes whose names start with [start].
 std::vector<DWORD> pipesStarting(const std::wstring& start) {
@@ -540,7 +540,7 @@ DWORD discover() {
   const auto matches = pipesStarting(prefix());
   check(matches.size() == 1,
         matches.empty() ? notOpen
-                        : "Several Galley windows are open. Call galley_windows and choose one.");
+                        : "Several Palimpsest windows are open. Call palimpsest_windows and choose one.");
   return matches.front();
 }
 
@@ -581,7 +581,7 @@ json failedExchange(Client& c, const char* reason, const char* delivered, const 
 }
 }  // namespace
 
-extern "C" __declspec(dllexport) char* galley_agent_start(const char*) {
+extern "C" __declspec(dllexport) char* palimpsest_agent_start(const char*) {
   return answer([] {
     auto& s = server();
     std::lock_guard<std::mutex> control(s.control);
@@ -608,7 +608,7 @@ extern "C" __declspec(dllexport) char* galley_agent_start(const char*) {
   });
 }
 
-extern "C" __declspec(dllexport) char* galley_agent_stop(const char*) {
+extern "C" __declspec(dllexport) char* palimpsest_agent_stop(const char*) {
   return answer([] {
     auto& s = server();
     std::lock_guard<std::mutex> control(s.control);
@@ -618,7 +618,7 @@ extern "C" __declspec(dllexport) char* galley_agent_stop(const char*) {
 }
 
 // What the window pipe reports from the app: `{window: {...}}`.
-extern "C" __declspec(dllexport) char* galley_agent_describe(const char* input) {
+extern "C" __declspec(dllexport) char* palimpsest_agent_describe(const char* input) {
   return answer([&] {
     const auto value = parse(input);
     const auto& window = value.at("window");
@@ -631,7 +631,7 @@ extern "C" __declspec(dllexport) char* galley_agent_describe(const char* input) 
   });
 }
 
-extern "C" __declspec(dllexport) char* galley_agent_poll(const char*) {
+extern "C" __declspec(dllexport) char* palimpsest_agent_poll(const char*) {
   return answer([] {
     auto& s = server();
     std::lock_guard<std::mutex> lock(s.mutex);
@@ -653,9 +653,9 @@ extern "C" __declspec(dllexport) char* galley_agent_poll(const char*) {
 // Sleeps until an event has been queued since the caller last looked
 // (`seen`, the count it was given before), the connection is stopped, or
 // `ms` have passed. It takes nothing from the queue and is not the window
-// answering (galley_agent_poll is both): the app calls it on a thread of its
+// answering (palimpsest_agent_poll is both): the app calls it on a thread of its
 // own and polls when it returns with a new count.
-extern "C" __declspec(dllexport) char* galley_agent_wait(const char* input) {
+extern "C" __declspec(dllexport) char* palimpsest_agent_wait(const char* input) {
   return answer([&] {
     const auto value = parse(input);
     const auto seen = value.value("seen", 0ULL);
@@ -670,7 +670,7 @@ extern "C" __declspec(dllexport) char* galley_agent_wait(const char* input) {
   });
 }
 
-extern "C" __declspec(dllexport) char* galley_agent_reply(const char* input) {
+extern "C" __declspec(dllexport) char* palimpsest_agent_reply(const char* input) {
   return answer([&] {
     const auto value = parse(input);
     const auto response = value.at("response").dump(-1, ' ', false, json::error_handler_t::replace);
@@ -687,9 +687,9 @@ extern "C" __declspec(dllexport) char* galley_agent_reply(const char* input) {
   });
 }
 
-// The helper: every open Galley window of this user, in any Windows session,
+// The helper: every open Palimpsest window of this user, in any Windows session,
 // and who this helper is. Windows that close while being asked are left out.
-extern "C" __declspec(dllexport) char* galley_agent_windows(const char*) {
+extern "C" __declspec(dllexport) char* palimpsest_agent_windows(const char*) {
   return answer([] {
     json windows = json::array();
     for (const DWORD pid : pipesStarting(windowPrefix())) {
@@ -709,7 +709,7 @@ extern "C" __declspec(dllexport) char* galley_agent_windows(const char*) {
 // error}}`. reason is gone (the window closed), busy (another helper holds
 // it), refused, timeout or ended; delivered is "no" when the window cannot
 // have received the request, "unknown" otherwise.
-extern "C" __declspec(dllexport) char* galley_agent_exchange(const char* input) {
+extern "C" __declspec(dllexport) char* palimpsest_agent_exchange(const char* input) {
   return answer([&] {
     const auto value = parse(input);
     const auto message = value.at("message").dump();
@@ -723,7 +723,7 @@ extern "C" __declspec(dllexport) char* galley_agent_exchange(const char* input) 
       // before sending anything.
       DWORD available = 0;
       if (!PeekNamedPipe(c.pipe, nullptr, 0, nullptr, &available, nullptr))
-        return failedExchange(c, "gone", "no", "The Galley window this connection used has closed.");
+        return failedExchange(c, "gone", "no", "The Palimpsest window this connection used has closed.");
     }
     bool fresh = false;
     if (c.pipe == INVALID_HANDLE_VALUE) {
@@ -737,18 +737,18 @@ extern "C" __declspec(dllexport) char* galley_agent_exchange(const char* input) 
         if (error == ERROR_PIPE_BUSY)
           return failedExchange(
               c, "busy", "no",
-              "Another assistant holds this Galley window's connection (one at a time). "
-              "galley_windows shows which helper. Ask the person to click Disconnect under "
-              "Settings > Assistants in Galley. Do not end other processes yourself.");
+              "Another assistant holds this Palimpsest window's connection (one at a time). "
+              "palimpsest_windows shows which helper. Ask the person to click Disconnect under "
+              "Settings > Assistants in Palimpsest. Do not end other processes yourself.");
         if (error == ERROR_FILE_NOT_FOUND)
           return failedExchange(c, "gone", "no",
-                                "That Galley window is not open any more, or its assistant "
+                                "That Palimpsest window is not open any more, or its assistant "
                                 "connections were turned off.");
-        return failedExchange(c, "refused", "no", "Cannot connect to the Galley window.");
+        return failedExchange(c, "refused", "no", "Cannot connect to the Palimpsest window.");
       }
       ULONG owner = 0;
       if (GetNamedPipeServerProcessId(c.pipe, &owner) == 0 || owner != instance)
-        return failedExchange(c, "refused", "no", "The connection's owner is not the Galley window.");
+        return failedExchange(c, "refused", "no", "The connection's owner is not the Palimpsest window.");
       c.instance = instance;
       fresh = true;
     }
@@ -757,22 +757,22 @@ extern "C" __declspec(dllexport) char* galley_agent_exchange(const char* input) 
     DWORD size = static_cast<DWORD>(message.size());
     if (overlapped(c.pipe, &size, sizeof(size), true, 35000) != Io::done ||
         overlapped(c.pipe, const_cast<char*>(message.data()), size, true, 35000) != Io::done)
-      return failedExchange(c, "gone", "no", "The connection to Galley ended before the request was sent.");
+      return failedExchange(c, "gone", "no", "The connection to Palimpsest ended before the request was sent.");
     const auto read = overlapped(c.pipe, &size, sizeof(size), false, 35000);
     if (read == Io::timedOut)
       return failedExchange(c, "timeout", "unknown",
-                            "Galley did not answer in time. The document may have changed; read it "
+                            "Palimpsest did not answer in time. The document may have changed; read it "
                             "again. No request was retried.");
     if (read != Io::done)
       return failedExchange(c, "ended", "unknown",
-                            "The connection to Galley ended while it handled the request. Check "
+                            "The connection to Palimpsest ended while it handled the request. Check "
                             "the document before retrying; no request was retried.");
     if (size == 0 || size > responseLimit)
-      return failedExchange(c, "ended", "unknown", "Galley sent an invalid reply.");
+      return failedExchange(c, "ended", "unknown", "Palimpsest sent an invalid reply.");
     std::string response(size, '\0');
     if (overlapped(c.pipe, response.data(), size, false, 35000) != Io::done)
       return failedExchange(c, "ended", "unknown",
-                            "The connection to Galley ended while it answered. Check the document "
+                            "The connection to Palimpsest ended while it answered. Check the document "
                             "before retrying; no request was retried.");
     return json{{"ok", true},
                 {"response", json::parse(response)},
@@ -781,7 +781,7 @@ extern "C" __declspec(dllexport) char* galley_agent_exchange(const char* input) 
   });
 }
 
-extern "C" __declspec(dllexport) char* galley_agent_disconnect(const char*) {
+extern "C" __declspec(dllexport) char* palimpsest_agent_disconnect(const char*) {
   return answer([] {
     auto& c = client();
     std::lock_guard<std::mutex> lock(c.mutex);

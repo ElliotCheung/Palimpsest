@@ -8,6 +8,6 @@ export 'package:paper_clay/window_frame.dart';
 
 export 'icons.dart';
 
-/// The method channel Galley's Windows runner listens on
+/// The method channel Palimpsest's Windows runner listens on
 /// (windows/runner/flutter_window.cpp) to tint the title bar.
-const windowChannel = 'galley/window';
+const windowChannel = 'palimpsest/window';

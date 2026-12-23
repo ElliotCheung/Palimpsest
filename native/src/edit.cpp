@@ -4,7 +4,7 @@
 
 #include <algorithm>
 
-namespace galley {
+namespace palimpsest {
 
 namespace {
 
@@ -614,4 +614,4 @@ json replaceImage(Doc& doc, const json& request) {
   return {{"changed", true}, {"revision", doc.pageRev(page)}};
 }
 
-}  // namespace galley
+}  // namespace palimpsest

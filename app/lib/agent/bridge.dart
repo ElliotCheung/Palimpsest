@@ -3,7 +3,7 @@ import 'dart:convert';
 import 'dart:isolate';
 
 import 'package:flutter/foundation.dart';
-import 'package:galley_core/galley_core.dart';
+import 'package:palimpsest_core/palimpsest_core.dart';
 import 'package:paper_clay/agent_task.dart';
 
 import '../app_settings.dart';
@@ -35,9 +35,9 @@ abstract class AgentArrivals {
 }
 
 class NativeAgentTransport implements AgentTransport, AgentArrivals {
-  final GalleyNative native;
-  NativeAgentTransport([GalleyNative? native])
-    : native = native ?? GalleyNative.load();
+  final PalimpsestNative native;
+  NativeAgentTransport([PalimpsestNative? native])
+    : native = native ?? PalimpsestNative.load();
 
   @override
   void Function()? onArrival;
@@ -49,7 +49,7 @@ class NativeAgentTransport implements AgentTransport, AgentArrivals {
     native.agent('start');
     if (_arrivals != null) return;
     // An isolate of its own sleeps in the DLL until a request is queued
-    // (galley_agent_wait), and says so here.
+    // (palimpsest_agent_wait), and says so here.
     final port = _arrivals = ReceivePort()..listen((_) => onArrival?.call());
     Isolate.spawn(_watch, port.sendPort, debugName: 'assistant requests').then(
       (isolate) {
@@ -65,7 +65,7 @@ class NativeAgentTransport implements AgentTransport, AgentArrivals {
   }
 
   static void _watch(SendPort arrived) {
-    final native = GalleyNative.load();
+    final native = PalimpsestNative.load();
     var seen = 0;
     while (true) {
       final r = native.agent('wait', {'seen': seen, 'ms': 1000});
@@ -325,7 +325,7 @@ class AgentBridge extends ChangeNotifier {
   bool _wasWorking = false;
 
   /// What the assistant is on, or was on a moment ago ([workLinger]). Null
-  /// when it is on nothing: waiting for the person (galley_wait) and
+  /// when it is on nothing: waiting for the person (palimpsest_wait) and
   /// connecting are not work.
   final doing = ValueNotifier<AgentDoing?>(null);
 
@@ -363,7 +363,7 @@ class AgentBridge extends ChangeNotifier {
   }
 
   // -------------------------------------------------------------------
-  // Events for galley_wait.
+  // Events for palimpsest_wait.
 
   final _events = <(int, Map<String, dynamic>)>[];
   int _seq = 0;
@@ -594,15 +594,16 @@ class AgentBridge extends ChangeNotifier {
       definition['inputSchema'] as Map<String, dynamic>,
       args,
     );
-    if (tool == 'galley_windows') {
+    if (tool == 'palimpsest_windows') {
       throw StateError(
-        'galley_windows is answered by the galley.exe --mcp helper.',
+        'palimpsest_windows is answered by the palimpsest.exe --mcp helper.',
       );
     }
-    if (tool == 'galley_connect') {
+    if (tool == 'palimpsest_connect') {
       return _connect(client, args, parsed['key'] as String?, pid);
     }
-    if (tool == 'galley_wait' && (client == _client || client == _candidate)) {
+    if (tool == 'palimpsest_wait' &&
+        (client == _client || client == _candidate)) {
       // It stopped to hear from the person: what it did last is over now, and
       // not in a moment. (A look that does not wait is the helper's own.)
       if (client == _client && args['timeout'] != 0 && _running.isEmpty) {
@@ -615,20 +616,20 @@ class AgentBridge extends ChangeNotifier {
       throw StateError(
         _declined.contains(client)
             ? 'The person declined this connection. Do not retry.'
-            : 'Not connected: call galley_connect, and wait for the person to allow it.',
+            : 'Not connected: call palimpsest_connect, and wait for the person to allow it.',
       );
     }
     // A change is sent with the file the assistant last saw; another may
-    // have opened since (in this window, or after Galley restarted).
+    // have opened since (in this window, or after Palimpsest restarted).
     if (parsed.containsKey('document') &&
         agentToolChanges(tool) &&
-        tool != 'galley_open' &&
+        tool != 'palimpsest_open' &&
         parsed['document'] != _documentMeta?['id']) {
       final name = _session?.name;
       throw StateError(
         name == null
-            ? 'No file is open in Galley now. Nothing was changed.'
-            : 'Galley now has "$name" open, not the file this change was meant for. Nothing was changed; read it again with galley_status first.',
+            ? 'No file is open in Palimpsest now. Nothing was changed.'
+            : 'Palimpsest now has "$name" open, not the file this change was meant for. Nothing was changed; read it again with palimpsest_status first.',
       );
     }
     final session = _session;
@@ -642,21 +643,21 @@ class AgentBridge extends ChangeNotifier {
     _workChanged();
     var worked = false;
     try {
-      if (tool == 'galley_open') {
+      if (tool == 'palimpsest_open') {
         final result = await _openFile(args['path'] as String);
         worked = true;
         return result;
       }
       if (session == null) {
-        if (tool == 'galley_status') {
+        if (tool == 'palimpsest_status') {
           return {
             'document': null,
             'notice':
-                'No file is open in Galley. Ask the person to open one, or open one with galley_open.',
+                'No file is open in Palimpsest. Ask the person to open one, or open one with palimpsest_open.',
           };
         }
         throw StateError(
-          'No file is open in Galley. Ask the person to open one, or open one with galley_open.',
+          'No file is open in Palimpsest. Ask the person to open one, or open one with palimpsest_open.',
         );
       }
       final tools = DocTools(
@@ -669,9 +670,9 @@ class AgentBridge extends ChangeNotifier {
       _record(tool, args, result, on);
       return result;
     } catch (e) {
-      if (tool == 'galley_edit' ||
-          tool == 'galley_save' ||
-          tool == 'galley_open') {
+      if (tool == 'palimpsest_edit' ||
+          tool == 'palimpsest_save' ||
+          tool == 'palimpsest_open') {
         _log('${_title(tool)}: ${_message(e)}', failed: true);
         notifyListeners();
       }
@@ -697,7 +698,7 @@ class AgentBridge extends ChangeNotifier {
       if (s?.locked ?? false) ...{
         'locked': true,
         'notice':
-            'The file needs a password. The person types it in the window; galley_wait reports kind document when it is open.',
+            'The file needs a password. The person types it in the window; palimpsest_wait reports kind document when it is open.',
       },
     };
   }
@@ -715,7 +716,7 @@ class AgentBridge extends ChangeNotifier {
             client != _candidate)) {
       _declined.add(client);
       throw StateError(
-        'The person declined this connection. Do not retry; they can set you up in Galley under Settings > Assistants.',
+        'The person declined this connection. Do not retry; they can set you up in Palimpsest under Settings > Assistants.',
       );
     }
     if (client != _client && client != _candidate) {
@@ -747,7 +748,7 @@ class AgentBridge extends ChangeNotifier {
       'status': connected ? 'connected' : 'awaiting_approval',
       if (!connected)
         'notice':
-            'The person allows or declines you in the Galley window. Call galley_wait to learn which.',
+            'The person allows or declines you in the Palimpsest window. Call palimpsest_wait to learn which.',
       'document': _session?.name,
       'pictures': settings.sharePages ? 'shared' : 'not shared',
     };
@@ -763,9 +764,9 @@ class AgentBridge extends ChangeNotifier {
   }
 
   String _title(String tool) => switch (tool) {
-    'galley_edit' => 'Suggestion',
-    'galley_save' => 'Save a copy',
-    'galley_open' => 'Open a file',
+    'palimpsest_edit' => 'Suggestion',
+    'palimpsest_save' => 'Save a copy',
+    'palimpsest_open' => 'Open a file',
     _ => tool,
   };
 
@@ -781,7 +782,7 @@ class AgentBridge extends ChangeNotifier {
   ) {
     final where = on.inWords == null ? '' : ' on ${on.inWords}';
     switch (tool) {
-      case 'galley_edit':
+      case 'palimpsest_edit':
         final results = (result['results'] as List).cast<Map>();
         final made = results.where((r) => r['status'] == 'suggested').length;
         final failed = results.where((r) => r.containsKey('error')).toList();
@@ -794,7 +795,7 @@ class AgentBridge extends ChangeNotifier {
           failed: failed.isNotEmpty,
           task: AgentTask.writing,
         );
-      case 'galley_undo':
+      case 'palimpsest_undo':
         final back = (result['results'] as List)
             .where((r) => (r as Map)['status'] == 'withdrawn')
             .length;
@@ -804,14 +805,14 @@ class AgentBridge extends ChangeNotifier {
             task: AgentTask.arranging,
           );
         }
-      case 'galley_page':
+      case 'palimpsest_page':
         _log(
           'Looked at ${args['region'] == null ? '' : 'part of '}${on.inWords ?? 'a page'}.',
           task: AgentTask.looking,
         );
-      case 'galley_show':
+      case 'palimpsest_show':
         _log('Showed you ${result['shown']}.', task: AgentTask.working);
-      case 'galley_save':
+      case 'palimpsest_save':
         _log('Saved a copy: ${result['saved']}.', task: AgentTask.building);
       default:
         return;

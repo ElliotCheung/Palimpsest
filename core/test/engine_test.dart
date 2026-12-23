@@ -1,9 +1,9 @@
 // The engine on the files in testdata/, through the same binding the app
-// uses. Needs galley_native built (tool/build_native.ps1 on Windows;
-// GALLEY_NATIVE names it elsewhere).
+// uses. Needs palimpsest_native built (tool/build_native.ps1 on Windows;
+// PALIMPSEST_NATIVE names it elsewhere).
 import 'dart:io';
 
-import 'package:galley_core/galley_core.dart';
+import 'package:palimpsest_core/palimpsest_core.dart';
 import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
 
@@ -18,13 +18,13 @@ String data(String name) {
 }
 
 void main() {
-  late GalleyNative native;
+  late PalimpsestNative native;
   late Directory tmp;
   final opened = <int>[];
 
   setUpAll(() {
-    native = GalleyNative.load();
-    tmp = Directory.systemTemp.createTempSync('galley-test');
+    native = PalimpsestNative.load();
+    tmp = Directory.systemTemp.createTempSync('palimpsest-test');
   });
   tearDown(() {
     for (final doc in opened) {

@@ -1,14 +1,14 @@
 # Project-level configuration.
 cmake_minimum_required(VERSION 3.15)
-project(galley LANGUAGES CXX)
+project(palimpsest LANGUAGES CXX)
 
-# Statically link the CRT in the runner and plugins. (galley_native.dll is
+# Statically link the CRT in the runner and plugins. (palimpsest_native.dll is
 # built on its own, with the shared runtime MuPDF uses.)
 set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 
 # The name of the executable created for the application. Change this to change
 # the on-disk name of your application.
-set(BINARY_NAME "galley")
+set(BINARY_NAME "palimpsest")
 
 # Explicitly opt in to modern CMake behaviors to avoid warnings with recent
 # versions of CMake.
@@ -87,15 +87,15 @@ install(FILES "${FLUTTER_LIBRARY}" DESTINATION "${INSTALL_BUNDLE_LIB_DIR}"
 
 # Built independently by tool/build.ps1. Keep native dependency installation
 # rules out of Flutter's application bundle.
-set(GALLEY_NATIVE_DLL "${CMAKE_CURRENT_SOURCE_DIR}/../../build/native/Release/galley_native.dll")
-set(GALLEY_MUPDF_DLL "${CMAKE_CURRENT_SOURCE_DIR}/../../third_party/mupdf/bin/mupdfcpp64.dll")
-if(NOT EXISTS "${GALLEY_NATIVE_DLL}")
-  message(FATAL_ERROR "galley_native.dll is missing. Run tool/build.ps1 first.")
+set(PALIMPSEST_NATIVE_DLL "${CMAKE_CURRENT_SOURCE_DIR}/../../build/native/Release/palimpsest_native.dll")
+set(PALIMPSEST_MUPDF_DLL "${CMAKE_CURRENT_SOURCE_DIR}/../../third_party/mupdf/bin/mupdfcpp64.dll")
+if(NOT EXISTS "${PALIMPSEST_NATIVE_DLL}")
+  message(FATAL_ERROR "palimpsest_native.dll is missing. Run tool/build.ps1 first.")
 endif()
-if(NOT EXISTS "${GALLEY_MUPDF_DLL}")
+if(NOT EXISTS "${PALIMPSEST_MUPDF_DLL}")
   message(FATAL_ERROR "mupdfcpp64.dll is missing. Run tool/fetch_mupdf.ps1 first.")
 endif()
-install(FILES "${GALLEY_NATIVE_DLL}" "${GALLEY_MUPDF_DLL}"
+install(FILES "${PALIMPSEST_NATIVE_DLL}" "${PALIMPSEST_MUPDF_DLL}"
   DESTINATION "${INSTALL_BUNDLE_LIB_DIR}" COMPONENT Runtime)
 
 if(PLUGIN_BUNDLED_LIBRARIES)

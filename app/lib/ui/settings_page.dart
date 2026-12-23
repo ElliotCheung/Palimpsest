@@ -6,9 +6,9 @@ import 'assistant.dart';
 import 'theme.dart';
 import 'widgets/kit.dart';
 
-/// Settings, over whatever is open: appearance, assistants, and what Galley
+/// Settings, over whatever is open: appearance, assistants, and what Palimpsest
 /// does with your files.
-Future<void> showGalleySettings(
+Future<void> showPalimpsestSettings(
   BuildContext context, {
   required AppSettings settings,
   AgentBridge? bridge,
@@ -46,7 +46,7 @@ Future<void> showGalleySettings(
       icon: AppIcons.robot,
       description:
           'An assistant such as Claude Code can read the open file through '
-          'Galley and suggest changes. Each suggestion waits for you, and an '
+          'Palimpsest and suggest changes. Each suggestion waits for you, and an '
           'assistant can only save a copy beside the original.',
       builder: (context) =>
           AssistantSettings(settings: settings, bridge: bridge),
@@ -60,7 +60,7 @@ Future<void> showGalleySettings(
           SettingRow(
             title: 'Your files stay on this computer',
             description:
-                'Galley opens, changes and saves files here and sends '
+                'Palimpsest opens, changes and saves files here and sends '
                 'nothing anywhere. A file is written only when you save.',
           ),
           SettingRow(
@@ -72,7 +72,7 @@ Future<void> showGalleySettings(
           SettingRow(
             title: 'Reading and drawing PDF',
             description:
-                'Galley reads, draws and writes PDF with MuPDF, by Artifex '
+                'Palimpsest reads, draws and writes PDF with MuPDF, by Artifex '
                 'Software, used under the GNU Affero General Public License.',
             last: true,
           ),

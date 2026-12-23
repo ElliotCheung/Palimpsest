@@ -2,7 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:math' as math;
 
-import 'package:galley_core/galley_core.dart';
+import 'package:palimpsest_core/palimpsest_core.dart';
 import 'package:path/path.dart' as p;
 
 import '../session.dart';
@@ -23,21 +23,21 @@ class DocTools {
   DocTools(this.session, {required this.author, required this.pictures});
 
   Future<Json> call(String tool, Json args) => switch (tool) {
-    'galley_status' => Future.value(status()),
-    'galley_read' => read(args),
-    'galley_search' => search(args),
-    'galley_page' => page(args),
-    'galley_edit' => edit(args),
-    'galley_undo' => Future.value(undo(args)),
-    'galley_show' => Future.value(show(args)),
-    'galley_save' => save(args),
+    'palimpsest_status' => Future.value(status()),
+    'palimpsest_read' => read(args),
+    'palimpsest_search' => search(args),
+    'palimpsest_page' => page(args),
+    'palimpsest_edit' => edit(args),
+    'palimpsest_undo' => Future.value(undo(args)),
+    'palimpsest_show' => Future.value(show(args)),
+    'palimpsest_save' => save(args),
     _ => throw FormatException('Unknown tool $tool.'),
   };
 
   void _unlocked() {
     if (session.locked) {
       throw StateError(
-        'This file is locked. The person types its password in the Galley window; do not ask them to tell it to you. galley_wait reports kind document when it is open.',
+        'This file is locked. The person types its password in the Palimpsest window; do not ask them to tell it to you. palimpsest_wait reports kind document when it is open.',
       );
     }
   }
@@ -91,7 +91,7 @@ class DocTools {
       },
       if (info.locked)
         'notice':
-            'The file is locked. The person types its password in the window; galley_wait reports kind document when it is open.',
+            'The file is locked. The person types its password in the window; palimpsest_wait reports kind document when it is open.',
       if (!info.locked) ...{
         'onScreen': session.page + 1,
         'tool': session.tool.name,
@@ -131,7 +131,7 @@ class DocTools {
     _unlocked();
     if (!session.info.mayCopy) {
       throw StateError(
-        'The owner of this file does not allow its text to be copied out, so Galley does not hand it to an assistant. The person can enter the owner password in the window (File facts) to lift that. Do not look for another way to read it.',
+        'The owner of this file does not allow its text to be copied out, so Palimpsest does not hand it to an assistant. The person can enter the owner password in the window (File facts) to lift that. Do not look for another way to read it.',
       );
     }
   }
@@ -209,7 +209,7 @@ class DocTools {
       if (pages.isNotEmpty &&
           pages.every((page) => (page['lines'] as List).isEmpty))
         'hint':
-            'No text was found on ${pages.length == 1 ? 'this page' : 'these pages'}: it may be a scan. galley_page shows it as a picture.',
+            'No text was found on ${pages.length == 1 ? 'this page' : 'these pages'}: it may be a scan. palimpsest_page shows it as a picture.',
     };
   }
 
@@ -257,7 +257,7 @@ class DocTools {
     _unlocked();
     if (!pictures) {
       throw StateError(
-        'The person does not share pictures of pages with assistants (Settings > Assistants in Galley). galley_read gives the text.',
+        'The person does not share pictures of pages with assistants (Settings > Assistants in Palimpsest). palimpsest_read gives the text.',
       );
     }
     final index = _pageOf(args);
@@ -344,7 +344,7 @@ class DocTools {
             'Stopped at the first change that did not fit; $skipped after it ${skipped == 1 ? 'was' : 'were'} not looked at.',
       'waiting': session.waiting.where((s) => s.by == author).length,
       'note':
-          'Nothing in the file has changed. The person accepts or dismisses each suggestion in the window; galley_wait reports which.',
+          'Nothing in the file has changed. The person accepts or dismisses each suggestion in the window; palimpsest_wait reports which.',
     };
   }
 
@@ -396,7 +396,7 @@ class DocTools {
           .firstOrNull;
       if (field == null) {
         throw StateError(
-          'Page ${page + 1} has no field called "$name". galley_read lists the fields.',
+          'Page ${page + 1} has no field called "$name". palimpsest_read lists the fields.',
         );
       }
       if (!field.fillable) {
@@ -437,7 +437,7 @@ class DocTools {
       final index = _need<int>(
         args,
         'line',
-        'the line number from galley_read',
+        'the line number from palimpsest_read',
       );
       if (index < 0 || index >= model.lines.length) {
         throw StateError(
@@ -467,7 +467,7 @@ class DocTools {
       final index = _need<int>(
         args,
         'drawing',
-        'the drawing number from galley_read',
+        'the drawing number from palimpsest_read',
       );
       if (index < 0 || index >= model.drawings.length) {
         throw StateError('Page ${page + 1} has no drawing $index.');

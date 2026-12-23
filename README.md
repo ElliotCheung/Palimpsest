@@ -1,10 +1,14 @@
-# Galley
+# Palimpsest
 
 A PDF viewer and editor for Windows. It opens any PDF, including protected
 ones and forms, and changes text where it stands in a file that LaTeX or Word
 made: you type on the page itself, the paragraph is set again in its own font,
-and the rest of the page stays as it was. An assistant such as Claude Code can read and edit
-the open file through the window, and every change it proposes waits for you.
+and the rest of the page stays as it was. An assistant such as Claude Code can
+read and edit the open file through the window, and every change it proposes
+waits for you.
+
+A palimpsest is a page that was written on again while the first writing still
+shows. The icon is that: a slip of clay and its outline in pen, a step apart.
 
 Status: **0.2, built and tested on Linux, not yet built or run on Windows.**
 See "What is tested" below. The design is in [docs/design.md](docs/design.md).
@@ -20,10 +24,10 @@ See "What is tested" below. The design is in [docs/design.md](docs/design.md).
   sets itself again as you go, justified lines stay justified, and when it
   needs another line what is under it makes room. A letter the file's subset
   font lacks comes from the same or a similar font on your computer, and
-  Galley tells you when it did that.
+  Palimpsest tells you when it did that.
 - **Edit the rest**: remove a line; move, replace or remove a picture; fill a
   form. Undo and redo for all of it.
-- **Assistants**: `galley.exe --mcp` serves 12 tools over MCP. Changes arrive
+- **Assistants**: `palimpsest.exe --mcp` serves 12 tools over MCP. Changes arrive
   as suggestions you accept or dismiss, and an assistant can only save a copy.
 
 Not in it: making PDFs from other formats, new text boxes, annotations, page
@@ -39,7 +43,7 @@ Needs Visual Studio 2022 or newer with the C++ workload, and PowerShell 7.
 ./tool/build.ps1               # engine, tests, and the app
 ```
 
-The app is then `app/build/windows/x64/runner/Release/galley.exe`.
+The app is then `app/build/windows/x64/runner/Release/palimpsest.exe`.
 
 ## Connect an assistant
 
@@ -47,10 +51,10 @@ Settings > Assistant shows the command with your own path and key. It has this
 shape:
 
 ```
-claude mcp add galley -- "C:\path\to\galley.exe" --mcp --key <key>
+claude mcp add palimpsest -- "C:\path\to\palimpsest.exe" --mcp --key <key>
 ```
 
-Open a PDF in Galley, then ask the assistant to work on it. The first time,
+Open a PDF in Palimpsest, then ask the assistant to work on it. The first time,
 the window asks whether to allow it.
 
 ## Develop on Linux
@@ -65,8 +69,8 @@ cmake --build build/native --parallel
 (cd app && flutter pub get && flutter test)
 ```
 
-`GALLEY_NATIVE` names the engine library when it is somewhere else.
-`GALLEY_SETTINGS` names another settings file (tests use it).
+`PALIMPSEST_NATIVE` names the engine library when it is somewhere else.
+`PALIMPSEST_SETTINGS` names another settings file (tests use it).
 
 ## What is tested
 
@@ -86,7 +90,7 @@ with links and a picture):
 Not tested yet:
 
 - **Anything on Windows**: the build, the file dialogs, the named pipe between
-  `galley.exe --mcp` and the window, fonts found on Windows. The Windows-only
+  `palimpsest.exe --mcp` and the window, fonts found on Windows. The Windows-only
   sources compile with MinGW and link against MuPDF's Windows library, which
   is a syntax check and no more.
 - Files made by Microsoft Word itself (the Word-like sample is from
@@ -96,8 +100,8 @@ Not tested yet:
 
 ## Licence
 
-No licence is set for Galley's own code yet. It links MuPDF, which is under
-the GNU AGPL 3.0 (or a commercial licence from Artifex). Using Galley yourself
+No licence is set for Palimpsest's own code yet. It links MuPDF, which is under
+the GNU AGPL 3.0 (or a commercial licence from Artifex). Using Palimpsest yourself
 is fine. Giving a build to someone else means giving them the source under the
 AGPL too, or buying MuPDF's commercial licence.
 

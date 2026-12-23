@@ -1,23 +1,23 @@
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:galley_core/galley_core.dart';
+import 'package:palimpsest_core/palimpsest_core.dart';
 
 import 'link.dart';
 import 'mcp.dart';
 
 const agentUsage =
-    'Galley assistant connection (local stdio MCP)\n'
-    'Usage: galley.exe --mcp [--key PAIRING_KEY]\n'
-    'Copy the command from Settings > Assistants in Galley: its pairing key '
-    'lets the app recognise this host. It connects to an open Galley window '
-    '(galley_windows lists them; galley_connect chooses one by document) and '
-    'follows it when Galley restarts. No network server, no model of its own.';
+    'Palimpsest assistant connection (local stdio MCP)\n'
+    'Usage: palimpsest.exe --mcp [--key PAIRING_KEY]\n'
+    'Copy the command from Settings > Assistants in Palimpsest: its pairing key '
+    'lets the app recognise this host. It connects to an open Palimpsest window '
+    '(palimpsest_windows lists them; palimpsest_connect chooses one by document) and '
+    'follows it when Palimpsest restarts. No network server, no model of its own.';
 
 final _pairingKey = RegExp(r'^[A-Za-z0-9_-]{32,128}$');
 
 /// Serves MCP over stdin/stdout for one assistant host and relays every
-/// call to the open Galley window. Runs as `galley.exe --mcp`, without a
+/// call to the open Palimpsest window. Runs as `palimpsest.exe --mcp`, without a
 /// window. Returns the process exit code.
 Future<int> runAgentStdio(List<String> arguments) async {
   var instance = 0;
@@ -38,7 +38,7 @@ Future<int> runAgentStdio(List<String> arguments) async {
           return 2;
         }
         key = arguments[i];
-      // Diagnostics and tests: a specific Galley process.
+      // Diagnostics and tests: a specific Palimpsest process.
       case '--instance':
         final value = ++i < arguments.length
             ? int.tryParse(arguments[i]) ?? 0
@@ -53,7 +53,7 @@ Future<int> runAgentStdio(List<String> arguments) async {
         return 2;
     }
   }
-  final native = GalleyNative.load();
+  final native = PalimpsestNative.load();
   // Responses and notifications share stdout, one whole line at a time.
   var output = Future<void>.value();
   Future<void> send(Map<String, dynamic> message) =>

@@ -11,7 +11,7 @@
 #include <algorithm>
 #include <cstring>
 
-namespace galley {
+namespace palimpsest {
 
 namespace {
 
@@ -66,7 +66,7 @@ Walk* walkOf(pdf_processor* p) { return reinterpret_cast<WalkProc*>(p)->walk; }
       walkOf(p)->thrown = std::current_exception();         \
       failed_ = true;                                       \
     }                                                       \
-    if (failed_) fz_throw(c, FZ_ERROR_GENERIC, "galley");   \
+    if (failed_) fz_throw(c, FZ_ERROR_GENERIC, "palimpsest");   \
   } while (0)
 
 #define PASS(p, op, ...)                                                        \
@@ -1259,4 +1259,4 @@ json describeModel(Doc& doc, const PageModel& model, bool detail, bool carets) {
   return out;
 }
 
-}  // namespace galley
+}  // namespace palimpsest

@@ -1,7 +1,7 @@
 // Form fields: what a page has, and filling them in.
 #include "engine.h"
 
-namespace galley {
+namespace palimpsest {
 
 namespace {
 
@@ -135,4 +135,4 @@ json setField(Doc& doc, const json& request) {
   return {{"changed", true}, {"accepted", accepted}, {"revision", doc.revision}};
 }
 
-}  // namespace galley
+}  // namespace palimpsest

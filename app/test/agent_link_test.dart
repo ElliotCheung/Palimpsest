@@ -1,10 +1,11 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:galley/agent/link.dart';
+import 'package:palimpsest/agent/link.dart';
 
-const installed = r'C:\Users\me\AppData\Local\Programs\Galley\galley.exe';
-const dev = r'C:\Users\me\galley\dist\Build-20261213\galley.exe';
+const installed =
+    r'C:\Users\me\AppData\Local\Programs\Palimpsest\palimpsest.exe';
+const dev = r'C:\Users\me\palimpsest\dist\Build-20261213\palimpsest.exe';
 
-/// A pretend Galley window, as the native transport would see it.
+/// A pretend Palimpsest window, as the native transport would see it.
 class FakeWindow {
   final int id;
   final String exe;
@@ -57,7 +58,7 @@ class FakeWindow {
     return {
       'ok': true,
       'result': switch (tool) {
-        'galley_connect' => {'status': 'connected', 'document': document},
+        'palimpsest_connect' => {'status': 'connected', 'document': document},
         _ => {'tool': tool},
       },
       'window': meta,
@@ -152,7 +153,9 @@ void main() {
       ]);
     final l = link(native);
     addTearDown(l.close);
-    final result = await l.call('galley_connect', {'client': 'Claude Code'});
+    final result = await l.call('palimpsest_connect', {
+      'client': 'Claude Code',
+    });
     expect(result['status'], 'connected');
     expect((result['window'] as Map)['id'], 10);
     expect((result['window'] as Map)['document'], '音乐笔记');
@@ -171,16 +174,16 @@ void main() {
         ]);
       final l = link(native);
       addTearDown(l.close);
-      final ask = await l.call('galley_connect', {'client': 'Claude Code'});
+      final ask = await l.call('palimpsest_connect', {'client': 'Claude Code'});
       expect(ask['status'], 'choose_window');
       expect((ask['windows'] as List).map((w) => w['document']), ['旧书', '新书']);
       expect(native.calls, isNot(contains('exchange')));
-      final chosen = await l.call('galley_connect', {
+      final chosen = await l.call('palimpsest_connect', {
         'client': 'Claude Code',
         'window': '新书',
       });
       expect((chosen['window'] as Map)['id'], 12);
-      final byId = await l.call('galley_connect', {
+      final byId = await l.call('palimpsest_connect', {
         'client': 'Claude Code',
         'window': '10',
       });
@@ -192,17 +195,17 @@ void main() {
     final native = FakeNative()..windows.add(FakeWindow(11, exe: dev));
     final l = link(native);
     addTearDown(l.close);
-    final ask = await l.call('galley_connect', {'client': 'Claude Code'});
+    final ask = await l.call('palimpsest_connect', {'client': 'Claude Code'});
     expect(ask['status'], 'choose_window');
     expect(ask['notice'], contains('other builds'));
-    final chosen = await l.call('galley_connect', {
+    final chosen = await l.call('palimpsest_connect', {
       'client': 'Claude Code',
       'window': '11',
     });
     expect(chosen['status'], 'connected');
   });
 
-  test('galley_windows: who holds each window, and who you are', () async {
+  test('palimpsest_windows: who holds each window, and who you are', () async {
     final native = FakeNative()
       ..windows.addAll([
         FakeWindow(10, document: 'A'),
@@ -211,7 +214,7 @@ void main() {
     native.windows[1].holder = 555;
     final l = link(native);
     addTearDown(l.close);
-    final list = await l.call('galley_windows', {});
+    final list = await l.call('palimpsest_windows', {});
     expect((list['you'] as Map)['helper'], 900);
     expect(((list['you'] as Map)['host'] as Map)['name'], 'claude.exe');
     final windows = (list['windows'] as List).cast<Map>();
@@ -222,39 +225,39 @@ void main() {
   });
 
   test(
-    'Galley restarts with the same document: the call goes through, with a notice',
+    'Palimpsest restarts with the same document: the call goes through, with a notice',
     () async {
       final native = FakeNative()..windows.add(FakeWindow(10, document: 'A'));
       final l = link(native);
       addTearDown(l.close);
-      await l.call('galley_connect', {'client': 'Claude Code'});
+      await l.call('palimpsest_connect', {'client': 'Claude Code'});
       native.windows.first.open = false;
       native.windows.add(FakeWindow(20, document: 'A'));
-      final edited = await l.call('galley_edit', edit);
-      expect(edited['tool'], 'galley_edit');
+      final edited = await l.call('palimpsest_edit', edit);
+      expect(edited['tool'], 'palimpsest_edit');
       expect(edited['notice'], contains('now connected to window 20'));
       // The new window was joined (connect replayed) before the edit.
       expect(native.windows.last.received.map((r) => r.$1), [
-        'galley_connect',
-        'galley_edit',
+        'palimpsest_connect',
+        'palimpsest_edit',
       ]);
-      final status = await l.call('galley_status', {});
+      final status = await l.call('palimpsest_status', {});
       expect(((status['connection'] as Map)['window'] as Map)['id'], 20);
       expect(status.containsKey('notice'), isFalse);
     },
   );
 
   test(
-    'Galley restarts with another document: a change for the old one is refused',
+    'Palimpsest restarts with another document: a change for the old one is refused',
     () async {
       final native = FakeNative()..windows.add(FakeWindow(10, document: 'A'));
       final l = link(native);
       addTearDown(l.close);
-      await l.call('galley_connect', {'client': 'Claude Code'});
+      await l.call('palimpsest_connect', {'client': 'Claude Code'});
       native.windows.first.open = false;
       native.windows.add(FakeWindow(20, document: 'B'));
       await expectLater(
-        l.call('galley_edit', edit),
+        l.call('palimpsest_edit', edit),
         throwsA(
           isA<StateError>().having(
             (e) => e.message,
@@ -264,8 +267,8 @@ void main() {
         ),
       );
       // Having been told, the next change goes to B.
-      final edited = await l.call('galley_edit', edit);
-      expect(edited['tool'], 'galley_edit');
+      final edited = await l.call('palimpsest_edit', edit);
+      expect(edited['tool'], 'palimpsest_edit');
       expect(native.windows.last.received.last.$3, 'id-B');
     },
   );
@@ -274,26 +277,29 @@ void main() {
     final native = FakeNative()..windows.add(FakeWindow(10, document: 'A'));
     final l = link(native);
     addTearDown(l.close);
-    await l.call('galley_connect', {'client': 'Claude Code'});
+    await l.call('palimpsest_connect', {'client': 'Claude Code'});
     native.failNext = {
       'reason': 'ended',
       'delivered': 'unknown',
       'error': 'ended while handling',
     };
-    await expectLater(l.call('galley_edit', edit), throwsA(isA<StateError>()));
+    await expectLater(
+      l.call('palimpsest_edit', edit),
+      throwsA(isA<StateError>()),
+    );
     expect(
-      native.windows.first.received.where((r) => r.$1 == 'galley_edit'),
+      native.windows.first.received.where((r) => r.$1 == 'palimpsest_edit'),
       isEmpty,
     );
     // A read cut off the same way is asked again.
-    native.failTool = 'galley_read';
+    native.failTool = 'palimpsest_read';
     native.failNext = {
       'reason': 'ended',
       'delivered': 'unknown',
       'error': 'ended while handling',
     };
-    final read = await l.call('galley_read', {'page': 1});
-    expect(read['tool'], 'galley_read');
+    final read = await l.call('palimpsest_read', {'page': 1});
+    expect(read['tool'], 'palimpsest_read');
   });
 
   test(
@@ -302,14 +308,14 @@ void main() {
       final native = FakeNative()..windows.add(FakeWindow(10, document: 'A'));
       final l = link(native);
       addTearDown(l.close);
-      await l.call('galley_connect', {'client': 'Claude Code'});
+      await l.call('palimpsest_connect', {'client': 'Claude Code'});
       native.failNext = {
         'reason': 'busy',
         'delivered': 'no',
-        'error': 'Another assistant holds this Galley window',
+        'error': 'Another assistant holds this Palimpsest window',
       };
       await expectLater(
-        l.call('galley_status', {}),
+        l.call('palimpsest_status', {}),
         throwsA(isA<StateError>()),
       );
     },
@@ -319,21 +325,21 @@ void main() {
     final native = FakeNative()..windows.add(FakeWindow(10, document: 'A'));
     final l = link(native, idle: const Duration(milliseconds: 20));
     addTearDown(l.close);
-    await l.call('galley_connect', {'client': 'Claude Code'});
+    await l.call('palimpsest_connect', {'client': 'Claude Code'});
     expect(native.windows.first.holder, 900);
     await Future<void>.delayed(const Duration(milliseconds: 60));
     expect(native.calls.last, 'disconnect');
     expect(native.windows.first.holder, isNull);
     // The subscription check does not reopen it.
     await expectLater(
-      l.call('galley_wait', {'timeout': 0}, background: true),
+      l.call('palimpsest_wait', {'timeout': 0}, background: true),
       throwsA(isA<StateError>()),
     );
-    final status = await l.call('galley_status', {});
-    expect(status['tool'], 'galley_status');
+    final status = await l.call('palimpsest_status', {});
+    expect(status['tool'], 'palimpsest_status');
     expect(native.windows.first.received.map((r) => r.$1).toList().sublist(1), [
-      'galley_connect',
-      'galley_status',
+      'palimpsest_connect',
+      'palimpsest_status',
     ]);
   });
 
@@ -342,12 +348,12 @@ void main() {
     final l = link(native);
     addTearDown(l.close);
     await expectLater(
-      l.call('galley_status', {}),
+      l.call('palimpsest_status', {}),
       throwsA(
         isA<StateError>().having(
           (e) => e.message,
           'm',
-          contains('galley_connect'),
+          contains('palimpsest_connect'),
         ),
       ),
     );
@@ -358,10 +364,10 @@ void main() {
     final native = FakeNative()..windows.add(FakeWindow(10, document: 'A'));
     final l = link(native);
     addTearDown(l.close);
-    await l.call('galley_connect', {'client': 'Claude Code'});
+    await l.call('palimpsest_connect', {'client': 'Claude Code'});
     native.windows.first.open = false;
     await expectLater(
-      l.call('galley_edit', edit),
+      l.call('palimpsest_edit', edit),
       throwsA(
         isA<StateError>().having(
           (e) => e.message,

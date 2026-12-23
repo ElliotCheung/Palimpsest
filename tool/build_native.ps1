@@ -1,5 +1,5 @@
 #Requires -Version 7.0
-# Builds galley_native.dll with the Visual Studio C++ tools (no PATH changes)
+# Builds palimpsest_native.dll with the Visual Studio C++ tools (no PATH changes)
 # and puts MuPDF's DLL beside it, where the tests and the app look for it.
 param([string]$Configuration = 'Release')
 $ErrorActionPreference = 'Stop'
@@ -19,9 +19,9 @@ $build = Join-Path $root 'build/native'
 $include = (Join-Path $mupdf 'include') -replace '\\', '/'
 $library = (Join-Path $mupdf 'lib/mupdfcpp64.lib') -replace '\\', '/'
 & $cmake -S (Join-Path $root 'native') -B $build -G $generator -A x64 `
-    "-DGALLEY_MUPDF_INCLUDE=$include" "-DGALLEY_MUPDF_LIBRARY=$library" | Out-Host
+    "-DPALIMPSEST_MUPDF_INCLUDE=$include" "-DPALIMPSEST_MUPDF_LIBRARY=$library" | Out-Host
 if ($LASTEXITCODE) { throw 'CMake configure failed.' }
 & $cmake --build $build --config $Configuration --parallel | Out-Host
 if ($LASTEXITCODE) { throw 'Native build failed.' }
 Copy-Item -LiteralPath (Join-Path $mupdf 'bin/mupdfcpp64.dll') (Join-Path $build $Configuration) -Force
-Write-Host "Built $(Join-Path $build "$Configuration/galley_native.dll")"
+Write-Host "Built $(Join-Path $build "$Configuration/palimpsest_native.dll")"

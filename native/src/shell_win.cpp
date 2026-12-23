@@ -1,6 +1,6 @@
 // The Windows file dialogs, owned by this process's window.
 //
-//   galley_pick({"kind":"open"|"openMany"|"save"|"folder", "title":"...",
+//   palimpsest_pick({"kind":"open"|"openMany"|"save"|"folder", "title":"...",
 //                "filters":[["PDF","*.pdf"],...], "folder":"initial folder",
 //                "name":"suggested file name", "extension":"pdf"})
 //     -> {"ok":true,"paths":[...]}   (empty when cancelled)
@@ -155,7 +155,7 @@ char* text(const json& value) {
 
 }  // namespace
 
-extern "C" __declspec(dllexport) char* galley_pick(const char* request) {
+extern "C" __declspec(dllexport) char* palimpsest_pick(const char* request) {
   // The dialog needs a single-threaded apartment; the caller's thread may
   // already be in another one, so it gets a thread of its own.
   const std::string copy(request);

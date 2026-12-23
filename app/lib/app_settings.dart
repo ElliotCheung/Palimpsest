@@ -24,8 +24,8 @@ String newPairingKey() {
 }
 
 /// User preferences: theme, recent files and assistants. Stored only when
-/// changed, under `%LOCALAPPDATA%\Galley\settings.json` (or the file
-/// GALLEY_SETTINGS names); never inside a PDF or beside one.
+/// changed, under `%LOCALAPPDATA%\Palimpsest\settings.json` (or the file
+/// PALIMPSEST_SETTINGS names); never inside a PDF or beside one.
 class AppSettings extends ChangeNotifier {
   final String? path;
   ThemeChoice _theme;
@@ -53,10 +53,10 @@ class AppSettings extends ChangeNotifier {
   }) : this._(null, theme, [], assistants: assistants);
 
   static String? defaultPath() {
-    final override = Platform.environment['GALLEY_SETTINGS'];
+    final override = Platform.environment['PALIMPSEST_SETTINGS'];
     if (override != null && override.isNotEmpty) return override;
     final base = Platform.environment['LOCALAPPDATA'];
-    return base == null ? null : p.join(base, 'Galley', 'settings.json');
+    return base == null ? null : p.join(base, 'Palimpsest', 'settings.json');
   }
 
   static AppSettings load([String? path]) {

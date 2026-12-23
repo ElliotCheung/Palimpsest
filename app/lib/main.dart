@@ -8,7 +8,7 @@ import 'app.dart';
 import 'app_settings.dart';
 
 Future<void> main(List<String> arguments) async {
-  // `galley.exe --mcp`: an assistant host's connection to the open window.
+  // `palimpsest.exe --mcp`: an assistant host's connection to the open window.
   if (arguments.isNotEmpty && arguments.first == '--mcp') {
     exit(await runAgentStdio(arguments));
   }
@@ -16,7 +16,7 @@ Future<void> main(List<String> arguments) async {
   final settings = AppSettings.load();
   final bridge = AgentBridge(settings)..start();
   runApp(
-    GalleyApp(
+    PalimpsestApp(
       initialFile: launchFile(arguments),
       settings: settings,
       bridge: bridge,
@@ -24,7 +24,7 @@ Future<void> main(List<String> arguments) async {
   );
 }
 
-/// `galley.exe <file.pdf>` or `galley.exe --open <file.pdf>`.
+/// `palimpsest.exe <file.pdf>` or `palimpsest.exe --open <file.pdf>`.
 String? launchFile(List<String> arguments) {
   final i = arguments.indexOf('--open');
   if (i >= 0 && i + 1 < arguments.length) return arguments[i + 1];

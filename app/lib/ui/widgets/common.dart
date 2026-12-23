@@ -1,4 +1,4 @@
-/// Page furniture and surfaces from paper_clay, and the few words Galley
+/// Page furniture and surfaces from paper_clay, and the few words Palimpsest
 /// adds to them.
 library;
 

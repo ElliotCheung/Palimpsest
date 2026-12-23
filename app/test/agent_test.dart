@@ -4,14 +4,14 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:galley/agent/bridge.dart';
-import 'package:galley/agent/contract.dart';
-import 'package:galley/agent/doing.dart';
-import 'package:galley/agent/mcp.dart';
-import 'package:galley/app_settings.dart';
-import 'package:galley/engine.dart';
-import 'package:galley/session.dart';
-import 'package:galley_core/galley_core.dart';
+import 'package:palimpsest/agent/bridge.dart';
+import 'package:palimpsest/agent/contract.dart';
+import 'package:palimpsest/agent/doing.dart';
+import 'package:palimpsest/agent/mcp.dart';
+import 'package:palimpsest/app_settings.dart';
+import 'package:palimpsest/engine.dart';
+import 'package:palimpsest/session.dart';
+import 'package:palimpsest_core/palimpsest_core.dart';
 import 'package:paper_clay/agent_task.dart';
 import 'package:path/path.dart' as p;
 
@@ -64,7 +64,7 @@ class Rig {
 
   /// Connects [client] as "Claude Code" and lets it in.
   Future<void> connect([int client = 1]) async {
-    await call('galley_connect', {'client': 'Claude Code'}, client);
+    await call('palimpsest_connect', {'client': 'Claude Code'}, client);
     bridge.allow();
   }
 
@@ -83,7 +83,7 @@ Matcher refusesWith(String words) => throwsA(
 );
 
 void main() {
-  setUpAll(() => tmp = Directory.systemTemp.createTempSync('galley_agent'));
+  setUpAll(() => tmp = Directory.systemTemp.createTempSync('palimpsest_agent'));
   tearDownAll(() => tmp.deleteSync(recursive: true));
 
   late Rig r;
@@ -93,25 +93,33 @@ void main() {
   group('connection', () {
     test('an assistant waits to be allowed, and is told when it is', () async {
       await r.open('writer.pdf');
-      final asked = await r.call('galley_connect', {'client': 'Claude Code'});
+      final asked = await r.call('palimpsest_connect', {
+        'client': 'Claude Code',
+      });
       expect(asked['status'], 'awaiting_approval');
       expect(r.bridge.state, AgentState.waiting);
       expect(r.bridge.clientName, 'Claude Code');
-      await expectLater(r.call('galley_status'), refusesWith('Not connected'));
+      await expectLater(
+        r.call('palimpsest_status'),
+        refusesWith('Not connected'),
+      );
       r.bridge.allow();
-      final events = await r.call('galley_wait', {'since': 0, 'timeout': 0});
+      final events = await r.call('palimpsest_wait', {
+        'since': 0,
+        'timeout': 0,
+      });
       expect(
         (events['events'] as List).map((e) => (e as Map)['now']),
         contains('connected'),
       );
-      expect((await r.call('galley_status'))['document']['pages'], 1);
+      expect((await r.call('palimpsest_status'))['document']['pages'], 1);
     });
 
     test('a declined host is refused without asking again', () async {
-      await r.call('galley_connect', {'client': 'Claude Code'});
+      await r.call('palimpsest_connect', {'client': 'Claude Code'});
       r.bridge.decline();
       await expectLater(
-        r.call('galley_connect', {'client': 'Claude Code'}),
+        r.call('palimpsest_connect', {'client': 'Claude Code'}),
         refusesWith('declined'),
       );
       expect(r.bridge.state, AgentState.listening);
@@ -120,7 +128,7 @@ void main() {
     test('a host that was set up attaches at once', () async {
       final key = r.settings.addHost('Desk assistant');
       final answer = await r.call(
-        'galley_connect',
+        'palimpsest_connect',
         {'client': 'whatever it calls itself'},
         1,
         key,
@@ -133,7 +141,7 @@ void main() {
     test('one assistant at a time', () async {
       await r.connect();
       await expectLater(
-        r.call('galley_connect', {'client': 'Another'}, 2),
+        r.call('palimpsest_connect', {'client': 'Another'}, 2),
         refusesWith('Another assistant'),
       );
     });
@@ -150,7 +158,7 @@ void main() {
       await r.connect();
       await expectLater(
         r.call(
-          'galley_edit',
+          'palimpsest_edit',
           {
             'changes': [
               {
@@ -166,7 +174,7 @@ void main() {
         refusesWith('not the file this change was meant for'),
       );
       final status = await r.call(
-        'galley_status',
+        'palimpsest_status',
         {},
         1,
         null,
@@ -177,9 +185,9 @@ void main() {
 
     test('with no file open, status says so', () async {
       await r.connect();
-      expect((await r.call('galley_status'))['document'], isNull);
+      expect((await r.call('palimpsest_status'))['document'], isNull);
       await expectLater(
-        r.call('galley_read', {'page': 1}),
+        r.call('palimpsest_read', {'page': 1}),
         refusesWith('No file is open'),
       );
     });
@@ -189,7 +197,7 @@ void main() {
     test('read gives the text and the lines that can be changed', () async {
       await r.open('writer.pdf');
       await r.connect();
-      final read = await r.call('galley_read', {'page': 1});
+      final read = await r.call('palimpsest_read', {'page': 1});
       final page = (read['pages'] as List).single as Map;
       expect(page['page'], 1);
       expect(page['text'], contains('Quarterly report'));
@@ -200,7 +208,7 @@ void main() {
         isTrue,
       );
       await expectLater(
-        r.call('galley_read', {'page': 99}),
+        r.call('palimpsest_read', {'page': 99}),
         refusesWith('no page 99'),
       );
     });
@@ -208,14 +216,14 @@ void main() {
     test('several pages, the contents, and a search', () async {
       await r.open('book.pdf');
       await r.connect();
-      final read = await r.call('galley_read', {'page': 2, 'count': 5});
+      final read = await r.call('palimpsest_read', {'page': 2, 'count': 5});
       expect((read['pages'] as List).map((pg) => (pg as Map)['page']), [2, 3]);
-      final outline = await r.call('galley_read', {'outline': true});
+      final outline = await r.call('palimpsest_read', {'outline': true});
       expect(
         (outline['outline'] as List).map((o) => (o as Map)['title']),
         contains('Chapter 2'),
       );
-      final found = await r.call('galley_search', {'text': 'chapter'});
+      final found = await r.call('palimpsest_search', {'text': 'chapter'});
       expect(found['found'], greaterThanOrEqualTo(3));
       expect((found['hits'] as List).map((h) => (h as Map)['page']).toSet(), {
         1,
@@ -229,15 +237,15 @@ void main() {
       await r.connect();
       r.settings.sharePages = false;
       await expectLater(
-        r.call('galley_page', {'page': 1}),
+        r.call('palimpsest_page', {'page': 1}),
         refusesWith('does not share pictures'),
       );
       r.settings.sharePages = true;
-      final picture = await r.call('galley_page', {'page': 1});
+      final picture = await r.call('palimpsest_page', {'page': 1});
       expect(picture['imageMime'], 'image/png');
       final png = base64Decode(picture['imageBase64'] as String);
       expect(png.sublist(1, 4), 'PNG'.codeUnits);
-      final part = await r.call('galley_page', {
+      final part = await r.call('palimpsest_page', {
         'page': 1,
         'region': [0, 0, 0.5, 0.25],
       });
@@ -248,23 +256,29 @@ void main() {
       final s = await r.open('enc-user.pdf');
       await r.connect();
       expect(s.locked, isTrue);
-      final status = await r.call('galley_status');
+      final status = await r.call('palimpsest_status');
       expect(status['document']['locked'], isTrue);
       expect(status['notice'], contains('types its password in the window'));
       await expectLater(
-        r.call('galley_read', {'page': 1}),
+        r.call('palimpsest_read', {'page': 1}),
         refusesWith('do not ask them to tell it to you'),
       );
       // The person types it; the assistant hears that the file is open.
       await s.unlock('boss');
-      final events = await r.call('galley_wait', {'since': 0, 'timeout': 0});
+      final events = await r.call('palimpsest_wait', {
+        'since': 0,
+        'timeout': 0,
+      });
       expect(
         (events['events'] as List).any(
           (e) => (e as Map)['kind'] == 'document' && e['locked'] == false,
         ),
         isTrue,
       );
-      expect((await r.call('galley_read', {'page': 1}))['pages'], isNotEmpty);
+      expect(
+        (await r.call('palimpsest_read', {'page': 1}))['pages'],
+        isNotEmpty,
+      );
     });
 
     test(
@@ -273,21 +287,21 @@ void main() {
         // Opened with the password that only opens it: no copying, no changes.
         await r.open('enc-user.pdf', password: 'open sesame');
         await r.connect();
-        final status = await r.call('galley_status');
+        final status = await r.call('palimpsest_status');
         expect(status['document']['ownerAllows'], {
           'changes': false,
           'copyingText': false,
           'fillingForm': false,
         });
         await expectLater(
-          r.call('galley_read', {'page': 1}),
+          r.call('palimpsest_read', {'page': 1}),
           refusesWith('does not allow its text to be copied out'),
         );
         await expectLater(
-          r.call('galley_search', {'text': 'the'}),
+          r.call('palimpsest_search', {'text': 'the'}),
           refusesWith('does not allow its text to be copied out'),
         );
-        final edit = await r.call('galley_edit', {
+        final edit = await r.call('palimpsest_edit', {
           'changes': [
             {
               'op': 'text',
@@ -326,7 +340,7 @@ void main() {
       'a change is a suggestion: nothing changes until it is accepted',
       () async {
         final s = await writer();
-        final sent = await r.call('galley_edit', {
+        final sent = await r.call('palimpsest_edit', {
           'changes': [replace('second quarter', 'third quarter')],
         });
         final result = (sent['results'] as List).single as Map;
@@ -342,7 +356,10 @@ void main() {
         expect(waiting.state, SuggestionState.accepted);
         expect((await s.pageText(0))['text'], contains('third quarter'));
         expect(s.lastStep?.by, 'Claude Code');
-        final events = await r.call('galley_wait', {'since': 0, 'timeout': 0});
+        final events = await r.call('palimpsest_wait', {
+          'since': 0,
+          'timeout': 0,
+        });
         final decided = (events['events'] as List)
             .cast<Map>()
             .where((e) => e['kind'] == 'decided')
@@ -366,7 +383,7 @@ void main() {
       () async {
         final s = await writer();
         Future<String> errorOf(Map<String, dynamic> change) async =>
-            (((await r.call('galley_edit', {
+            (((await r.call('palimpsest_edit', {
                               'changes': [change],
                             }))['results']
                             as List)
@@ -379,7 +396,7 @@ void main() {
         );
         expect(await errorOf(replace('the', 'a')), contains('times'));
         // The third "the" on the page is one place.
-        final sent = await r.call('galley_edit', {
+        final sent = await r.call('palimpsest_edit', {
           'changes': [replace('the', 'a', occurrence: 2)],
         });
         expect((sent['results'] as List).single['status'], 'suggested');
@@ -391,7 +408,7 @@ void main() {
       'changes are taken in order, and it stops at the first that fails',
       () async {
         final s = await writer();
-        final sent = await r.call('galley_edit', {
+        final sent = await r.call('palimpsest_edit', {
           'changes': [
             replace('second quarter', 'third quarter'),
             replace('no such words here', 'x'),
@@ -411,7 +428,7 @@ void main() {
       'a suggestion whose line changed since is dropped, not forced',
       () async {
         final s = await writer();
-        await r.call('galley_edit', {
+        await r.call('palimpsest_edit', {
           'changes': [replace('second quarter', 'third quarter')],
         });
         final waiting = s.waiting.single;
@@ -428,7 +445,10 @@ void main() {
         expect(waiting.state, SuggestionState.stale);
         expect(waiting.note, contains('changed since'));
         expect((await s.pageText(0))['text'], contains('fourth quarter'));
-        final events = await r.call('galley_wait', {'since': 0, 'timeout': 0});
+        final events = await r.call('palimpsest_wait', {
+          'since': 0,
+          'timeout': 0,
+        });
         final kinds = [
           for (final e in events['events'] as List) (e as Map)['kind'],
         ];
@@ -440,7 +460,7 @@ void main() {
       'the assistant takes back its own, and only while they wait',
       () async {
         final s = await writer();
-        final sent = await r.call('galley_edit', {
+        final sent = await r.call('palimpsest_edit', {
           'changes': [
             replace('second quarter', 'third quarter'),
             replace('booklets', 'leaflets'),
@@ -451,7 +471,7 @@ void main() {
             (x as Map)['suggestion'] as String,
         ];
         await s.accept(s.suggestion(ids[1])!);
-        final back = await r.call('galley_undo', {
+        final back = await r.call('palimpsest_undo', {
           'suggestions': [...ids, 's99'],
         });
         final results = (back['results'] as List).cast<Map>();
@@ -467,11 +487,14 @@ void main() {
       'a dismissed suggestion is reported, and leaves the page alone',
       () async {
         final s = await writer();
-        await r.call('galley_edit', {
+        await r.call('palimpsest_edit', {
           'changes': [replace('second quarter', 'third quarter')],
         });
         s.dismiss(s.waiting.single);
-        final events = await r.call('galley_wait', {'since': 0, 'timeout': 0});
+        final events = await r.call('palimpsest_wait', {
+          'since': 0,
+          'timeout': 0,
+        });
         final decided = (events['events'] as List)
             .cast<Map>()
             .where((e) => e['kind'] == 'decided')
@@ -485,7 +508,7 @@ void main() {
       final s = await writer();
       final model = await s.model(0);
       final heading = model.lines.first;
-      final sent = await r.call('galley_edit', {
+      final sent = await r.call('palimpsest_edit', {
         'changes': [
           {
             'op': 'text',
@@ -507,7 +530,7 @@ void main() {
         'suggested',
       ]);
       // The line as the assistant read it has to be the line that is there.
-      final wrong = await r.call('galley_edit', {
+      final wrong = await r.call('palimpsest_edit', {
         'changes': [
           {
             'op': 'text',
@@ -539,7 +562,7 @@ void main() {
         await r.connect();
         final model = await s.model(0);
         final picture = model.drawings.firstWhere((d) => d.isImage);
-        final sent = await r.call('galley_edit', {
+        final sent = await r.call('palimpsest_edit', {
           'changes': [
             {
               'op': 'picture',
@@ -552,7 +575,7 @@ void main() {
           ],
         });
         expect((sent['results'] as List).single['status'], 'suggested');
-        final bad = await r.call('galley_edit', {
+        final bad = await r.call('palimpsest_edit', {
           'changes': [
             {
               'op': 'picture',
@@ -563,7 +586,7 @@ void main() {
         expect((bad['results'] as List).single['error'], contains('full path'));
         await s.accept(s.waiting.single);
         expect(s.lastStep?.what, 'Replaced a picture');
-        await r.call('galley_edit', {
+        await r.call('palimpsest_edit', {
           'changes': [
             {
               'op': 'remove',
@@ -579,14 +602,14 @@ void main() {
     test('a form is filled in field by field', () async {
       final s = await r.open('form.pdf');
       await r.connect();
-      final read = await r.call('galley_read', {'page': 1});
+      final read = await r.call('palimpsest_read', {'page': 1});
       final fields = (((read['pages'] as List).single as Map)['fields'] as List)
           .cast<Map>();
       expect(
         fields.map((f) => f['field']),
         containsAll(['name', 'agree', 'city']),
       );
-      final sent = await r.call('galley_edit', {
+      final sent = await r.call('palimpsest_edit', {
         'changes': [
           {
             'op': 'fill',
@@ -603,7 +626,7 @@ void main() {
         ],
       });
       expect((sent['results'] as List), hasLength(3));
-      final bad = await r.call('galley_edit', {
+      final bad = await r.call('palimpsest_edit', {
         'changes': [
           {
             'op': 'fill',
@@ -627,7 +650,7 @@ void main() {
     test('save writes a copy beside the original, never over it', () async {
       final s = await r.open('writer.pdf');
       await r.connect();
-      await r.call('galley_edit', {
+      await r.call('palimpsest_edit', {
         'changes': [
           {
             'op': 'replace',
@@ -637,7 +660,7 @@ void main() {
       });
       await s.accept(s.waiting.single);
       final original = File(s.path).readAsBytesSync();
-      final saved = await r.call('galley_save');
+      final saved = await r.call('palimpsest_save');
       final copy = saved['saved'] as String;
       expect(p.dirname(copy), p.dirname(s.path));
       expect(p.basename(copy), endsWith(' (edited).pdf'));
@@ -645,7 +668,7 @@ void main() {
       // The window still has its unsaved change, on its own file.
       expect(s.changed, isTrue);
       expect(s.path, isNot(copy));
-      final native = GalleyNative.load();
+      final native = PalimpsestNative.load();
       final again = native.call('open', {'path': copy});
       expect(
         native.call('text', {'doc': again['doc'], 'page': 0})['text'],
@@ -654,19 +677,19 @@ void main() {
       native.call('close', {'doc': again['doc']});
       // A second copy gets a name of its own.
       expect(
-        p.basename((await r.call('galley_save'))['saved'] as String),
+        p.basename((await r.call('palimpsest_save'))['saved'] as String),
         endsWith(' (edited 2).pdf'),
       );
       await expectLater(
-        r.call('galley_save', {'name': p.basename(s.path)}),
+        r.call('palimpsest_save', {'name': p.basename(s.path)}),
         refusesWith('That is the original'),
       );
       await expectLater(
-        r.call('galley_save', {'name': r'..\elsewhere.pdf'}),
+        r.call('palimpsest_save', {'name': r'..\elsewhere.pdf'}),
         refusesWith('plain file name'),
       );
       await expectLater(
-        r.call('galley_save', {'name': p.basename(copy)}),
+        r.call('palimpsest_save', {'name': p.basename(copy)}),
         refusesWith('already a file'),
       );
     });
@@ -685,14 +708,16 @@ void main() {
       final line = (await s.model(0)).lines.firstWhere((l) => l.editable);
       await s.editLine(0, line.line, '${line.text} x');
       await expectLater(
-        r.call('galley_open', {'path': data('book.pdf')}),
+        r.call('palimpsest_open', {'path': data('book.pdf')}),
         refusesWith('not saved'),
       );
       await s.undo();
-      final opened = await r.call('galley_open', {'path': data('book.pdf')});
+      final opened = await r.call('palimpsest_open', {
+        'path': data('book.pdf'),
+      });
       expect(asked, [data('book.pdf')]);
       expect(opened['opened'], endsWith('book.pdf'));
-      expect((await r.call('galley_status'))['document']['pages'], 3);
+      expect((await r.call('palimpsest_status'))['document']['pages'], 3);
     });
   });
 
@@ -700,15 +725,15 @@ void main() {
     test('every call is work of a kind, said in words, with its place', () {
       AgentDoing of(String tool, Map<String, dynamic> args) =>
           AgentDoing.of(tool, args, onScreen: 2, pageCount: 10);
-      final read = of('galley_read', {'page': 4, 'count': 3});
+      final read = of('palimpsest_read', {'page': 4, 'count': 3});
       expect(read.title, 'Reading the text');
       expect(read.task, AgentTask.reading);
       expect(read.where, 'Pages 4–6');
-      expect(of('galley_read', {'onScreen': true}).where, 'Page 3');
-      final search = of('galley_search', {'text': 'boundary'});
+      expect(of('palimpsest_read', {'onScreen': true}).where, 'Page 3');
+      final search = of('palimpsest_search', {'text': 'boundary'});
       expect(search.task, AgentTask.checking);
       expect(search.where, '“boundary”');
-      final edit = of('galley_edit', {
+      final edit = of('palimpsest_edit', {
         'changes': [
           {
             'op': 'replace',
@@ -722,7 +747,7 @@ void main() {
       });
       expect(edit.title, 'Suggesting changes');
       expect(edit.inWords, 'page 2 and 1 more');
-      expect(of('galley_page', {'page': 99}).pages, isEmpty);
+      expect(of('palimpsest_page', {'page': 99}).pages, isEmpty);
     });
 
     test(
@@ -731,11 +756,11 @@ void main() {
         await r.open('writer.pdf');
         await r.connect();
         r.bridge.workLinger = const Duration(milliseconds: 50);
-        await r.call('galley_read', {'page': 1});
+        await r.call('palimpsest_read', {'page': 1});
         expect(r.bridge.doing.value?.title, 'Reading the text');
         await Future<void>.delayed(const Duration(milliseconds: 120));
         expect(r.bridge.doing.value, isNull);
-        await r.call('galley_edit', {
+        await r.call('palimpsest_edit', {
           'changes': [
             {
               'op': 'replace',
@@ -773,32 +798,32 @@ void main() {
           'clientInfo': {'name': 'test'},
         },
       });
-      expect(init!['result']['serverInfo']['name'], 'galley');
+      expect(init!['result']['serverInfo']['name'], 'palimpsest');
       expect(init['result']['instructions'], contains('every change you send'));
       await send({'method': 'notifications/initialized'});
       final tools =
           (await send({'id': 3, 'method': 'tools/list'}))!['result']['tools']
               as List;
       expect(tools.map((t) => (t as Map)['name']), [
-        'galley_connect',
-        'galley_windows',
-        'galley_status',
-        'galley_open',
-        'galley_read',
-        'galley_search',
-        'galley_page',
-        'galley_edit',
-        'galley_undo',
-        'galley_show',
-        'galley_wait',
-        'galley_save',
+        'palimpsest_connect',
+        'palimpsest_windows',
+        'palimpsest_status',
+        'palimpsest_open',
+        'palimpsest_read',
+        'palimpsest_search',
+        'palimpsest_page',
+        'palimpsest_edit',
+        'palimpsest_undo',
+        'palimpsest_show',
+        'palimpsest_wait',
+        'palimpsest_save',
       ]);
 
       final connect = await send({
         'id': 4,
         'method': 'tools/call',
         'params': {
-          'name': 'galley_connect',
+          'name': 'palimpsest_connect',
           'arguments': {'client': 'Host'},
         },
       });
@@ -811,7 +836,7 @@ void main() {
         'id': 5,
         'method': 'tools/call',
         'params': {
-          'name': 'galley_read',
+          'name': 'palimpsest_read',
           'arguments': {'page': 999},
         },
       });
@@ -821,7 +846,7 @@ void main() {
         'id': 6,
         'method': 'tools/call',
         'params': {
-          'name': 'galley_read',
+          'name': 'palimpsest_read',
           'arguments': {'page': 1, 'password': 'x'},
         },
       });
@@ -844,7 +869,7 @@ void main() {
       final resource = await send({
         'id': 8,
         'method': 'resources/read',
-        'params': {'uri': 'galley://status'},
+        'params': {'uri': 'palimpsest://status'},
       });
       expect(
         jsonDecode(resource!['result']['contents'][0]['text'] as String),
@@ -881,10 +906,10 @@ void main() {
           reason: '${tool['name']}',
         );
       }
-      expect(agentToolChanges('galley_edit'), isTrue);
-      expect(agentToolChanges('galley_save'), isTrue);
-      expect(agentToolChanges('galley_read'), isFalse);
-      expect(agentToolChanges('galley_connect'), isFalse);
+      expect(agentToolChanges('palimpsest_edit'), isTrue);
+      expect(agentToolChanges('palimpsest_save'), isTrue);
+      expect(agentToolChanges('palimpsest_read'), isFalse);
+      expect(agentToolChanges('palimpsest_connect'), isFalse);
     });
   });
 }

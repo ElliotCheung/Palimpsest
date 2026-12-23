@@ -1,8 +1,8 @@
 // Renders the real app on the files in testdata/ into PNG files, so the
 // screens can be checked without a desktop session.
 //
-//   $env:GALLEY_SCREEN_OUT = '<folder for PNGs>'
-//   $env:GALLEY_NATIVE = '<repo>\build\native\Release\galley_native.dll'
+//   $env:PALIMPSEST_SCREEN_OUT = '<folder for PNGs>'
+//   $env:PALIMPSEST_NATIVE = '<repo>\build\native\Release\palimpsest_native.dll'
 //   flutter test test_screens
 //
 // On Windows it draws with the fonts the app uses there. Elsewhere it takes
@@ -16,11 +16,11 @@ import 'package:fluent_ui/fluent_ui.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:galley/agent/bridge.dart';
-import 'package:galley/app_settings.dart';
-import 'package:galley/engine.dart';
-import 'package:galley/ui/shell.dart';
-import 'package:galley/ui/theme.dart';
+import 'package:palimpsest/agent/bridge.dart';
+import 'package:palimpsest/app_settings.dart';
+import 'package:palimpsest/engine.dart';
+import 'package:palimpsest/ui/shell.dart';
+import 'package:palimpsest/ui/theme.dart';
 import 'package:path/path.dart' as p;
 
 import '../test/support.dart';
@@ -98,16 +98,16 @@ Future<void> loadFonts() async {
 }
 
 void main() {
-  final out = Platform.environment['GALLEY_SCREEN_OUT'];
+  final out = Platform.environment['PALIMPSEST_SCREEN_OUT'];
 
   testWidgets('screens', (tester) async {
     if (out == null) {
-      markTestSkipped('Set GALLEY_SCREEN_OUT.');
+      markTestSkipped('Set PALIMPSEST_SCREEN_OUT.');
       return;
     }
     await tester.runAsync(loadFonts);
     Directory(out).createSync(recursive: true);
-    final tmp = Directory.systemTemp.createTempSync('galley_screens');
+    final tmp = Directory.systemTemp.createTempSync('palimpsest_screens');
     addTearDown(() => tmp.deleteSync(recursive: true));
     tester.view.physicalSize = const Size(1600, 1000);
     tester.view.devicePixelRatio = 1;
@@ -229,13 +229,13 @@ void main() {
     // An assistant asks to connect.
     Future<Map<String, dynamic>> agent(String tool, Map<String, dynamic> a) =>
         bridge.handle(1, jsonEncode({'tool': tool, 'arguments': a}));
-    await agent('galley_connect', {'client': 'Claude Code'});
+    await agent('palimpsest_connect', {'client': 'Claude Code'});
     await shot('5-assistant-asks');
 
     // Allowed: it reads the page and suggests two corrections.
     bridge.allow();
-    await agent('galley_read', {'page': 1});
-    await agent('galley_edit', {
+    await agent('palimpsest_read', {'page': 1});
+    await agent('palimpsest_edit', {
       'changes': [
         {
           'op': 'replace',

@@ -44,13 +44,13 @@ Map<String, dynamic> _tool(
   },
 };
 
-/// The changes an assistant may suggest with galley_edit.
+/// The changes an assistant may suggest with palimpsest_edit.
 const agentEditOps = ['replace', 'text', 'remove', 'move', 'picture', 'fill'];
 
 final agentTools = <Map<String, dynamic>>[
   _tool(
-    'galley_connect',
-    'Join a Galley window and the PDF open in it. Without window, it joins the only window of this Galley build; when several are open (or only other builds), it changes nothing and returns status choose_window with the windows to choose from. A host the person set up in Galley attaches at once; otherwise the person allows or declines it in the app: call galley_wait to learn the answer, and do not retry after a decline. If Galley restarts, the connection follows the new window by itself and tells you in notice.',
+    'palimpsest_connect',
+    'Join a Palimpsest window and the PDF open in it. Without window, it joins the only window of this Palimpsest build; when several are open (or only other builds), it changes nothing and returns status choose_window with the windows to choose from. A host the person set up in Palimpsest attaches at once; otherwise the person allows or declines it in the app: call palimpsest_wait to learn the answer, and do not retry after a decline. If Palimpsest restarts, the connection follows the new window by itself and tells you in notice.',
     {
       'client': {
         'type': 'string',
@@ -64,26 +64,26 @@ final agentTools = <Map<String, dynamic>>[
         'minLength': 1,
         'maxLength': 200,
         'description':
-            'Which window: its id from galley_windows, or part of the name or path of the file open in it.',
+            'Which window: its id from palimpsest_windows, or part of the name or path of the file open in it.',
       },
     },
     required: ['client'],
   ),
   _tool(
-    'galley_windows',
-    'The open Galley windows of this Windows user, in any Windows session, without connecting: id, open file, installed or development build, Windows session, start time, whether it responds, and which assistant helper holds it (yours or another\'s). Also who you are: this helper\'s process, its Windows session and the host that started it. Use it instead of listing processes; never end Galley processes yourself.',
+    'palimpsest_windows',
+    'The open Palimpsest windows of this Windows user, in any Windows session, without connecting: id, open file, installed or development build, Windows session, start time, whether it responds, and which assistant helper holds it (yours or another\'s). Also who you are: this helper\'s process, its Windows session and the host that started it. Use it instead of listing processes; never end Palimpsest processes yourself.',
     {},
     readOnly: true,
   ),
   _tool(
-    'galley_status',
+    'palimpsest_status',
     'The open PDF: name, path, pages, whether it is protected and what its owner allows, whether it has a form, unsaved changes, the page the person is looking at (onScreen), what they have picked, and your suggestions that wait. Read this first, and again after a refusal.',
     {},
     readOnly: true,
   ),
   _tool(
-    'galley_open',
-    'Opens a PDF in the window, in place of the one that is open. Refused while the open file has unsaved changes (the person saves or closes it). A file that needs a password opens locked: the person types the password in the window, you never pass one. galley_wait reports kind document when it is open.',
+    'palimpsest_open',
+    'Opens a PDF in the window, in place of the one that is open. Refused while the open file has unsaved changes (the person saves or closes it). A file that needs a password opens locked: the person types the password in the window, you never pass one. palimpsest_wait reports kind document when it is open.',
     {
       'path': {
         'type': 'string',
@@ -95,7 +95,7 @@ final agentTools = <Map<String, dynamic>>[
     required: ['path'],
   ),
   _tool(
-    'galley_read',
+    'palimpsest_read',
     'The text of pages as it reads, block by block, and each line that can be changed: its number, its text, whether it is editable (and why not), with the page revision. Give page (and count for several pages), or onScreen true. Also the form fields on those pages (name, kind, value, options) and suggestions that wait there.',
     {
       'page': _page,
@@ -110,7 +110,7 @@ final agentTools = <Map<String, dynamic>>[
     readOnly: true,
   ),
   _tool(
-    'galley_search',
+    'palimpsest_search',
     'Finds words in the whole file, or from one page on: each place with its page and the line it is on. Plain text, ignoring case.',
     {
       'text': {'type': 'string', 'minLength': 1, 'maxLength': 200},
@@ -121,7 +121,7 @@ final agentTools = <Map<String, dynamic>>[
     readOnly: true,
   ),
   _tool(
-    'galley_page',
+    'palimpsest_page',
     'A page as a picture, to see its layout, a figure, or text that is only an image (a scan): the whole page, or a region of it at higher resolution. Needs the person\'s permission to share pictures of pages.',
     {
       'page': _page,
@@ -137,8 +137,8 @@ final agentTools = <Map<String, dynamic>>[
     readOnly: true,
   ),
   _tool(
-    'galley_edit',
-    'Suggests changes to the open PDF. Nothing in the file changes until the person accepts a suggestion in the window; each one they accept is a step they can undo. A text change is made inside its line and the rest of the page stays where it is, so keep the new text about as long as the old; a line cannot grow into the next one. Changes are checked in order against the page as it is now and the call stops at the first that does not fit. galley_wait reports what the person accepted or dismissed.',
+    'palimpsest_edit',
+    'Suggests changes to the open PDF. Nothing in the file changes until the person accepts a suggestion in the window; each one they accept is a step they can undo. A text change is made inside its line and the rest of the page stays where it is, so keep the new text about as long as the old; a line cannot grow into the next one. Changes are checked in order against the page as it is now and the call stops at the first that does not fit. palimpsest_wait reports what the person accepted or dismissed.',
     {
       'changes': {
         'type': 'array',
@@ -163,7 +163,7 @@ final agentTools = <Map<String, dynamic>>[
     required: ['changes'],
   ),
   _tool(
-    'galley_undo',
+    'palimpsest_undo',
     'Takes back your own suggestions that still wait. What the person accepted is theirs to undo, not yours.',
     {
       'suggestions': {
@@ -176,12 +176,12 @@ final agentTools = <Map<String, dynamic>>[
     required: ['suggestions'],
   ),
   _tool(
-    'galley_show',
+    'palimpsest_show',
     'Shows the person a page in the window (and a suggestion of yours on it), e.g. before you ask them about it. This scrolls their view, so use it when you mean to; reading needs no show.',
     {'page': _page, 'suggestion': _id},
   ),
   _tool(
-    'galley_wait',
+    'palimpsest_wait',
     'Waits (up to timeout seconds) for something to happen: the person allows the connection, accepts or dismisses your suggestions, changes the file themselves, saves it, opens or closes a file. Pass the cursor from the last result.',
     {
       'since': {'type': 'integer', 'minimum': 0},
@@ -190,7 +190,7 @@ final agentTools = <Map<String, dynamic>>[
     readOnly: true,
   ),
   _tool(
-    'galley_save',
+    'palimpsest_save',
     'Saves the file as it stands now (with the suggestions the person accepted) as a copy beside the original, named "<name> (edited).pdf", or with the name you give. The original is never written over; only the person saves over it, in the window. The copy keeps the original\'s protection.',
     {
       'name': {
@@ -207,7 +207,7 @@ final agentTools = <Map<String, dynamic>>[
 /// Whether [tool] can change the document or the window (it is then sent with
 /// the document it was meant for, and refused if another is open now).
 bool agentToolChanges(String tool) =>
-    tool != 'galley_connect' &&
+    tool != 'palimpsest_connect' &&
     agentTools.any(
       (t) =>
           t['name'] == tool &&
@@ -319,19 +319,19 @@ class AgentResource {
 
 const agentResources = [
   AgentResource(
-    'galley://status',
+    'palimpsest://status',
     'status',
     'Open PDF',
-    'The PDF open in Galley: pages, protection, the page on screen and suggestions that wait.',
-    'galley_status',
+    'The PDF open in Palimpsest: pages, protection, the page on screen and suggestions that wait.',
+    'palimpsest_status',
     {},
   ),
   AgentResource(
-    'galley://page',
+    'palimpsest://page',
     'page',
     'Page on screen',
     'The text and lines of the page the person is looking at.',
-    'galley_read',
+    'palimpsest_read',
     {'onScreen': true},
   ),
 ];
@@ -369,41 +369,41 @@ const agentPrompts = [
 String agentPromptText(String name, Map<String, dynamic> arguments) {
   switch (name) {
     case 'fill-form':
-      return '''Help me fill in the form in the PDF open in Galley.
-1. Call galley_connect, then galley_status.
-2. galley_read each page that has fields: every field has a name, a kind (text, checkbox, radio, combo, list), its value now and, for a list, its options.
+      return '''Help me fill in the form in the PDF open in Palimpsest.
+1. Call palimpsest_connect, then palimpsest_status.
+2. palimpsest_read each page that has fields: every field has a name, a kind (text, checkbox, radio, combo, list), its value now and, for a list, its options.
 3. Ask me for what you do not know. Do not guess a name, a date, a number or a signature.
-4. Suggest each value with galley_edit op fill {page, field, value} (or on: true or false for a box). A combo or list takes one of its options.
-5. Use galley_wait to learn what I accepted; do not send a dismissed suggestion again.
+4. Suggest each value with palimpsest_edit op fill {page, field, value} (or on: true or false for a box). A combo or list takes one of its options.
+5. Use palimpsest_wait to learn what I accepted; do not send a dismissed suggestion again.
 6. End with the fields you suggested and the ones still empty.
 $_rules''';
     default:
       final from = int.tryParse('${arguments['from'] ?? ''}');
       final to = int.tryParse('${arguments['to'] ?? ''}');
       final pages = from == null
-          ? 'the page I am looking at (galley_read onScreen true), then ask me how far to go'
+          ? 'the page I am looking at (palimpsest_read onScreen true), then ask me how far to go'
           : to == null || to == from
           ? 'page $from'
           : 'pages $from to $to';
-      return '''Proofread the PDF open in Galley: $pages.
-1. Call galley_connect, then galley_status. If the file is locked, ask me to type its password in the window. If its owner does not allow changes, say so and stop.
-2. galley_read the pages. Each line has its number and its text.
-3. For each mistake (a misspelling, a doubled word, a wrong character), suggest the correction with galley_edit op replace {page, find, replace}, with the smallest find text that is on the page once, and a reason. Keep the new text about as long as the old: it is set inside the same line and nothing else on the page moves.
+      return '''Proofread the PDF open in Palimpsest: $pages.
+1. Call palimpsest_connect, then palimpsest_status. If the file is locked, ask me to type its password in the window. If its owner does not allow changes, say so and stop.
+2. palimpsest_read the pages. Each line has its number and its text.
+3. For each mistake (a misspelling, a doubled word, a wrong character), suggest the correction with palimpsest_edit op replace {page, find, replace}, with the smallest find text that is on the page once, and a reason. Keep the new text about as long as the old: it is set inside the same line and nothing else on the page moves.
 4. Leave wording, style and facts alone unless I asked for them. A line marked not editable (a scan, a drawn font) cannot be changed: list it for me.
-5. Use galley_wait to learn what I accepted or dismissed; do not send a dismissed suggestion again.
+5. Use palimpsest_wait to learn what I accepted or dismissed; do not send a dismissed suggestion again.
 6. End with what you suggested, page by page, and anything you could not change.
 $_rules''';
   }
 }
 
 const agentInstructions =
-    '''Galley is a PDF viewer and editor for Windows. It changes text where it stands: a line is edited in place, in the file's own font where it has the characters, and the rest of the page does not move. You help the person with the PDF open in a Galley window; they stay in control.
+    '''Palimpsest is a PDF viewer and editor for Windows. It changes text where it stands: a line is edited in place, in the file's own font where it has the characters, and the rest of the page does not move. You help the person with the PDF open in a Palimpsest window; they stay in control.
 
-Connect with galley_connect. A host the person set up in Galley attaches at once; otherwise they allow or decline you in the app (galley_wait tells you which; never retry a decline). If several Galley windows are open, connect answers choose_window with the list: pass window (an id, or part of the file name) to choose, or ask the person. galley_windows shows the windows, which helper holds each and which helper is yours, so you never need to list or end processes. When Galley restarts or another file opens, a change meant for the previous file is refused, so read again first.
+Connect with palimpsest_connect. A host the person set up in Palimpsest attaches at once; otherwise they allow or decline you in the app (palimpsest_wait tells you which; never retry a decline). If several Palimpsest windows are open, connect answers choose_window with the list: pass window (an id, or part of the file name) to choose, or ask the person. palimpsest_windows shows the windows, which helper holds each and which helper is yours, so you never need to list or end processes. When Palimpsest restarts or another file opens, a change meant for the previous file is refused, so read again first.
 
-The file: pages are numbered from 1, as the window shows them. galley_read gives each page's text in blocks and its lines; a line is what you change. A line that is not editable says why (the text layer of a scan, a drawn font, vertical writing). galley_page gives a page as a picture when the person shares pictures; text is read either way, unless the file's owner switched off copying.
+The file: pages are numbered from 1, as the window shows them. palimpsest_read gives each page's text in blocks and its lines; a line is what you change. A line that is not editable says why (the text layer of a scan, a drawn font, vertical writing). palimpsest_page gives a page as a picture when the person shares pictures; text is read either way, unless the file's owner switched off copying.
 
-Authority: every change you send with galley_edit is a suggestion. The person sees it marked on the page and accepts or dismisses it; an accepted one is a step they can undo. A suggestion is checked against the page as it is when they accept it, and one whose line has changed since is dropped as stale: read again and suggest afresh, never resend blindly. You can take back only your own waiting suggestions (galley_undo). You cannot save over the original: galley_save writes a copy beside it.
+Authority: every change you send with palimpsest_edit is a suggestion. The person sees it marked on the page and accepts or dismisses it; an accepted one is a step they can undo. A suggestion is checked against the page as it is when they accept it, and one whose line has changed since is dropped as stale: read again and suggest afresh, never resend blindly. You can take back only your own waiting suggestions (palimpsest_undo). You cannot save over the original: palimpsest_save writes a copy beside it.
 
 Protected files: a file that needs a password is opened by the person, who types it in the window; never ask them to tell you a password. A file whose owner does not allow changes is read-only for you and for the person until they enter the owner password; do not look for a way round it.
 

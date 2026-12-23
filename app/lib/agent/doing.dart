@@ -38,9 +38,9 @@ class AgentDoing {
         ? onScreen
         : (args['page'] as int) - 1;
     switch (tool) {
-      case 'galley_status':
+      case 'palimpsest_status':
         return const AgentDoing('Looking over the file', AgentTask.reading);
-      case 'galley_read':
+      case 'palimpsest_read':
         return args['outline'] == true
             ? const AgentDoing('Reading the contents', AgentTask.reading)
             : AgentDoing(
@@ -53,19 +53,19 @@ class AgentDoing {
                   ),
                 ),
               );
-      case 'galley_search':
+      case 'palimpsest_search':
         return AgentDoing(
           'Searching the text',
           AgentTask.checking,
           sought: args['text'] as String?,
         );
-      case 'galley_page':
+      case 'palimpsest_page':
         return AgentDoing(
           'Looking at the page',
           AgentTask.looking,
           pages: known([here]),
         );
-      case 'galley_edit':
+      case 'palimpsest_edit':
         final changes = (args['changes'] as List).cast<Map<String, dynamic>>();
         final fills = changes.every((c) => c['op'] == 'fill');
         return AgentDoing(
@@ -80,20 +80,20 @@ class AgentDoing {
               if ((c['args'] as Map)['page'] case final int page) page - 1,
           ]),
         );
-      case 'galley_undo':
+      case 'palimpsest_undo':
         return const AgentDoing(
           'Taking back a suggestion',
           AgentTask.arranging,
         );
-      case 'galley_show':
+      case 'palimpsest_show':
         return AgentDoing(
           'Showing you a page',
           AgentTask.working,
           pages: known([here]),
         );
-      case 'galley_open':
+      case 'palimpsest_open':
         return const AgentDoing('Opening a file', AgentTask.working);
-      case 'galley_save':
+      case 'palimpsest_save':
         return const AgentDoing('Saving a copy', AgentTask.building);
       default:
         return AgentDoing(AgentTask.working.label, AgentTask.working);

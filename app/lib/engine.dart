@@ -1,7 +1,7 @@
 import 'dart:async';
 import 'dart:isolate';
 
-import 'package:galley_core/galley_core.dart';
+import 'package:palimpsest_core/palimpsest_core.dart';
 
 /// The PDF engine as the window uses it: every call off the UI isolate, so
 /// the window keeps drawing while a page is drawn or a file is saved.
@@ -17,7 +17,7 @@ abstract class Engine {
     List<double>? clip,
   });
 
-  /// The Windows file dialog ([GalleyNative.pick]); empty when cancelled.
+  /// The Windows file dialog ([PalimpsestNative.pick]); empty when cancelled.
   Future<List<String>> pick(
     String kind, {
     String? title,
@@ -48,7 +48,7 @@ class IsolateEngine implements Engine {
     Json arguments,
   ) => () {
     try {
-      return (GalleyNative.load().call(op, arguments), null, null);
+      return (PalimpsestNative.load().call(op, arguments), null, null);
     } on EngineError catch (e) {
       return (null, e.code, e.message);
     } catch (e) {
@@ -70,7 +70,7 @@ class IsolateEngine implements Engine {
     double scale,
     List<double>? clip,
   ) =>
-      () => GalleyNative.load().render(
+      () => PalimpsestNative.load().render(
         doc: doc,
         page: page,
         scale: scale,
@@ -95,7 +95,7 @@ class IsolateEngine implements Engine {
     String? name,
     String? extension,
   ) =>
-      () => GalleyNative.load().pick(
+      () => PalimpsestNative.load().pick(
         kind,
         title: title,
         filters: filters,
@@ -108,13 +108,13 @@ class IsolateEngine implements Engine {
 /// The engine on the calling isolate, answered at once (tests, and the
 /// command line).
 class DirectEngine implements Engine {
-  final GalleyNative native;
+  final PalimpsestNative native;
 
   /// What the file dialog answers with, in tests.
   List<String> Function(String kind)? onPick;
 
-  DirectEngine([GalleyNative? native, this.onPick])
-    : native = native ?? GalleyNative.load();
+  DirectEngine([PalimpsestNative? native, this.onPick])
+    : native = native ?? PalimpsestNative.load();
 
   @override
   Future<Json> call(String op, [Json arguments = const {}]) {

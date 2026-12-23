@@ -4,7 +4,7 @@ import 'dart:ui' show AppExitResponse;
 
 import 'package:fluent_ui/fluent_ui.dart';
 import 'package:flutter/services.dart';
-import 'package:galley_core/galley_core.dart';
+import 'package:palimpsest_core/palimpsest_core.dart';
 import 'package:paper_clay/lists.dart';
 import 'package:path/path.dart' as p;
 
@@ -169,13 +169,13 @@ class AppShellState extends State<AppShell> {
   ) => switch (e) {
     EngineError(code: 'not-pdf') => (
       title: '${p.basename(path)} is not a PDF',
-      help: 'Galley opens PDF files. This one is something else.',
+      help: 'Palimpsest opens PDF files. This one is something else.',
       details: path,
     ),
     _ => (
       title: '${p.basename(path)} could not be opened',
       help:
-          'The file may have moved, or it is damaged beyond what Galley can '
+          'The file may have moved, or it is damaged beyond what Palimpsest can '
           'repair. The details say what was read.',
       details: '$path\n$e',
     ),
@@ -206,7 +206,7 @@ class AppShellState extends State<AppShell> {
     if (info.repaired) {
       notify(
         context,
-        'This file was damaged, and Galley repaired what it could read',
+        'This file was damaged, and Palimpsest repaired what it could read',
         message:
             'Look it over before you rely on it. Saving writes a clean copy.',
         severity: InfoBarSeverity.warning,
@@ -214,7 +214,7 @@ class AppShellState extends State<AppShell> {
     } else if (info.xfa) {
       notify(
         context,
-        'This form is of a kind Galley shows but cannot fill in',
+        'This form is of a kind Palimpsest shows but cannot fill in',
         message: 'It is an XFA form, which only some programs can fill in.',
       );
     }
@@ -486,7 +486,7 @@ class AppShellState extends State<AppShell> {
       secret: true,
       help:
           'Whoever protected this file set what may be done with it. Their '
-          'owner password lifts that for this window. Galley does not keep it.',
+          'owner password lifts that for this window. Palimpsest does not keep it.',
     );
     if (password == null || password.isEmpty || !mounted) return;
     try {
@@ -530,7 +530,7 @@ class AppShellState extends State<AppShell> {
     );
   }
 
-  void _settings([int initial = 0]) => showGalleySettings(
+  void _settings([int initial = 0]) => showPalimpsestSettings(
     context,
     settings: widget.settings,
     bridge: widget.bridge,
@@ -905,7 +905,7 @@ class AppShellState extends State<AppShell> {
     if (session == null) {
       final recent = widget.settings.recent;
       return AppSidebar(
-        name: 'Galley',
+        name: 'Palimpsest',
         mark: _mark,
         onCollapse: () => _view.sidebarOpen = false,
         top: [openRow, search],
@@ -925,7 +925,7 @@ class AppShellState extends State<AppShell> {
       );
     }
     return AppSidebar(
-      name: 'Galley',
+      name: 'Palimpsest',
       mark: _mark,
       onCollapse: () => _view.sidebarOpen = false,
       top: [
@@ -972,7 +972,7 @@ class _Opening extends StatelessWidget {
   );
 }
 
-/// What Galley knows about the open file, and what its owner allows.
+/// What Palimpsest knows about the open file, and what its owner allows.
 class _FileFacts extends StatelessWidget {
   final DocSession session;
   final VoidCallback onOwnerPassword;

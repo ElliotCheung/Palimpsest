@@ -89,13 +89,13 @@ BEGIN
     BEGIN
         BLOCK "040904e4"
         BEGIN
-            VALUE "CompanyName", "Galley contributors" "\0"
-            VALUE "FileDescription", "Galley" "\0"
+            VALUE "CompanyName", "Palimpsest contributors" "\0"
+            VALUE "FileDescription", "Palimpsest" "\0"
             VALUE "FileVersion", VERSION_AS_STRING "\0"
-            VALUE "InternalName", "galley" "\0"
-            VALUE "LegalCopyright", "Copyright (C) 2026 Galley contributors." "\0"
-            VALUE "OriginalFilename", "galley.exe" "\0"
-            VALUE "ProductName", "Galley" "\0"
+            VALUE "InternalName", "palimpsest" "\0"
+            VALUE "LegalCopyright", "Copyright (C) 2026 Palimpsest contributors." "\0"
+            VALUE "OriginalFilename", "palimpsest.exe" "\0"
+            VALUE "ProductName", "Palimpsest" "\0"
             VALUE "ProductVersion", VERSION_AS_STRING "\0"
         END
     END

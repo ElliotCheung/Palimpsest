@@ -1,4 +1,4 @@
-// The window on real files, with the real engine (GALLEY_NATIVE names the
+// The window on real files, with the real engine (PALIMPSEST_NATIVE names the
 // library when it is not beside the tests).
 import 'dart:convert';
 import 'dart:io';
@@ -7,16 +7,18 @@ import 'package:fluent_ui/fluent_ui.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:galley/agent/bridge.dart';
-import 'package:galley/app_settings.dart';
-import 'package:galley/session.dart';
-import 'package:galley_core/galley_core.dart';
+import 'package:palimpsest/agent/bridge.dart';
+import 'package:palimpsest/app_settings.dart';
+import 'package:palimpsest/session.dart';
+import 'package:palimpsest_core/palimpsest_core.dart';
 
 import 'support.dart';
 
 void main() {
   late Directory tmp;
-  setUpAll(() => tmp = Directory.systemTemp.createTempSync('galley_app_test'));
+  setUpAll(
+    () => tmp = Directory.systemTemp.createTempSync('palimpsest_app_test'),
+  );
   tearDownAll(() => tmp.deleteSync(recursive: true));
 
   testWidgets('the start page offers to open a PDF', (tester) async {
@@ -271,7 +273,7 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('bar-save')));
     await tester.pumpAndSettle();
     expect(session.changed, isFalse);
-    final native = GalleyNative.load();
+    final native = PalimpsestNative.load();
     final again = native.call('open', {'path': file});
     final text =
         native.call('text', {'doc': again['doc'], 'page': 0})['text'] as String;
@@ -427,7 +429,7 @@ void main() {
       final session = sessionOf(shell);
       Future<Map<String, dynamic>> agent(String tool, Map<String, dynamic> a) =>
           bridge.handle(1, jsonEncode({'tool': tool, 'arguments': a}));
-      await agent('galley_connect', {'client': 'Claude Code'});
+      await agent('palimpsest_connect', {'client': 'Claude Code'});
       await tester.pumpAndSettle();
       expect(
         find.text('Claude Code asks to work on your PDFs'),
@@ -435,7 +437,7 @@ void main() {
       );
       await tester.tap(find.text('Allow this time'));
       await tester.pumpAndSettle();
-      await agent('galley_edit', {
+      await agent('palimpsest_edit', {
         'changes': [
           {
             'op': 'replace',

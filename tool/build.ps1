@@ -1,6 +1,6 @@
 #Requires -Version 7.0
-# Builds galley_native.dll; checks and tests the binding (core) and the app;
-# then builds the app to app/build/windows/x64/runner/Release/galley.exe.
+# Builds palimpsest_native.dll; checks and tests the binding (core) and the app;
+# then builds the app to app/build/windows/x64/runner/Release/palimpsest.exe.
 param(
     [string]$Flutter = (Join-Path $env:LOCALAPPDATA 'MusicTagReviewDev/flutter/bin/flutter.bat'),
     [switch]$SkipTests,
@@ -29,7 +29,7 @@ function Invoke-Step([string]$What, [scriptblock]$Command) {
 
 & (Join-Path $PSScriptRoot 'build_native.ps1')
 # The tests open the engine that was just built.
-$env:GALLEY_NATIVE = Join-Path $root 'build/native/Release/galley_native.dll'
+$env:PALIMPSEST_NATIVE = Join-Path $root 'build/native/Release/palimpsest_native.dll'
 
 Push-Location (Join-Path $root 'core')
 try {
@@ -53,7 +53,7 @@ try {
     Invoke-Step 'flutter analyze (app)' { & $Flutter analyze --fatal-infos }
     if (!$SkipTests) { Invoke-Step 'App tests' { & $Flutter test } }
     Invoke-Step 'Windows build' { & $Flutter build windows --release }
-    Write-Host "Built $root\app\build\windows\x64\runner\Release\galley.exe"
+    Write-Host "Built $root\app\build\windows\x64\runner\Release\palimpsest.exe"
 } finally {
     Pop-Location
 }

@@ -11,10 +11,10 @@
 
 namespace {
 
-// `galley.exe --mcp …`: an assistant host (Claude Code, Pi, …) talks MCP
+// `palimpsest.exe --mcp …`: an assistant host (Claude Code, Pi, …) talks MCP
 // over this process's stdin/stdout, which the host passes as pipes. The Dart
 // entry point serves it and exits when stdin closes. No window: the open
-// Galley window is reached through the local agent pipe.
+// Palimpsest window is reached through the local agent pipe.
 int RunAssistantConnection(flutter::DartProject &project,
                            std::vector<std::string> arguments) {
   // Started by hand from a console (e.g. `--mcp --help`): no pipes were
@@ -65,11 +65,11 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
     return RunAssistantConnection(project, std::move(command_line_arguments));
   }
 
-  // Held for as long as a window of Galley is open, so an installer can
+  // Held for as long as a window of Palimpsest is open, so an installer can
   // ask for it to be closed before it replaces the files. The `--mcp`
   // copies above do not hold it.
   ::CreateMutexW(nullptr, FALSE,
-                 L"GalleyRunning-6E0B6C0B-5B0E-4B55-9B6C-2D1F6B0C7A41");
+                 L"PalimpsestRunning-6E0B6C0B-5B0E-4B55-9B6C-2D1F6B0C7A41");
 
   // Attach to console when present (e.g., 'flutter run') or create a
   // new console when running with a debugger.
@@ -89,7 +89,7 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
   FlutterWindow window(project);
   Win32Window::Point origin(10, 10);
   Win32Window::Size size(1440, 900);
-  if (!window.Create(L"Galley", origin, size)) {
+  if (!window.Create(L"Palimpsest", origin, size)) {
     return EXIT_FAILURE;
   }
   window.SetQuitOnClose(true);
