@@ -893,18 +893,33 @@ json insertText(Doc& doc, const json& request) {
         const fz_matrix tm = fz_concat(fz_make_matrix(1, 0, 0, -1, origin.x, origin.y), back);
         content += numbers({tm.a, tm.b, tm.c, tm.d, tm.e, tm.f}) + "Tm\n";
         Donor* current = nullptr;
-        std::string hex;
+        std::string hex, shown;
         float width = 0;
-        auto flush = [&] {
+        auto word = [&] {
           if (hex.empty()) return;
-          content += "<" + hex + "> Tj\n";
+          shown += "<" + hex + ">";
           hex.clear();
+        };
+        auto flush = [&] {
+          word();
+          if (shown.empty()) return;
+          content += "[" + shown + "] TJ\n";
+          shown.clear();
         };
         for (const Glyph& g : lines[k]) {
           if (g.font != current) {
             flush();
             content += "/" + g.font->resName + " " + numbers({size}) + "Tf\n";
             current = g.font;
+          }
+          if (g.ch == U' ') {
+            // A space is room between two words, not a glyph: many fonts draw
+            // the space and the no-break space with one glyph, and a reader
+            // of the file would be told the wrong one of the two.
+            word();
+            shown += numbers({-g.adv / size * 1000.0f});
+            width += g.adv;
+            continue;
           }
           char buffer[8];
           std::snprintf(buffer, sizeof buffer, "%04X", g.gid & 0xFFFF);

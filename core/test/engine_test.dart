@@ -974,7 +974,11 @@ void main() {
       native.call('save', {'doc': info.doc, 'path': copy, 'copy': true});
       final again = DocInfo.fromJson(native.call('open', {'path': copy}));
       opened.add(again.doc);
-      expect(pageText(again.doc, 0), contains('Read again on the'));
+      // A space is a plain space to whoever reads the file, in any font.
+      expect(
+        pageText(again.doc, 0).replaceAll('\n', ' '),
+        contains('Read again on the fourth of May, and the two figures agree.'),
+      );
       expect(read(again.doc).drawings.length, m.drawings.length + 2);
       // And each step comes off again, down to the page as it was.
       for (var i = 0; i < 4; i++) {
@@ -1017,7 +1021,11 @@ void main() {
         return;
       }
       expect(r['changed'], isTrue);
-      expect(pageText(info.doc, 0), contains('Reviewed 审阅'));
+      // Whatever a reader makes of the room between the two fonts.
+      expect(
+        pageText(info.doc, 0).replaceAll(RegExp(r'\s'), ''),
+        contains('Reviewed审阅'),
+      );
     });
   });
 }
