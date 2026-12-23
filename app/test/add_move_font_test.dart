@@ -179,7 +179,9 @@ void main() {
     expect(added.quad.bounds.top, inInclusiveRange(y - 3, y + 6));
     // Larger, from the controls under the page: all of it, still one step.
     await session.restyle(size: 18);
+    await tester.pump(const Duration(milliseconds: 200));
     await tester.pumpAndSettle();
+    expect(session.typing, same(typing));
     now = await session.model(0);
     added = now.lines.firstWhere((l) => l.text == 'Checked on site, 4 May');
     expect(added.size, closeTo(18, 0.1));
@@ -367,6 +369,18 @@ void main() {
     expect(again, isNot(same(typing)));
     expect(again.original, typing.original);
     expect((again.from, again.to), (from, to));
+    // The keys come back to the page a moment later.
+    await tester.pump(const Duration(milliseconds: 200));
+    await tester.pumpAndSettle();
+    expect(session.typing, same(again));
+    expect(
+      tester
+          .widget<EditableText>(find.byKey(const ValueKey('page-typing')))
+          .focusNode
+          .hasFocus,
+      isTrue,
+    );
+    expect(again.held, isFalse);
     // Undone in one step.
     await tester.tap(find.byKey(const ValueKey('typing-done')));
     await tester.pumpAndSettle();

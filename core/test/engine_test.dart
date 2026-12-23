@@ -990,15 +990,6 @@ void main() {
 
     test('new text takes letters its font lacks from another', () {
       final info = open('latex.pdf');
-      final r = native.call('insertText', {
-        'doc': info.doc,
-        'page': 0,
-        'x': 118,
-        'y': 236,
-        'text': 'Reviewed 审阅',
-      });
-      expect(r['changed'], isTrue);
-      expect(pageText(info.doc, 0), contains('Reviewed 审阅'));
       expect(
         () => native.call('insertText', {
           'doc': info.doc,
@@ -1009,6 +1000,24 @@ void main() {
         }),
         refuses('bad-request'),
       );
-    }, skip: Platform.isMacOS ? 'depends on the fonts of the machine' : null);
+      final Json r;
+      try {
+        r = native.call('insertText', {
+          'doc': info.doc,
+          'page': 0,
+          'x': 118,
+          'y': 236,
+          'text': 'Reviewed 审阅',
+        });
+      } on EngineError catch (e) {
+        // A computer with no Chinese font says so, and puts nothing there.
+        expect(e.code, 'no-glyph');
+        expect(native.call('history', {'doc': info.doc})['steps'], isEmpty);
+        markTestSkipped('No font with Chinese letters is on this computer.');
+        return;
+      }
+      expect(r['changed'], isTrue);
+      expect(pageText(info.doc, 0), contains('Reviewed 审阅'));
+    });
   });
 }

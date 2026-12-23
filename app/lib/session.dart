@@ -167,6 +167,10 @@ class Typing {
   /// under the page) without the typing ending.
   bool held = false;
 
+  /// Set when the keys should come back to the page (the font was set):
+  /// the page takes them, and clears this.
+  bool refocus = false;
+
   /// Whether the page has to be set again though the text is the same (the
   /// font of new text changed).
   bool stale = false;
@@ -525,11 +529,11 @@ class DocSession extends ChangeNotifier {
     final was = _placing;
     _placing = null;
     if (was is PlacingPicture && was.temporary) {
-      unawaited(
-        File(
-          was.file,
-        ).parent.delete(recursive: true).then((_) {}, onError: (_) {}),
-      );
+      // Only the folder that was made for it.
+      final folder = File(was.file).parent;
+      if (p.basename(folder.path).startsWith('palimpsest-sign-')) {
+        unawaited(folder.delete(recursive: true).then((_) {}, onError: (_) {}));
+      }
     }
   }
 
@@ -771,6 +775,7 @@ class DocSession extends ChangeNotifier {
       if (italic != null) fresh.italic = italic;
       t.stale = true;
       await _follow(t);
+      t.refocus = true;
       _changed();
       if (t.trouble case final trouble?) throw Refused(trouble);
       return;
@@ -806,7 +811,8 @@ class DocSession extends ChangeNotifier {
           again
             ..from = from > end ? end : from
             ..to = to > end ? end : to
-            ..held = true;
+            ..held = true
+            ..refocus = true;
           _changed();
         }
       }
@@ -1206,8 +1212,9 @@ class DocSession extends ChangeNotifier {
     }
     final m = await model(page);
     final index = r['drawing'] as int? ?? -1;
-    if (!_disposed && index >= 0 && index < m.drawings.length) {
-      if (by == you) _tool = Tool.move;
+    if (!_disposed && by == you && index >= 0 && index < m.drawings.length) {
+      // It is in hand at once, to be dragged and sized.
+      _tool = Tool.move;
       _picked = PickedDrawing(page, m.drawings[index]);
     }
     _changed();

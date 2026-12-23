@@ -94,6 +94,7 @@ class _PageSheetState extends State<PageSheet> {
   bool _ending = false;
   (Offset, Offset)? _lastCaret;
   Typing? _adopted;
+  Timer? _focusBack;
 
   /// The paragraph of this page being typed in, if one is.
   Typing? get _typing {
@@ -129,6 +130,7 @@ class _PageSheetState extends State<PageSheet> {
   void dispose() {
     _sharpen?.cancel();
     _blink?.cancel();
+    _focusBack?.cancel();
     HardwareKeyboard.instance.removeHandler(_arrowKey);
     session.removeListener(_sessionChanged);
     widget.images.watch(page).removeListener(_redraw);
@@ -430,8 +432,22 @@ class _PageSheetState extends State<PageSheet> {
     if (!mounted) return;
     _read();
     _adopt();
+    _refocus();
     if (_typing == null) _blink?.cancel();
     setState(() {});
+  }
+
+  /// After the font was set from the controls under the page, the keys come
+  /// back here: a moment later, once the list that was open has closed and
+  /// given the focus back to its button.
+  void _refocus() {
+    final t = _typing;
+    if (t == null || !t.refocus) return;
+    t.refocus = false;
+    _focusBack?.cancel();
+    _focusBack = Timer(const Duration(milliseconds: 150), () {
+      if (mounted && identical(_typing, t)) _typeFocus.requestFocus();
+    });
   }
 
   /// Asks for what this page needs and has not got: its links and fields,
