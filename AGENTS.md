@@ -1,0 +1,89 @@
+# Galley: guide for agents and contributors
+
+How to work on Galley's code, for a person or a coding assistant. What Galley
+is and why it is built this way: [docs/design.md](docs/design.md).
+
+This file is not for an assistant that edits a PDF with Galley over MCP: the
+server's own instructions (`app/lib/agent/contract.dart`) are the guide for
+that work.
+
+## Layout
+
+| Part | Where | Notes |
+|---|---|---|
+| Engine | `native/src/` | C++20 on MuPDF. One entry, `galley_call(op, json)`; `api.cpp` lists every op and error code |
+| Binding | `core/` | `galley_core`: FFI and the models. Pure Dart, no Flutter |
+| Window | `app/lib/` | `session.dart` is the open file; `ui/` the pages; `agent/` the MCP server |
+| Samples | `testdata/` | Made-up files only. Never add a real document |
+
+## Rules that keep it honest
+
+- **The engine decides.** Whether an edit is possible, permitted or stale is
+  answered in `native/`, never again in Dart. The window and the assistant link
+  only pass the answer on.
+- **Edits stay inside a line.** Nothing reflows. A change that would need to
+  move other lines is refused or left to the person, not approximated.
+- **A substitution is said.** When a font, a width or a position is not exactly
+  what the file had, the result carries a `note`, and the window shows it.
+- **MuPDF errors travel by longjmp.** Keep C++ objects with destructors out of
+  `fz_try` blocks, and keep the DLL on the shared C runtime (/MD).
+- **Replies are malloc'd** and freed with `galley_free`, on every path.
+- **An assistant suggests; the person decides.** No tool changes the file, takes
+  a password or writes over the original. Do not add one that does.
+- **Protected files keep their owner's limits** unless the owner password was
+  given (`requirePermission`).
+
+## Commands
+
+```bash
+# Linux (engine and all tests)
+cmake -S native -B build/native $(tool/dev_mupdf.sh .venv/bin/python) -DCMAKE_BUILD_TYPE=Release && cmake --build build/native --parallel
+(cd core && dart analyze --fatal-infos && dart test)
+(cd app && flutter analyze --fatal-infos && flutter test)
+# Screens, to look at: PNGs of the main states
+(cd app && GALLEY_SCREEN_OUT=/tmp/shots flutter test test_screens)
+```
+
+```powershell
+# Windows (everything, and galley.exe)
+./tool/build.ps1
+```
+
+Format with `dart format lib test` before a commit; the Windows check fails on
+unformatted code.
+
+GitHub Actions minutes are short on this account. The Windows check runs on
+main, v* tags, pull requests and by hand only; do not add a trigger for
+working branches, and read a failed run's log before starting another.
+
+## Interface: paper_clay first
+
+Galley's look and its way of speaking come from the shared
+[`paper_clay`](https://github.com/ElliotCheung/paper_clay) package, which Imprint, Folio, Platen,
+Ember and Galley all build on. Its README is the reference: what each library holds, which piece to
+use when, and how the apps speak. Build on it before building anything here.
+
+1. **Look there first.** Before writing a widget, a dialog, a colour, a gap, a text style or a
+   message surface, look for it in paper_clay: `theme.dart`, `kit.dart`, `common.dart`,
+   `surfaces.dart` (chips, notices, section titles, meters, choice cards, the paper dialog, the
+   hairline field) and `agent.dart` (anything an assistant did, asks or proposes). If it is there,
+   use it as it is.
+2. **Do not copy and adjust.** A copy here drifts, and then there are two. If a piece is close but
+   not right, change it in paper_clay, with a new optional argument that leaves the other apps as
+   they were. Its public API is frozen: nothing there is renamed or removed.
+3. **No raw values.** Colours come from `Tokens` and `KitTokens`, sizes from `Metrics`, text styles
+   from `context.body`, `context.caption`, `context.serif(…)` and the rest. A hex colour or a bare
+   `fontSize` in app code means something is missing in paper_clay.
+4. **New, and only Galley needs it:** build it here from those tokens, and keep it here.
+5. **A second app needs it too:** move it to paper_clay, in a library imported by name, with tests
+   and a changelog line, then delete the copy here.
+6. **Words** follow "Voice" in the paper_clay README: plain words, a button says what it does,
+   always a way back, ask only before what cannot be undone, no blame, quiet when all is well,
+   honest about a guess, the owner decides.
+7. **Move on purpose.** `app/pubspec.yaml` pins paper_clay to a tag. Move to a newer tag in a change of
+   its own, and let `flutter pub get` write `pubspec.lock`. Do not edit the lock by hand, and do
+   not vendor or fork the package to get round it.
+
+Still Galley's own, until a second app needs them: the page sheet and its marks
+(`app/lib/ui/page_sheet.dart`), the dialogs in `app/lib/ui/dialogs.dart` (built on `PaperDialog`),
+and the assistant pieces in `app/lib/ui/assistant.dart`, which began as Folio's.

@@ -1,0 +1,340 @@
+// Galley's PDF engine, on MuPDF. Everything here runs under one lock (see
+// api.cpp): MuPDF contexts are not shared between threads, and the app calls
+// in from a worker isolate.
+#pragma once
+
+#include <mupdf/fitz.h>
+#include <mupdf/pdf.h>
+
+#include <cmath>
+#include <cstdint>
+#include <exception>
+#include <filesystem>
+#include <map>
+#include <memory>
+#include <set>
+#include <stdexcept>
+#include <string>
+#include <unordered_map>
+#include <unordered_set>
+#include <vector>
+
+#include <nlohmann/json.hpp>
+
+namespace galley {
+
+using json = nlohmann::json;
+
+// An error the caller can act on: `code` is stable, the message is for people.
+struct Error : std::runtime_error {
+  std::string code;
+  Error(std::string c, const std::string& message)
+      : std::runtime_error(message), code(std::move(c)) {}
+};
+
+fz_context* ctx();
+
+// Runs MuPDF calls and turns a MuPDF error into an Error. MuPDF reports errors
+// with longjmp, so `f` holds only plain MuPDF calls and plain data; C++
+// exceptions thrown inside are carried out past the fz_try safely.
+template <class F>
+void guard(F&& f) {
+  fz_context* c = ctx();
+  char message[512];
+  message[0] = 0;
+  int failed = 0;
+  std::exception_ptr thrown;
+  fz_var(failed);
+  fz_try(c) {
+    try {
+      f();
+    } catch (...) {
+      thrown = std::current_exception();
+    }
+  }
+  fz_catch(c) {
+    failed = 1;
+    int code = 0;
+    const char* text = fz_convert_error(c, &code);
+    std::snprintf(message, sizeof message, "%s", text ? text : "PDF error");
+  }
+  if (thrown) std::rethrow_exception(thrown);
+  if (failed) throw Error("pdf", message);
+}
+
+// ---------------------------------------------------------------- text ----
+
+std::string utf8(const std::u32string& text);
+std::u32string utf32(const std::string& text);
+
+// ---------------------------------------------------------------- fonts ---
+
+// One font of the document, as a page uses it.
+struct FontInfo {
+  pdf_font_desc* desc = nullptr;  // kept
+  pdf_obj* obj = nullptr;         // the font dictionary, kept; null if unknown
+  std::string rawName;            // BaseFont as written (ABCDEF+Name)
+  std::string baseName;           // without the subset tag
+  bool type3 = false;
+  bool vertical = false;
+  bool embedded = false;
+  bool composite = false;  // Type0
+
+  // Unicode -> character code, for glyphs the font file really has.
+  bool mapped = false;
+  std::unordered_map<char32_t, uint32_t> charToCode;
+  std::unordered_map<uint32_t, uint8_t> codeBytes;
+  std::unordered_set<uint32_t> usedCodes;  // seen in the document's text
+
+  ~FontInfo();
+  void buildMap();
+  bool encode(char32_t ch, uint32_t* code, int* nbytes);
+  // Advance of a code in thousandths of the font size, and its CID.
+  float width(uint32_t code, int* cid = nullptr) const;
+  std::u32string unicode(int cid) const;
+};
+
+// A font file found on this computer (see fonts.cpp).
+struct FontFile {
+  std::string path;
+  int index = 0;
+  std::string psName, family, style, full;
+};
+
+struct Donor {
+  fz_font* font = nullptr;   // kept
+  pdf_obj* ref = nullptr;    // the Type0 font added to the document, kept
+  std::string resName;       // name it has in a page's resources
+  std::string label;         // what to tell the person: the font's name
+  bool exact = false;        // the same design as the font it stands in for
+};
+
+// ---------------------------------------------------------------- model ---
+
+struct Atom {
+  enum Kind : uint8_t { Glyph, Kern } kind = Glyph;
+  uint32_t code = 0;
+  uint8_t nbytes = 0;
+  int cid = 0;
+  std::u32string text;  // empty when the font does not say
+  float adv = 0;        // text space: a glyph with its spacing, or a kern's move
+  bool space = false;   // the one-byte code 32, which takes word spacing
+};
+
+// One show-text operator of the page (Tj, TJ, ', "), in stream order.
+struct Run {
+  int op = -1;
+  char kind = 'j';
+  std::shared_ptr<FontInfo> font;
+  std::string fontRes;
+  float size = 0, charSpace = 0, wordSpace = 0, scale = 1, rise = 0;
+  int render = 0;
+  fz_matrix tm = fz_identity, tlm = fz_identity, ctm = fz_identity;
+  bool explicitPos = true;
+  std::vector<Atom> atoms;
+  float width = 0;  // text space
+  int glyphs = 0;
+
+  // On the page, in MuPDF's page space (points, y down).
+  fz_point origin{0, 0}, dir{1, 0}, up{0, -1};
+  float sx = 1;     // page points per text-space unit along the baseline
+  float em = 0;     // font size on the page
+  fz_quad quad{};
+  int line = -1;
+  const char* locked = nullptr;  // why its text cannot be edited, if so
+};
+
+// An image, form XObject or inline image drawn by the page.
+struct Drawing {
+  int op = -1;
+  char kind = 'i';  // i image, f form, b inline image
+  std::string name;
+  fz_matrix ctm = fz_identity;
+  fz_quad quad{};
+  int width = 0, height = 0;
+};
+
+struct LineAtom {
+  enum Kind : uint8_t { G, K, Gap, XGap } kind = G;
+  int run = -1;
+  int atom = -1;     // index in the run, or -1 for a new atom / a gap between runs
+  float w = 0;       // page points along the baseline
+  std::u32string text;
+};
+
+struct Line {
+  std::vector<int> runs;  // visual order
+  fz_point origin{0, 0}, dir{1, 0}, up{0, -1};
+  float em = 0;
+  float x0 = 0, x1 = 0;   // along the baseline from origin
+  fz_quad quad{};
+  std::vector<LineAtom> atoms;
+  std::u32string text;
+  std::vector<int> charAtom;  // character -> atom
+  int block = -1;
+  bool editable = true;
+  const char* locked = nullptr;
+  bool flushRight = false;  // reaches the right edge of its block, and is not its last line
+};
+
+struct Block {
+  std::vector<int> lines;
+  fz_rect box{};
+};
+
+struct PageModel {
+  int page = 0;
+  int revision = 0;
+  fz_matrix pageCtm = fz_identity;
+  fz_rect bounds{};
+  std::vector<Run> runs;
+  std::vector<Drawing> drawings;
+  std::vector<Line> lines;
+  std::vector<Block> blocks;
+};
+
+// ---------------------------------------------------------------- edits ---
+
+struct Segment {
+  std::string fontRes;                 // empty: the run's own font
+  std::vector<std::pair<bool, std::string>> strings;  // unused
+  struct Item {
+    bool kern = false;
+    float number = 0;   // TJ number
+    std::string bytes;  // character codes
+  };
+  std::vector<Item> items;
+};
+
+struct ShowMod {
+  bool remove = false;    // no text; the pen ends where it would have
+  bool replace = false;
+  std::vector<Segment> segments;
+  float before = 0;       // text-space move before the text (and what follows it)
+  bool move = false;      // drawn elsewhere; what follows stays
+  fz_point delta{0, 0};   // PDF user space at the page's top level
+};
+
+struct DrawMod {
+  bool remove = false;
+  bool move = false;
+  fz_point delta{0, 0};
+  std::string newName;        // another XObject in its place
+  bool fit = false;
+  fz_matrix fitMatrix = fz_identity;  // in the image's unit square
+};
+
+struct Mods {
+  std::map<int, ShowMod> shows;
+  std::map<int, DrawMod> draws;
+  bool empty() const { return shows.empty() && draws.empty(); }
+};
+
+// ---------------------------------------------------------------- doc -----
+
+struct Doc {
+  int id = 0;
+  std::string path;
+  pdf_document* pdf = nullptr;
+  bool locked = false;        // waits for a password
+  int authenticated = 0;      // MuPDF's bits: 2 user password, 4 owner password
+  std::string password;
+  int revision = 1;           // grows with every change
+  int savedRevision = 1;
+  int savedStep = 0;
+  std::map<int, int> pageRevision;  // page -> revision it last changed at
+  std::map<int, std::shared_ptr<PageModel>> models;
+  std::map<int, fz_stext_page*> stext;
+  std::map<pdf_font_desc*, std::weak_ptr<FontInfo>> fonts;
+  std::map<std::string, Donor> donors;  // font file path#index -> its copy here
+  int donorSeq = 0;
+  bool fontsAdded = false;     // a stand-in font was put in the file this session
+  std::vector<std::string> fontFolders;
+
+  ~Doc();
+  void touched(int page);   // a page changed
+  void touchedAll();
+  int pageRev(int page) const;
+};
+
+Doc& docOf(const json& request);
+int pageOf(Doc& doc, const json& request);
+
+// content.cpp
+std::shared_ptr<PageModel> modelOf(Doc& doc, int page);
+void rewritePage(Doc& doc, int page, const Mods& mods);
+json describeModel(Doc& doc, const PageModel& model, bool detail);
+void ensureOwnResources(Doc& doc, pdf_page* page);
+
+// edit.cpp
+json editLine(Doc& doc, const json& request);
+json replaceText(Doc& doc, const json& request);
+json removeItems(Doc& doc, const json& request);
+json moveItems(Doc& doc, const json& request);
+json replaceImage(Doc& doc, const json& request);
+
+// fonts.cpp
+std::shared_ptr<FontInfo> fontInfo(Doc& doc, pdf_font_desc* desc, pdf_obj* obj);
+Donor* donorFor(Doc& doc, pdf_page* page, const FontInfo& font,
+                const std::u32string& needed, std::string* missing);
+json fontReport(Doc& doc, const json& request);
+
+// view.cpp
+json pagePicture(Doc& doc, const json& request);
+json pageText(Doc& doc, const json& request);
+json searchText(Doc& doc, const json& request);
+json selectText(Doc& doc, const json& request);
+json outlineOf(Doc& doc);
+json linksOf(Doc& doc, const json& request);
+uint8_t* renderPage(Doc& doc, const json& request, int* width, int* height);
+
+// forms.cpp
+json widgetsOf(Doc& doc, const json& request);
+json setField(Doc& doc, const json& request);
+
+// document.cpp
+json openDocument(const json& request);
+json unlockDocument(Doc& doc, const json& request);
+json documentInfo(Doc& doc);
+// Throws "restricted" when the file is protected, was not opened with its
+// owner password, and its owner did not allow `permission` (PDF_PERM_...).
+void requirePermission(Doc& doc, int permission, const char* refusal);
+json saveDocument(Doc& doc, const json& request);
+json undoRedo(Doc& doc, bool redo);
+json historyOf(Doc& doc);
+void closeDocument(int id);
+
+// Runs one change as a step the person can undo. `change` throws to give up.
+template <class F>
+void operation(Doc& doc, const char* title, F&& change);
+
+// Small helpers.
+// Paths cross the C interface as UTF-8, whatever the platform's own encoding.
+inline std::filesystem::path pathOf(const std::string& text) {
+  return std::filesystem::path(std::u8string(text.begin(), text.end()));
+}
+inline std::string textOf(const std::filesystem::path& path) {
+  const std::u8string s = path.u8string();
+  return std::string(s.begin(), s.end());
+}
+json quadJson(const fz_quad& q);
+json rectJson(const fz_rect& r);
+inline float len(fz_point p) { return std::sqrt(p.x * p.x + p.y * p.y); }
+inline float dot(fz_point a, fz_point b) { return a.x * b.x + a.y * b.y; }
+
+void beginOperation(Doc& doc, const char* title);
+void endOperation(Doc& doc, bool keep);
+
+template <class F>
+void operation(Doc& doc, const char* title, F&& change) {
+  beginOperation(doc, title);
+  try {
+    change();
+  } catch (...) {
+    endOperation(doc, false);
+    throw;
+  }
+  endOperation(doc, true);
+}
+
+}  // namespace galley

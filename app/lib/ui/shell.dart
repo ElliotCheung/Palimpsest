@@ -1,0 +1,1055 @@
+import 'dart:async';
+import 'dart:io';
+import 'dart:ui' show AppExitResponse;
+
+import 'package:fluent_ui/fluent_ui.dart';
+import 'package:flutter/services.dart';
+import 'package:galley_core/galley_core.dart';
+import 'package:paper_clay/lists.dart';
+import 'package:path/path.dart' as p;
+
+import '../agent/bridge.dart';
+import '../app_settings.dart';
+import '../engine.dart';
+import '../session.dart';
+import '../view_state.dart';
+import 'assistant.dart';
+import 'dialogs.dart';
+import 'doc_page.dart';
+import 'page_images.dart';
+import 'settings_page.dart';
+import 'side_panes.dart';
+import 'start_page.dart';
+import 'theme.dart';
+import 'widgets/common.dart';
+import 'widgets/kit.dart';
+
+const _mark = AssetImage('images/mark.png');
+
+const _pdf = ('PDF', '*.pdf');
+const _pictures = ('Pictures', '*.png;*.jpg;*.jpeg');
+
+/// The window: a sidebar that says where you are and what is waiting, and
+/// beside it the start page or the open file.
+class AppShell extends StatefulWidget {
+  /// A file named on the command line.
+  final String? initialFile;
+  final AppSettings settings;
+  final Engine engine;
+
+  /// The assistant connection, told which file is open.
+  final AgentBridge? bridge;
+
+  const AppShell({
+    super.key,
+    this.initialFile,
+    required this.settings,
+    required this.engine,
+    this.bridge,
+  });
+
+  @override
+  State<AppShell> createState() => AppShellState();
+}
+
+class AppShellState extends State<AppShell> {
+  final _view = ViewState();
+  DocSession? _session;
+  PageImages? _images, _thumbs;
+  ({String title, String? help, String? details})? _problem;
+
+  /// The name of the file that is being opened, while it is.
+  String? _opening;
+
+  /// The open file, if one is open (tests).
+  DocSession? get session => _session;
+
+  /// Asked before the window closes: changes that are not saved would be
+  /// lost with it.
+  late final _lifecycle = AppLifecycleListener(onExitRequested: _exitRequested);
+
+  Future<AppExitResponse> _exitRequested() async {
+    final session = _session;
+    if (session == null || !session.changed) return AppExitResponse.exit;
+    final answer = await askToSave(context, session.name);
+    if (answer == Leave.stay) return AppExitResponse.cancel;
+    if (answer == Leave.discard) return AppExitResponse.exit;
+    try {
+      await session.save();
+      return AppExitResponse.exit;
+    } catch (e) {
+      if (mounted) refused(context, e);
+      return AppExitResponse.cancel;
+    }
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    _lifecycle;
+    widget.bridge?.opener = _openForAssistant;
+    final initial = widget.initialFile;
+    if (initial != null) unawaited(_open(initial));
+  }
+
+  @override
+  void dispose() {
+    _lifecycle.dispose();
+    if (widget.bridge?.opener == _openForAssistant) {
+      widget.bridge?.opener = null;
+    }
+    widget.bridge?.session = null;
+    _images?.dispose();
+    _thumbs?.dispose();
+    _session?.dispose();
+    _view.dispose();
+    super.dispose();
+  }
+
+  void _setSession(DocSession? session) {
+    final old = _session;
+    final oldImages = _images, oldThumbs = _thumbs;
+    _session = session;
+    _images = session == null ? null : PageImages(session);
+    _thumbs = session == null
+        ? null
+        : PageImages(session, keep: 60, maxPixels: 4e5);
+    widget.bridge?.session = session;
+    oldImages?.dispose();
+    oldThumbs?.dispose();
+    old?.dispose();
+  }
+
+  // -------------------------------------------------------------------
+  // Opening, closing, saving.
+
+  /// Whether the open file can be left: asks about changes that are not
+  /// saved, and saves them if the person says so.
+  Future<bool> _mayLeave() async {
+    final session = _session;
+    if (session == null || !session.changed) return true;
+    switch (await askToSave(context, session.name)) {
+      case Leave.stay:
+        return false;
+      case Leave.discard:
+        return true;
+      case Leave.save:
+        return await attempt(context, () async {
+              await session.save();
+              return true;
+            }) ??
+            false;
+    }
+  }
+
+  Future<void> _choose() async {
+    final files = await attempt(
+      context,
+      () => widget.engine.pick('open', title: 'Open a PDF', filters: [_pdf]),
+    );
+    if (files == null || files.isEmpty || !mounted) return;
+    await _open(files.first);
+  }
+
+  /// Opens [path] in place of whatever is open.
+  Future<void> _open(String path) async {
+    if (_opening != null) return;
+    if (!await _mayLeave() || !mounted) return;
+    try {
+      await _openNow(path);
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _problem = _problemOf(path, e));
+    }
+  }
+
+  static ({String title, String? help, String? details}) _problemOf(
+    String path,
+    Object e,
+  ) => switch (e) {
+    EngineError(code: 'not-pdf') => (
+      title: '${p.basename(path)} is not a PDF',
+      help: 'Galley opens PDF files. This one is something else.',
+      details: path,
+    ),
+    _ => (
+      title: '${p.basename(path)} could not be opened',
+      help:
+          'The file may have moved, or it is damaged beyond what Galley can '
+          'repair. The details say what was read.',
+      details: '$path\n$e',
+    ),
+  };
+
+  Future<void> _openNow(String path) async {
+    setState(() {
+      _opening = p.basename(path);
+      _problem = null;
+    });
+    final DocSession session;
+    try {
+      session = await DocSession.open(widget.engine, path);
+    } finally {
+      if (mounted) setState(() => _opening = null);
+    }
+    if (!mounted) {
+      session.dispose();
+      return;
+    }
+    widget.settings.opened(path);
+    setState(() {
+      _setSession(session);
+      _view.view = SideView.pages;
+      _view.findOpen = false;
+    });
+    final info = session.info;
+    if (info.repaired) {
+      notify(
+        context,
+        'This file was damaged, and Galley repaired what it could read',
+        message:
+            'Look it over before you rely on it. Saving writes a clean copy.',
+        severity: InfoBarSeverity.warning,
+      );
+    } else if (info.xfa) {
+      notify(
+        context,
+        'This form is of a kind Galley shows but cannot fill in',
+        message: 'It is an XFA form, which only some programs can fill in.',
+      );
+    }
+  }
+
+  /// An assistant asked for [path] to be opened here.
+  Future<void> _openForAssistant(String path) async {
+    if (!mounted) throw const Refused('This window is closing.');
+    if (_opening != null) {
+      throw const Refused('Another file is being opened. Try again shortly.');
+    }
+    if (_session?.changed ?? false) {
+      throw Refused(
+        '${_session!.name} has changes that are not saved. The person saves or closes it first; nothing was opened.',
+      );
+    }
+    if (!p.isAbsolute(path) || !File(path).existsSync()) {
+      throw const Refused(
+        'There is no file at that path. Give the full path of a PDF on this computer.',
+      );
+    }
+    try {
+      await _openNow(path);
+    } on EngineError catch (e) {
+      throw Refused(e.message);
+    }
+  }
+
+  Future<void> _close() async {
+    if (_session == null) return;
+    if (!await _mayLeave() || !mounted) return;
+    setState(() => _setSession(null));
+  }
+
+  Future<void> _save() async {
+    final session = _session;
+    if (session == null || session.locked) return;
+    if (!session.changed) {
+      notify(context, 'Nothing has changed since the file was saved');
+      return;
+    }
+    final path = await attempt(context, session.save);
+    if (path != null && mounted) {
+      showToast(context, 'Saved ${p.basename(path)}');
+    }
+  }
+
+  Future<String?> _pickTarget(DocSession session, String suggested) async {
+    final files = await attempt(
+      context,
+      () => widget.engine.pick(
+        'save',
+        title: 'Save as',
+        filters: [_pdf],
+        folder: p.dirname(session.path),
+        name: suggested,
+        extension: 'pdf',
+      ),
+    );
+    return files == null || files.isEmpty ? null : files.first;
+  }
+
+  Future<void> _saveCopy() async {
+    final session = _session;
+    if (session == null || session.locked) return;
+    final target = await _pickTarget(
+      session,
+      '${p.basenameWithoutExtension(session.path)} (copy).pdf',
+    );
+    if (target == null || !mounted) return;
+    if (p.equals(target, session.path)) {
+      // The file itself: that is a plain save.
+      return _save();
+    }
+    final path = await attempt(context, () => session.saveCopy(target));
+    if (path != null && mounted) {
+      showToast(context, 'Saved a copy: ${p.basename(path)}');
+    }
+  }
+
+  Future<void> _saveProtected() async {
+    final session = _session;
+    if (session == null || session.locked) return;
+    final choice = await askProtection(context, session.info);
+    if (choice == null || !mounted) return;
+    final target = await _pickTarget(session, session.name);
+    if (target == null || !mounted) return;
+    final path = await attempt(
+      context,
+      () => session.save(
+        to: target,
+        protect: choice.protect,
+        password: choice.password,
+      ),
+    );
+    if (path != null && mounted) {
+      showToast(context, switch (choice.protect) {
+        'none' => 'Saved ${p.basename(path)} without protection',
+        'password' => 'Saved ${p.basename(path)} with its new password',
+        _ => 'Saved ${p.basename(path)}',
+      });
+    }
+  }
+
+  Future<void> _undo() async {
+    final session = _session;
+    if (session == null || session.locked) return;
+    if (!session.canUndo) {
+      notify(context, 'Nothing to undo');
+      return;
+    }
+    final step = await attempt(context, session.undo);
+    if (step != null && mounted) {
+      showToast(
+        context,
+        'Undone: ${step.words}',
+        actionLabel: 'Put back',
+        onAction: _redo,
+      );
+    }
+  }
+
+  Future<void> _redo() async {
+    final session = _session;
+    if (session == null || session.locked) return;
+    if (!session.canRedo) {
+      notify(context, 'Nothing to put back');
+      return;
+    }
+    final step = await attempt(context, session.redo);
+    if (step != null && mounted) {
+      showToast(context, 'Put back: ${step.words}');
+    }
+  }
+
+  // -------------------------------------------------------------------
+  // What is picked.
+
+  Future<void> _copy() async {
+    final session = _session;
+    final picked = session?.picked;
+    if (session == null || picked is! PickedText) return;
+    if (!session.info.mayCopy) {
+      notify(
+        context,
+        'The owner of this file does not allow copying from it',
+        message: 'With the owner password (under File facts) you can.',
+        severity: InfoBarSeverity.warning,
+      );
+      return;
+    }
+    await Clipboard.setData(ClipboardData(text: picked.text));
+    if (mounted) showToast(context, 'Copied');
+  }
+
+  Future<void> _removePicked(Picked picked) async {
+    final session = _session;
+    if (session == null) return;
+    final done = await attempt(context, () async {
+      switch (picked) {
+        case PickedLine(:final page, :final line):
+          await session.remove(page, lines: [line.line]);
+        case PickedDrawing(:final page, :final drawing):
+          await session.remove(page, drawings: [drawing.drawing]);
+        default:
+          return false;
+      }
+      return true;
+    });
+    if (done == true && mounted) {
+      showToast(
+        context,
+        picked is PickedLine
+            ? 'Removed the line from page ${picked.page + 1}'
+            : 'Removed the picture from page ${picked.page + 1}',
+        actionLabel: 'Undo',
+        onAction: _undo,
+      );
+    }
+  }
+
+  Future<void> _replacePicture(PickedDrawing picked) async {
+    final session = _session;
+    if (session == null) return;
+    final files = await attempt(
+      context,
+      () => widget.engine.pick(
+        'open',
+        title: 'The picture to put there',
+        filters: [_pictures],
+      ),
+    );
+    if (files == null || files.isEmpty || !mounted) return;
+    final done = await attempt(context, () async {
+      await session.replaceImage(
+        picked.page,
+        picked.drawing.drawing,
+        files.first,
+      );
+      return true;
+    });
+    if (done == true && mounted) {
+      showToast(
+        context,
+        'Replaced the picture on page ${picked.page + 1}',
+        actionLabel: 'Undo',
+        onAction: _undo,
+      );
+    }
+  }
+
+  /// A link that leaves the file: says where it goes, and opens it only on
+  /// the person's word.
+  void _openAddress(String address) {
+    final uri = Uri.tryParse(address);
+    final known =
+        uri != null && const {'http', 'https', 'mailto'}.contains(uri.scheme);
+    showMessage(
+      context,
+      duration: const Duration(seconds: 12),
+      builder: (context, close) => InfoBar(
+        title: const Text('This link leaves the file'),
+        content: Text(address),
+        severity: InfoBarSeverity.info,
+        onClose: close,
+        action: known && Platform.isWindows
+            ? Button(
+                onPressed: () {
+                  close();
+                  unawaited(
+                    Process.start('rundll32', [
+                      'url.dll,FileProtocolHandler',
+                      address,
+                    ]).then((_) {}, onError: (_) {}),
+                  );
+                },
+                child: const Text('Open it'),
+              )
+            : Button(
+                onPressed: () {
+                  close();
+                  unawaited(Clipboard.setData(ClipboardData(text: address)));
+                },
+                child: const Text('Copy the address'),
+              ),
+      ),
+    );
+  }
+
+  void _showSuggestion(Suggestion s) {
+    _view.sidebarOpen = true;
+    _view.view = SideView.changes;
+    _session?.goTo(s.page, y: s.where?.top);
+  }
+
+  void _showSuggestions() {
+    _view.sidebarOpen = true;
+    _view.view = SideView.changes;
+  }
+
+  Future<void> _ownerPassword() async {
+    final session = _session;
+    if (session == null) return;
+    final password = await showTextPrompt(
+      context,
+      title: 'Owner password',
+      label: 'The owner password of ${session.name}',
+      action: 'Use it',
+      secret: true,
+      help:
+          'Whoever protected this file set what may be done with it. Their '
+          'owner password lifts that for this window. Galley does not keep it.',
+    );
+    if (password == null || password.isEmpty || !mounted) return;
+    try {
+      await session.unlock(password);
+    } on EngineError catch (e) {
+      if (!mounted) return;
+      notify(
+        context,
+        e.code == 'wrong-password'
+            ? 'That is not a password of this file'
+            : e.message,
+        severity: InfoBarSeverity.warning,
+      );
+      return;
+    }
+    if (!mounted) return;
+    if (session.info.restricted) {
+      notify(
+        context,
+        'That password opens the file, but it is not the owner password',
+        message: 'What the owner did not allow stays as it was.',
+        severity: InfoBarSeverity.warning,
+      );
+    } else {
+      showToast(context, 'The file is yours to change now');
+    }
+  }
+
+  void _facts() {
+    final session = _session;
+    if (session == null) return;
+    unawaited(
+      paperDialog<void>(
+        context,
+        (context) => ListenableBuilder(
+          listenable: session,
+          builder: (context, _) =>
+              _FileFacts(session: session, onOwnerPassword: _ownerPassword),
+        ),
+      ),
+    );
+  }
+
+  void _settings([int initial = 0]) => showGalleySettings(
+    context,
+    settings: widget.settings,
+    bridge: widget.bridge,
+    initial: initial,
+  );
+
+  void _shortcuts() => showDialog<void>(
+    context: context,
+    barrierColor: dialogScrim,
+    barrierDismissible: true,
+    builder: (context) => const ShortcutsSheet(),
+  );
+
+  late final _actions = DocActions(
+    save: _save,
+    saveCopy: _saveCopy,
+    saveProtected: _saveProtected,
+    close: _close,
+    undo: _undo,
+    redo: _redo,
+    facts: _facts,
+    ownerPassword: _ownerPassword,
+    copy: _copy,
+    removePicked: _removePicked,
+    replacePicture: _replacePicture,
+    openAddress: _openAddress,
+    showSuggestion: _showSuggestion,
+  );
+
+  // -------------------------------------------------------------------
+  // Search over everything (Ctrl K).
+
+  List<PaletteItem> _paletteItems() {
+    final session = _session;
+    final open = session != null && !session.locked;
+    final items = <PaletteItem>[
+      PaletteItem(
+        group: 'Actions',
+        icon: AppIcons.folder_open,
+        label: 'Open a PDF',
+        detail: 'Ctrl O',
+        onRun: _choose,
+      ),
+      if (open) ...[
+        PaletteItem(
+          group: 'Actions',
+          icon: AppIcons.search,
+          label: 'Find words in the file',
+          detail: 'Ctrl F',
+          onRun: _view.find,
+        ),
+        PaletteItem(
+          group: 'Actions',
+          icon: session.tool == Tool.read ? AppIcons.edit : AppIcons.read,
+          label: session.tool == Tool.read
+              ? 'Edit the file'
+              : 'Go back to reading',
+          detail: 'F2',
+          keywords: 'tool mode change text',
+          onRun: () =>
+              session.tool = session.tool == Tool.read ? Tool.edit : Tool.read,
+        ),
+        if (session.changed)
+          PaletteItem(
+            group: 'Actions',
+            icon: AppIcons.save,
+            label: 'Save',
+            detail: 'Ctrl S',
+            onRun: _save,
+          ),
+        PaletteItem(
+          group: 'Actions',
+          icon: AppIcons.save_copy,
+          label: 'Save a copy',
+          detail: 'Ctrl Shift S',
+          onRun: _saveCopy,
+        ),
+        PaletteItem(
+          group: 'Actions',
+          icon: AppIcons.key,
+          label: 'Save with other protection',
+          keywords: 'password encrypt lock unlock remove',
+          onRun: _saveProtected,
+        ),
+        if (session.lastStep case final last?)
+          PaletteItem(
+            group: 'Actions',
+            icon: AppIcons.undo,
+            label: 'Undo: ${last.words}',
+            detail: 'Ctrl Z',
+            onRun: _undo,
+          ),
+        if (session.nextStep case final next?)
+          PaletteItem(
+            group: 'Actions',
+            icon: AppIcons.redo,
+            label: 'Put back: ${next.words}',
+            detail: 'Ctrl Y',
+            keywords: 'redo restore',
+            onRun: _redo,
+          ),
+        if (session.waiting.isNotEmpty)
+          PaletteItem(
+            group: 'Actions',
+            icon: AppIcons.robot,
+            label: 'See what was suggested',
+            detail: '${session.waiting.length} waiting',
+            keywords: 'changes suggestions assistant',
+            onRun: _showSuggestions,
+          ),
+        PaletteItem(
+          group: 'Actions',
+          icon: AppIcons.info,
+          label: 'File facts',
+          keywords: 'properties protection password producer pages',
+          onRun: _facts,
+        ),
+        PaletteItem(
+          group: 'Actions',
+          icon: AppIcons.fit_width,
+          label: 'Fit the page to the width of the window',
+          detail: 'Ctrl 0',
+          keywords: 'zoom',
+          onRun: _view.fit,
+        ),
+      ],
+      if (session != null)
+        PaletteItem(
+          group: 'Actions',
+          icon: AppIcons.cancel,
+          label: 'Close this file',
+          onRun: _close,
+        ),
+      PaletteItem(
+        group: 'Actions',
+        icon: AppIcons.settings,
+        label: 'Settings',
+        detail: 'Ctrl ,',
+        keywords: 'theme dark light assistants',
+        onRun: _settings,
+      ),
+      PaletteItem(
+        group: 'Actions',
+        icon: AppIcons.info,
+        label: 'Keyboard shortcuts',
+        detail: 'F1',
+        keywords: 'keys help hotkeys',
+        onRun: _shortcuts,
+      ),
+      PaletteItem(
+        group: 'Actions',
+        icon: AppIcons.list,
+        label: _view.sidebarOpen ? 'Hide the sidebar' : 'Show the sidebar',
+        detail: 'Ctrl B',
+        onRun: () => _view.sidebarOpen = !_view.sidebarOpen,
+      ),
+    ];
+    for (final file in widget.settings.recent) {
+      if (session != null && p.equals(file, session.path)) continue;
+      items.add(
+        PaletteItem(
+          group: 'Files',
+          icon: AppIcons.document,
+          label: p.basename(file),
+          detail: p.dirname(file),
+          onRun: () => _open(file),
+        ),
+      );
+    }
+    if (open) {
+      void outline(List<OutlineItem> entries) {
+        for (final o in entries) {
+          if (o.page >= 0) {
+            items.add(
+              PaletteItem(
+                group: 'Contents',
+                icon: AppIcons.outline,
+                label: o.title,
+                detail: 'Page ${o.page + 1}',
+                onRun: () => session.goTo(o.page, y: o.y),
+              ),
+            );
+          }
+          outline(o.children);
+        }
+      }
+
+      outline(session.outlineNow ?? const []);
+      for (var i = 0; i < session.pageCount; i++) {
+        items.add(
+          PaletteItem(
+            group: 'Pages',
+            icon: AppIcons.page,
+            label: 'Page ${i + 1}',
+            keywords: 'p${i + 1}',
+            onRun: () => session.goTo(i),
+          ),
+        );
+      }
+    }
+    return items;
+  }
+
+  void _search() => showCommandPalette(
+    context,
+    items: _paletteItems(),
+    placeholder: _session == null
+        ? 'Search files and actions'
+        : 'Search pages, contents, files and actions',
+    most: _session == null ? 40 : 400,
+  );
+
+  // -------------------------------------------------------------------
+
+  @override
+  Widget build(BuildContext context) {
+    final session = _session;
+    final bridge = widget.bridge;
+    final opening = _opening;
+    final open = session != null && !session.locked;
+
+    final Widget page = opening != null
+        ? _Opening(name: opening)
+        : session == null
+        ? StartPage(
+            settings: widget.settings,
+            onOpen: _open,
+            onChoose: _choose,
+            problem: _problem,
+          )
+        : KeyedSubtree(
+            key: ObjectKey(session),
+            child: DocPage(
+              session: session,
+              images: _images!,
+              view: _view,
+              actions: _actions,
+            ),
+          );
+
+    return ShortcutScope(
+      bindings: {
+        const SingleActivator(LogicalKeyboardKey.keyO, control: true): _choose,
+        const SingleActivator(LogicalKeyboardKey.keyK, control: true): _search,
+        const SingleActivator(LogicalKeyboardKey.keyB, control: true): () =>
+            _view.sidebarOpen = !_view.sidebarOpen,
+        const SingleActivator(LogicalKeyboardKey.comma, control: true):
+            _settings,
+        const SingleActivator(LogicalKeyboardKey.f1): _shortcuts,
+        if (open) ...{
+          const SingleActivator(LogicalKeyboardKey.keyF, control: true):
+              _view.find,
+          const SingleActivator(LogicalKeyboardKey.f3): session.nextHit,
+          const SingleActivator(LogicalKeyboardKey.f3, shift: true): () =>
+              session.nextHit(-1),
+          const SingleActivator(LogicalKeyboardKey.keyS, control: true): _save,
+          const SingleActivator(
+            LogicalKeyboardKey.keyS,
+            control: true,
+            shift: true,
+          ): _saveCopy,
+          const SingleActivator(LogicalKeyboardKey.keyZ, control: true): _undo,
+          const SingleActivator(LogicalKeyboardKey.keyY, control: true): _redo,
+          const SingleActivator(
+            LogicalKeyboardKey.keyZ,
+            control: true,
+            shift: true,
+          ): _redo,
+          const SingleActivator(LogicalKeyboardKey.keyC, control: true): _copy,
+          const SingleActivator(LogicalKeyboardKey.equal, control: true): () =>
+              _view.zoomTo(_view.shownZoom.value * 1.2),
+          const SingleActivator(LogicalKeyboardKey.add, control: true): () =>
+              _view.zoomTo(_view.shownZoom.value * 1.2),
+          const SingleActivator(
+            LogicalKeyboardKey.numpadAdd,
+            control: true,
+          ): () =>
+              _view.zoomTo(_view.shownZoom.value * 1.2),
+          const SingleActivator(LogicalKeyboardKey.minus, control: true): () =>
+              _view.zoomTo(_view.shownZoom.value / 1.2),
+          const SingleActivator(
+            LogicalKeyboardKey.numpadSubtract,
+            control: true,
+          ): () =>
+              _view.zoomTo(_view.shownZoom.value / 1.2),
+          const SingleActivator(LogicalKeyboardKey.digit0, control: true):
+              _view.fit,
+          const SingleActivator(LogicalKeyboardKey.f2): () =>
+              session.tool = session.tool == Tool.read ? Tool.edit : Tool.read,
+          const SingleActivator(LogicalKeyboardKey.escape): () =>
+              session.pick(null),
+          const SingleActivator(LogicalKeyboardKey.delete): () {
+            if (session.picked case final PickedDrawing picked) {
+              unawaited(_removePicked(picked));
+            }
+          },
+        },
+      },
+      child: ListenableBuilder(
+        listenable: Listenable.merge([_view, widget.settings, ?session]),
+        builder: (context, _) => ColoredBox(
+          color: context.chrome,
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              if (_view.sidebarOpen) _sidebar(context, session),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    if (bridge != null) AssistantApproval(bridge: bridge),
+                    Expanded(
+                      child: ColoredBox(
+                        color: context.pageFill,
+                        child: Stack(
+                          children: [
+                            Positioned.fill(child: page),
+                            // The open file keeps this button in its own
+                            // bar.
+                            if (!_view.sidebarOpen && session == null)
+                              Positioned(
+                                left: 8,
+                                top: 8,
+                                child: SidebarToggle(
+                                  onPressed: () => _view.sidebarOpen = true,
+                                ),
+                              ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _sidebar(BuildContext context, DocSession? session) {
+    final bridge = widget.bridge;
+    final foot = [
+      if (bridge != null)
+        AssistantRow(
+          bridge: bridge,
+          session: session,
+          onSuggestion: _showSuggestion,
+          onSuggestions: _showSuggestions,
+        ),
+      SideRow(
+        'Settings',
+        key: const ValueKey('side-settings'),
+        icon: AppIcons.settings,
+        onPressed: _settings,
+      ),
+    ];
+    final search = SideRow(
+      'Search',
+      key: const ValueKey('side-search'),
+      icon: AppIcons.search,
+      trailing: const Kbd('Ctrl K'),
+      onPressed: _search,
+    );
+    final openRow = NewRow(
+      'Open a PDF',
+      key: const ValueKey('side-open'),
+      onPressed: _choose,
+      trailing: const Kbd('Ctrl O'),
+    );
+    if (session == null) {
+      final recent = widget.settings.recent;
+      return AppSidebar(
+        name: 'Galley',
+        mark: _mark,
+        onCollapse: () => _view.sidebarOpen = false,
+        top: [openRow, search],
+        body: recent.isEmpty
+            ? null
+            : SideList(
+                itemCount: recent.length + 1,
+                itemBuilder: (context, i) => i == 0
+                    ? const SideLabel('Recent')
+                    : SideItem(
+                        p.basename(recent[i - 1]),
+                        note: p.dirname(recent[i - 1]),
+                        onPressed: () => _open(recent[i - 1]),
+                      ),
+              ),
+        foot: foot,
+      );
+    }
+    return AppSidebar(
+      name: 'Galley',
+      mark: _mark,
+      onCollapse: () => _view.sidebarOpen = false,
+      top: [
+        SideRow(
+          'All files',
+          key: const ValueKey('side-close'),
+          icon: AppIcons.back,
+          tooltip: 'Close this file and go back to the start',
+          onPressed: _close,
+        ),
+        openRow,
+        search,
+        SideLabel(
+          session.name,
+          trailing: session.changed
+              ? Tooltip(
+                  message: 'Changes that are not saved yet',
+                  child: Dot(context.accent),
+                )
+              : null,
+        ),
+      ],
+      body: SidePane(session: session, thumbs: _thumbs!, view: _view),
+      foot: foot,
+    );
+  }
+}
+
+/// A file on its way in.
+class _Opening extends StatelessWidget {
+  final String name;
+  const _Opening({required this.name});
+
+  @override
+  Widget build(BuildContext context) => Center(
+    child: Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        const ProgressRing(),
+        const SizedBox(height: 16),
+        Text('Opening $name…', style: context.bodySecondary),
+      ],
+    ),
+  );
+}
+
+/// What Galley knows about the open file, and what its owner allows.
+class _FileFacts extends StatelessWidget {
+  final DocSession session;
+  final VoidCallback onOwnerPassword;
+  const _FileFacts({required this.session, required this.onOwnerPassword});
+
+  @override
+  Widget build(BuildContext context) {
+    final info = session.info;
+    final rows = <(String, String)>[
+      ('File', session.path),
+      if (info.title.isNotEmpty) ('Title', info.title),
+      if (info.author.isNotEmpty) ('Author', info.author),
+      ('Pages', '${info.pages}'),
+      if (info.format.isNotEmpty) ('Format', info.format),
+      if (info.creator.isNotEmpty) ('Made with', info.creator),
+      if (info.producer.isNotEmpty) ('Written by', info.producer),
+      if (info.fields > 0)
+        (
+          'Form',
+          '${plural(info.fields, 'field')}${info.xfa ? ' (XFA: shown, not filled in)' : ''}',
+        ),
+      (
+        'Protection',
+        info.encrypted
+            ? '${info.encryption}${info.restricted ? '' : ', opened with all rights'}'
+            : 'None',
+      ),
+      if (info.restricted)
+        (
+          'Its owner allows',
+          [
+            info.mayPrint ? 'printing' : 'no printing',
+            info.mayCopy ? 'copying text' : 'no copying of text',
+            info.mayChange ? 'changes' : 'no changes',
+            if (info.fields > 0)
+              info.mayFill ? 'filling in the form' : 'no filling in',
+          ].join(', '),
+        ),
+      if (info.repaired) ('Condition', 'Damaged; repaired when it was opened'),
+    ];
+    return PaperDialog(
+      constraints: const BoxConstraints(maxWidth: 600),
+      title: Text(session.name),
+      content: SingleChildScrollView(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            for (final (label, value) in rows)
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: 4),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    SizedBox(
+                      width: 130,
+                      child: Text(label, style: context.caption),
+                    ),
+                    Expanded(child: SelectableText(value, style: context.body)),
+                  ],
+                ),
+              ),
+          ],
+        ),
+      ),
+      actions: [
+        if (info.restricted)
+          Button(
+            key: const ValueKey('facts-owner'),
+            onPressed: onOwnerPassword,
+            child: const Text('Enter the owner password'),
+          ),
+        FilledButton(
+          onPressed: () => Navigator.pop(context),
+          child: const Text('Close'),
+        ),
+      ],
+    );
+  }
+}

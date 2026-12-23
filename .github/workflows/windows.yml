@@ -1,0 +1,88 @@
+name: Windows build and tests
+
+# Windows minutes are most of what this account spends on Actions, so a push to
+# a working branch does not start a run. main, a v* tag and a pull request do.
+# Check any other branch on demand: Actions > Windows build and tests > Run
+# workflow, with that branch chosen.
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  validate:
+    runs-on: windows-2025
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: pwsh
+    env:
+      FLUTTER_SUPPRESS_ANALYTICS: 'true'
+      DART_SUPPRESS_ANALYTICS: 'true'
+    steps:
+      - uses: actions/checkout@v7
+      - name: Locate development SDK
+        run: '"FLUTTER_SDK_ROOT=$env:LOCALAPPDATA/MusicTagReviewDev" >> $env:GITHUB_ENV'
+      - uses: actions/cache@v6
+        with:
+          path: ${{ env.FLUTTER_SDK_ROOT }}/flutter
+          key: windows-flutter-${{ hashFiles('tool/bootstrap_flutter.ps1') }}
+      - uses: actions/cache@v6
+        with:
+          path: third_party/mupdf
+          key: windows-mupdf-${{ hashFiles('tool/fetch_mupdf.ps1') }}
+      - name: Bootstrap the pinned Flutter SDK
+        run: ./tool/bootstrap_flutter.ps1
+      - name: Fetch MuPDF (pinned, checked by SHA-256)
+        run: ./tool/fetch_mupdf.ps1
+      - name: Fetch packages (as locked)
+        run: |
+          New-Item -ItemType Directory -Force build/ci | Out-Null
+          $bin = "$env:FLUTTER_SDK_ROOT/flutter/bin"
+          Push-Location core
+          & "$bin/dart.bat" pub get --enforce-lockfile
+          if ($LASTEXITCODE -ne 0) { throw 'Core packages do not resolve as locked.' }
+          Pop-Location
+          Push-Location app
+          & "$bin/flutter.bat" pub get --enforce-lockfile
+          if ($LASTEXITCODE -ne 0) { throw 'App packages do not resolve as locked.' }
+          Pop-Location
+      - name: Build, analyze and test (engine, binding, app)
+        run: |
+          & pwsh -NoProfile -File tool/build.ps1 -Flutter "$env:FLUTTER_SDK_ROOT/flutter/bin/flutter.bat" *> build/ci/build.log
+          if ($LASTEXITCODE -ne 0) {
+            # Test failures are reported where they happen, which can be far
+            # above the end of the log.
+            Select-String -Path build/ci/build.log -Pattern '\[E\]$|^\s*(Expected|Actual|Which):|failed\.$|error -|error C\d+' -Context 0,12 |
+              Select-Object -First 40 | Out-String -Width 400
+            Get-Content build/ci/build.log -Tail 120
+            throw 'Build or tests failed.'
+          }
+      - name: Repository checks
+        run: |
+          git diff --exit-code -- core/pubspec.lock app/pubspec.lock
+          if ($LASTEXITCODE -ne 0) { throw 'Dependency resolution changed a lockfile.' }
+          git diff --check
+          if ($LASTEXITCODE -ne 0) { throw 'Whitespace check failed.' }
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: windows-build-logs
+          path: build/ci/*.log
+          if-no-files-found: warn
+          retention-days: 14
+      - uses: actions/upload-artifact@v7
+        if: success()
+        with:
+          name: galley-windows-x64
+          path: app/build/windows/x64/runner/Release/
+          retention-days: 14

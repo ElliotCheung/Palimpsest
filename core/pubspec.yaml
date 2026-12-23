@@ -1,0 +1,12 @@
+name: galley_core
+description: Galley core, the binding to the PDF engine (galley_native) and what it answers with.
+publish_to: none
+version: 0.1.0
+environment:
+  sdk: '>=3.12.0 <4.0.0'
+dependencies:
+  ffi: ^2.1.4
+  path: ^1.9.1
+dev_dependencies:
+  lints: ^6.0.0
+  test: ^1.29.0

@@ -1,0 +1,9 @@
+build/
+.venv/
+.dart_tool/
+# MuPDF is fetched by tool/fetch_mupdf.ps1, never committed.
+third_party/mupdf/
+*.tmp
+# Documents never belong in the repository; the made-up samples do.
+*.pdf
+!testdata/*.pdf

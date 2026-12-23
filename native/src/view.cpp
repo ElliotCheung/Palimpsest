@@ -1,0 +1,319 @@
+// Looking at a document: page pictures, the text as it reads, search,
+// selection, the outline and links.
+#include "engine.h"
+
+#include <cstdlib>
+#include <cstring>
+
+namespace galley {
+
+namespace {
+
+fz_stext_page* stextOf(Doc& doc, int page) {
+  auto found = doc.stext.find(page);
+  if (found != doc.stext.end()) return found->second;
+  fz_context* c = ctx();
+  if (doc.stext.size() > 32) {
+    for (auto& entry : doc.stext) fz_drop_stext_page(c, entry.second);
+    doc.stext.clear();
+  }
+  fz_stext_page* text = nullptr;
+  guard([&] {
+    fz_stext_options options;
+    std::memset(&options, 0, sizeof options);
+    options.flags = FZ_STEXT_PRESERVE_WHITESPACE;
+    options.scale = 1;
+    text = fz_new_stext_page_from_page_number(c, &doc.pdf->super, page, &options);
+  });
+  doc.stext[page] = text;
+  return text;
+}
+
+fz_point pointOf(const json& value) {
+  if (!value.is_array() || value.size() != 2) throw Error("bad-request", "A point is [x, y].");
+  return fz_make_point(value[0].get<float>(), value[1].get<float>());
+}
+
+void appendUtf8(std::string& out, int ch) {
+  char buffer[8];
+  const int n = fz_runetochar(buffer, ch);
+  out.append(buffer, n);
+}
+
+json outlineJson(fz_context* c, fz_document* base, fz_outline* node, int depth) {
+  json list = json::array();
+  for (; node; node = node->next) {
+    json item = {{"title", node->title ? node->title : ""}, {"page", node->page.page}};
+    if (node->page.page >= 0) item["y"] = node->y;
+    if (node->uri && fz_is_external_link(c, node->uri)) item["uri"] = node->uri;
+    if (node->down && depth < 12) item["children"] = outlineJson(c, base, node->down, depth + 1);
+    list.push_back(std::move(item));
+  }
+  return list;
+}
+
+}  // namespace
+
+uint8_t* renderPage(Doc& doc, const json& request, int* width, int* height) {
+  const int page = pageOf(doc, request);
+  const float scale = request.value("scale", 1.0f);
+  if (!(scale > 0.01f && scale < 64.0f)) throw Error("bad-request", "scale is out of range.");
+  fz_context* c = ctx();
+  uint8_t* out = nullptr;
+  guard([&] {
+    fz_page* pg = nullptr;
+    fz_pixmap* pix = nullptr;
+    fz_device* device = nullptr;
+    fz_var(pg);
+    fz_var(pix);
+    fz_var(device);
+    fz_try(c) {
+      pg = fz_load_page(c, &doc.pdf->super, page);
+      fz_rect box = fz_bound_page(c, pg);
+      if (request.contains("clip") && request["clip"].is_array() && request["clip"].size() == 4) {
+        const json& clip = request["clip"];
+        box = fz_intersect_rect(box, fz_make_rect(clip[0].get<float>(), clip[1].get<float>(),
+                                                  clip[2].get<float>(), clip[3].get<float>()));
+      }
+      const fz_matrix m = fz_scale(scale, scale);
+      const fz_irect area = fz_round_rect(fz_transform_rect(box, m));
+      const int64_t w = area.x1 - area.x0, h = area.y1 - area.y0;
+      if (w <= 0 || h <= 0) fz_throw(c, FZ_ERROR_ARGUMENT, "nothing to draw");
+      if (w * h > 80ll * 1000 * 1000) fz_throw(c, FZ_ERROR_ARGUMENT, "picture too large");
+      pix = fz_new_pixmap_with_bbox(c, fz_device_rgb(c), area, nullptr, 1);
+      fz_clear_pixmap_with_value(c, pix, 0xFF);
+      device = fz_new_draw_device(c, fz_identity, pix);
+      fz_run_page(c, pg, device, m, nullptr);
+      fz_close_device(c, device);
+      out = static_cast<uint8_t*>(std::malloc(static_cast<size_t>(w * h * 4)));
+      if (!out) fz_throw(c, FZ_ERROR_SYSTEM, "out of memory");
+      for (int64_t y = 0; y < h; y++)
+        std::memcpy(out + y * w * 4, pix->samples + y * pix->stride, static_cast<size_t>(w * 4));
+      *width = static_cast<int>(w);
+      *height = static_cast<int>(h);
+    }
+    fz_always(c) {
+      fz_drop_device(c, device);
+      fz_drop_pixmap(c, pix);
+      fz_drop_page(c, pg);
+    }
+    fz_catch(c) {
+      std::free(out);
+      out = nullptr;
+      fz_rethrow(c);
+    }
+  });
+  return out;
+}
+
+namespace {
+std::string base64(const unsigned char* data, size_t n) {
+  static const char table[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+  std::string out;
+  out.reserve((n + 2) / 3 * 4);
+  for (size_t i = 0; i < n; i += 3) {
+    const unsigned v = (data[i] << 16) | ((i + 1 < n ? data[i + 1] : 0) << 8) | (i + 2 < n ? data[i + 2] : 0);
+    out.push_back(table[(v >> 18) & 63]);
+    out.push_back(table[(v >> 12) & 63]);
+    out.push_back(i + 1 < n ? table[(v >> 6) & 63] : '=');
+    out.push_back(i + 2 < n ? table[v & 63] : '=');
+  }
+  return out;
+}
+}  // namespace
+
+// The page, or a part of it, as a PNG in base64: for whoever cannot take
+// raw pixels (an assistant looking at a page).
+json pagePicture(Doc& doc, const json& request) {
+  const int page = pageOf(doc, request);
+  const float scale = request.value("scale", 1.0f);
+  if (!(scale > 0.01f && scale < 16.0f)) throw Error("bad-request", "scale is out of range.");
+  fz_context* c = ctx();
+  json result;
+  guard([&] {
+    fz_page* pg = nullptr;
+    fz_pixmap* pix = nullptr;
+    fz_device* device = nullptr;
+    fz_buffer* png = nullptr;
+    fz_var(pg);
+    fz_var(pix);
+    fz_var(device);
+    fz_var(png);
+    fz_try(c) {
+      pg = fz_load_page(c, &doc.pdf->super, page);
+      fz_rect box = fz_bound_page(c, pg);
+      if (request.contains("clip") && request["clip"].is_array() && request["clip"].size() == 4) {
+        const json& clip = request["clip"];
+        box = fz_intersect_rect(box, fz_make_rect(clip[0].get<float>(), clip[1].get<float>(),
+                                                  clip[2].get<float>(), clip[3].get<float>()));
+      }
+      const fz_matrix m = fz_scale(scale, scale);
+      const fz_irect area = fz_round_rect(fz_transform_rect(box, m));
+      const int64_t w = area.x1 - area.x0, h = area.y1 - area.y0;
+      if (w <= 0 || h <= 0) fz_throw(c, FZ_ERROR_ARGUMENT, "nothing to draw");
+      if (w * h > 16ll * 1000 * 1000) fz_throw(c, FZ_ERROR_ARGUMENT, "picture too large");
+      pix = fz_new_pixmap_with_bbox(c, fz_device_rgb(c), area, nullptr, 0);
+      fz_clear_pixmap_with_value(c, pix, 0xFF);
+      device = fz_new_draw_device(c, fz_identity, pix);
+      fz_run_page(c, pg, device, m, nullptr);
+      fz_close_device(c, device);
+      png = fz_new_buffer_from_pixmap_as_png(c, pix, fz_default_color_params);
+      unsigned char* bytes = nullptr;
+      const size_t n = fz_buffer_storage(c, png, &bytes);
+      result = {{"page", page}, {"width", w}, {"height", h}, {"png", base64(bytes, n)}};
+    }
+    fz_always(c) {
+      fz_drop_buffer(c, png);
+      fz_drop_device(c, device);
+      fz_drop_pixmap(c, pix);
+      fz_drop_page(c, pg);
+    }
+    fz_catch(c) fz_rethrow(c);
+  });
+  return result;
+}
+
+json pageText(Doc& doc, const json& request) {
+  const int page = pageOf(doc, request);
+  fz_stext_page* text = stextOf(doc, page);
+  json blocks = json::array();
+  std::string all;
+  for (fz_stext_block* block = text->first_block; block; block = block->next) {
+    if (block->type != FZ_STEXT_BLOCK_TEXT) continue;
+    json lines = json::array();
+    for (fz_stext_line* line = block->u.t.first_line; line; line = line->next) {
+      std::string s;
+      for (fz_stext_char* ch = line->first_char; ch; ch = ch->next) appendUtf8(s, ch->c);
+      while (!s.empty() && (s.back() == ' ' || s.back() == '\n')) s.pop_back();
+      if (s.empty()) continue;
+      all += s;
+      all += '\n';
+      lines.push_back({{"box", rectJson(line->bbox)}, {"text", s}});
+    }
+    if (lines.empty()) continue;
+    all += '\n';
+    blocks.push_back({{"box", rectJson(block->bbox)}, {"lines", std::move(lines)}});
+  }
+  while (!all.empty() && all.back() == '\n') all.pop_back();
+  return {{"page", page}, {"revision", doc.pageRev(page)}, {"text", all}, {"blocks", std::move(blocks)}};
+}
+
+json searchText(Doc& doc, const json& request) {
+  const std::string query = request.value("query", "");
+  if (query.empty()) throw Error("bad-request", "query is needed.");
+  fz_context* c = ctx();
+  int count = 0;
+  guard([&] { count = pdf_count_pages(c, doc.pdf); });
+  const int from = std::max(0, request.value("from", 0));
+  const int to = std::min(count, request.value("to", count));
+  const int limit = std::max(1, std::min(2000, request.value("limit", 500)));
+  json hits = json::array();
+  int found = 0;
+  bool more = false;
+  for (int page = from; page < to && !more; page++) {
+    fz_stext_page* text = nullptr;
+    try {
+      text = stextOf(doc, page);
+    } catch (const Error&) {
+      continue;  // a page that cannot be read has no hits
+    }
+    const int max = 512;
+    std::vector<fz_quad> quads(max);
+    std::vector<int> marks(max);
+    int n = 0;
+    guard([&] { n = fz_search_stext_page(c, text, query.c_str(), marks.data(), quads.data(), max); });
+    json current;
+    for (int i = 0; i < n; i++) {
+      if (marks[i] || current.is_null()) {
+        if (!current.is_null()) hits.push_back(std::move(current));
+        if (found >= limit) {
+          more = true;
+          current = nullptr;
+          break;
+        }
+        found++;
+        current = {{"page", page}, {"quads", json::array()}};
+      }
+      current["quads"].push_back(quadJson(quads[i]));
+    }
+    if (!current.is_null()) hits.push_back(std::move(current));
+  }
+  return {{"hits", std::move(hits)}, {"more", more}, {"pages", {from, to}}};
+}
+
+json selectText(Doc& doc, const json& request) {
+  const int page = pageOf(doc, request);
+  fz_stext_page* text = stextOf(doc, page);
+  fz_point a = pointOf(request.value("a", json())), b = pointOf(request.value("b", json()));
+  const std::string unit = request.value("unit", "chars");
+  const int mode = unit == "words" ? FZ_SELECT_WORDS : unit == "lines" ? FZ_SELECT_LINES : FZ_SELECT_CHARS;
+  fz_context* c = ctx();
+  json quads = json::array();
+  std::string copied;
+  guard([&] {
+    fz_quad buffer[1024];
+    fz_snap_selection(c, text, &a, &b, mode);
+    const int n = fz_highlight_selection(c, text, a, b, buffer, 1024);
+    for (int i = 0; i < n; i++) quads.push_back(quadJson(buffer[i]));
+    if (n > 0 && request.value("text", true)) {
+      char* s = fz_copy_selection(c, text, a, b, 0);
+      copied = s ? s : "";
+      fz_free(c, s);
+    }
+  });
+  return {{"page", page}, {"quads", std::move(quads)}, {"text", copied}};
+}
+
+json outlineOf(Doc& doc) {
+  fz_context* c = ctx();
+  json items = json::array();
+  guard([&] {
+    fz_outline* outline = nullptr;
+    fz_var(outline);
+    fz_try(c) {
+      outline = fz_load_outline(c, &doc.pdf->super);
+      items = outlineJson(c, &doc.pdf->super, outline, 0);
+    }
+    fz_always(c) fz_drop_outline(c, outline);
+    fz_catch(c) fz_rethrow(c);
+  });
+  return {{"outline", std::move(items)}};
+}
+
+json linksOf(Doc& doc, const json& request) {
+  const int page = pageOf(doc, request);
+  fz_context* c = ctx();
+  json links = json::array();
+  guard([&] {
+    fz_page* pg = nullptr;
+    fz_link* first = nullptr;
+    fz_var(pg);
+    fz_var(first);
+    fz_try(c) {
+      pg = fz_load_page(c, &doc.pdf->super, page);
+      first = fz_load_links(c, pg);
+      for (fz_link* link = first; link; link = link->next) {
+        if (!link->uri) continue;
+        json item = {{"box", rectJson(link->rect)}};
+        if (fz_is_external_link(c, link->uri)) {
+          item["uri"] = link->uri;
+        } else {
+          float x = 0, y = 0;
+          const fz_location where = fz_resolve_link(c, &doc.pdf->super, link->uri, &x, &y);
+          if (where.page < 0) continue;
+          item["page"] = where.page;
+          item["y"] = y;
+        }
+        links.push_back(std::move(item));
+      }
+    }
+    fz_always(c) {
+      fz_drop_link(c, first);
+      fz_drop_page(c, pg);
+    }
+    fz_catch(c) fz_rethrow(c);
+  });
+  return {{"page", page}, {"links", std::move(links)}};
+}
+
+}  // namespace galley

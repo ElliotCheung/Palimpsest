@@ -1,0 +1,169 @@
+// galley_native: the PDF engine behind Galley, as one small C interface.
+//
+//   char* galley_call(const char* request)       JSON in, JSON out
+//   uint8_t* galley_render(const char* request, int32_t* width, int32_t* height)
+//   void galley_free(char*), void galley_free_pixels(uint8_t*)
+//
+// Every request names an "op". A reply is {"ok":true,...} or
+// {"ok":false,"code":"...","error":"..."}; the codes are stable, the messages
+// are written for people. Places on a page are in points from the page's top
+// left corner, as it is seen (after its rotation and crop).
+//
+//   open {path, password?}        -> the document's facts, or {doc, locked:true}
+//   unlock {doc, password}        -> its facts            (code wrong-password)
+//   info {doc}                    close {doc}
+//   model {doc, page, detail?}    -> lines of text, drawings and blocks to edit
+//   text {doc, page}              -> the page as it reads, in blocks and lines
+//   picture {doc, page, scale?, clip?}        -> {png (base64), width, height}
+//   search {doc, query, from?, to?, limit?}   -> hits, each with its quads
+//   select {doc, page, a, b, unit?}           -> quads and the text between two points
+//   outline {doc}                 links {doc, page}
+//   widgets {doc, page}           field {doc, page, widget, value? | on?}
+//   editLine {doc, page, line, text, fit?, revision?}
+//   replace {doc, page, find, replace, occurrence?, fit?, revision?}
+//   remove {doc, page, lines?, blocks?, drawings?, revision?}
+//   move {doc, page, lines?, blocks?, drawings?, dx, dy, revision?}
+//   replaceImage {doc, page, drawing, path, revision?}
+//   undo {doc}   redo {doc}   history {doc}
+//   save {doc, path?, protect?: keep|none|password, userPassword?, ownerPassword?}
+//        copy?: true writes a copy and leaves the document on its own file
+//   fonts {doc, page}             config {fontFolders: [...]}
+//
+// A protected file that was not opened with its owner password keeps to what
+// its owner allowed: a change, a filled field or a change of protection is
+// refused with the code "restricted". unlock with the owner password lifts
+// that; info says so in restricted, mayChange, mayCopy and mayPrint.
+//   version {}
+//
+// galley_render takes {doc, page, scale, clip?} and returns RGBA pixels, four
+// bytes each, rows top to bottom; null on failure.
+#include "engine.h"
+
+#include <cstdlib>
+#include <cstring>
+#include <mutex>
+
+#ifdef _WIN32
+#define GALLEY_API extern "C" __declspec(dllexport)
+#else
+#define GALLEY_API extern "C" __attribute__((visibility("default")))
+#endif
+
+namespace galley {
+void setFontFolders(const std::vector<std::string>& folders);
+
+namespace {
+
+std::recursive_mutex g_lock;
+
+char* reply(const json& value) {
+  const std::string text = value.dump(-1, ' ', false, json::error_handler_t::replace);
+  char* out = static_cast<char*>(std::malloc(text.size() + 1));
+  if (out) std::memcpy(out, text.c_str(), text.size() + 1);
+  return out;
+}
+
+json dispatch(const json& request) {
+  const std::string op = request.value("op", "");
+  if (op == "version") return {{"engine", "galley"}, {"mupdf", FZ_VERSION}};
+  if (op == "config") {
+    std::vector<std::string> folders;
+    if (request.contains("fontFolders") && request["fontFolders"].is_array())
+      for (const json& f : request["fontFolders"])
+        if (f.is_string()) folders.push_back(f.get<std::string>());
+    setFontFolders(folders);
+    return json::object();
+  }
+  if (op == "open") return openDocument(request);
+  if (op == "close") {
+    closeDocument(request.value("doc", 0));
+    return json::object();
+  }
+  Doc& doc = docOf(request);
+  if (op == "unlock") return unlockDocument(doc, request);
+  if (op == "info") return documentInfo(doc);
+  if (doc.locked) throw Error("locked", "This file needs its password first.");
+  if (op == "model") return describeModel(doc, *modelOf(doc, pageOf(doc, request)), request.value("detail", false));
+  if (op == "text") return pageText(doc, request);
+  if (op == "picture") return pagePicture(doc, request);
+  if (op == "search") return searchText(doc, request);
+  if (op == "select") return selectText(doc, request);
+  if (op == "outline") return outlineOf(doc);
+  if (op == "links") return linksOf(doc, request);
+  if (op == "widgets") return widgetsOf(doc, request);
+  if (op == "field") {
+    requirePermission(doc, PDF_PERM_FORM | PDF_PERM_ANNOTATE | PDF_PERM_MODIFY,
+                      "This file's owner does not allow its form to be filled in. With the owner "
+                      "password it can be.");
+    return setField(doc, request);
+  }
+  if (op == "editLine" || op == "replace" || op == "remove" || op == "move" || op == "replaceImage") {
+    requirePermission(doc, PDF_PERM_MODIFY,
+                      "This file's owner does not allow changes. With the owner password they can "
+                      "be made.");
+    if (op == "editLine") return editLine(doc, request);
+    if (op == "replace") return replaceText(doc, request);
+    if (op == "remove") return removeItems(doc, request);
+    if (op == "move") return moveItems(doc, request);
+    return replaceImage(doc, request);
+  }
+  if (op == "undo") return undoRedo(doc, false);
+  if (op == "redo") return undoRedo(doc, true);
+  if (op == "history") return historyOf(doc);
+  if (op == "save") {
+    // Taking the protection off, or setting another, is the owner's to do.
+    if (request.value("protect", "keep") != "keep")
+      requirePermission(doc, 0,
+                        "Only the owner password lets this file's protection be changed or "
+                        "taken off.");
+    return saveDocument(doc, request);
+  }
+  if (op == "fonts") return fontReport(doc, request);
+  throw Error("bad-request", "Unknown op.");
+}
+
+}  // namespace
+}  // namespace galley
+
+GALLEY_API char* galley_call(const char* request) {
+  using namespace galley;
+  std::lock_guard<std::recursive_mutex> hold(g_lock);
+  json answer;
+  try {
+    const json parsed = json::parse(request ? request : "");
+    if (!parsed.is_object()) throw Error("bad-request", "The request is not an object.");
+    answer = dispatch(parsed);
+    answer["ok"] = true;
+  } catch (const Error& e) {
+    answer = {{"ok", false}, {"code", e.code}, {"error", e.what()}};
+  } catch (const json::exception& e) {
+    answer = {{"ok", false}, {"code", "bad-request"}, {"error", e.what()}};
+  } catch (const std::exception& e) {
+    answer = {{"ok", false}, {"code", "failed"}, {"error", e.what()}};
+  } catch (...) {
+    answer = {{"ok", false}, {"code", "failed"}, {"error", "The PDF engine failed."}};
+  }
+  return reply(answer);
+}
+
+GALLEY_API uint8_t* galley_render(const char* request, int32_t* width, int32_t* height) {
+  using namespace galley;
+  std::lock_guard<std::recursive_mutex> hold(g_lock);
+  if (width) *width = 0;
+  if (height) *height = 0;
+  try {
+    const json parsed = json::parse(request ? request : "");
+    Doc& doc = docOf(parsed);
+    if (doc.locked) return nullptr;
+    int w = 0, h = 0;
+    uint8_t* pixels = renderPage(doc, parsed, &w, &h);
+    if (width) *width = w;
+    if (height) *height = h;
+    return pixels;
+  } catch (...) {
+    return nullptr;
+  }
+}
+
+GALLEY_API void galley_free(char* text) { std::free(text); }
+GALLEY_API void galley_free_pixels(uint8_t* pixels) { std::free(pixels); }

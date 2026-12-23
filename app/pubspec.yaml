@@ -1,0 +1,27 @@
+name: galley
+description: Galley, a PDF viewer and editor for Windows that changes text where it stands and keeps the page as it was.
+publish_to: none
+version: 0.1.0+1
+environment:
+  sdk: '>=3.12.0 <4.0.0'
+  flutter: '>=3.44.0'
+dependencies:
+  flutter:
+    sdk: flutter
+  galley_core:
+    path: ../core
+  crypto: ^3.0.7
+  path: ^1.9.1
+  fluent_ui: 4.17.0
+  paper_clay:
+    git:
+      url: https://github.com/ElliotCheung/paper_clay.git
+      ref: v0.6.0
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^6.0.0
+flutter:
+  uses-material-design: false
+  assets:
+    - images/mark.png

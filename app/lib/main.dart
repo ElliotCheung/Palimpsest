@@ -1,0 +1,33 @@
+import 'dart:io';
+
+import 'package:flutter/widgets.dart';
+
+import 'agent/bridge.dart';
+import 'agent/stdio.dart';
+import 'app.dart';
+import 'app_settings.dart';
+
+Future<void> main(List<String> arguments) async {
+  // `galley.exe --mcp`: an assistant host's connection to the open window.
+  if (arguments.isNotEmpty && arguments.first == '--mcp') {
+    exit(await runAgentStdio(arguments));
+  }
+  WidgetsFlutterBinding.ensureInitialized();
+  final settings = AppSettings.load();
+  final bridge = AgentBridge(settings)..start();
+  runApp(
+    GalleyApp(
+      initialFile: launchFile(arguments),
+      settings: settings,
+      bridge: bridge,
+    ),
+  );
+}
+
+/// `galley.exe <file.pdf>` or `galley.exe --open <file.pdf>`.
+String? launchFile(List<String> arguments) {
+  final i = arguments.indexOf('--open');
+  if (i >= 0 && i + 1 < arguments.length) return arguments[i + 1];
+  final bare = arguments.where((a) => !a.startsWith('--')).toList();
+  return bare.length == 1 ? bare.single : null;
+}

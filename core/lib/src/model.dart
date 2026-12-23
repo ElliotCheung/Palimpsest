@@ -1,0 +1,436 @@
+/// What the engine answers with, as plain values. Places on a page are in
+/// points (1/72 inch) from the page's top left corner, as the page is seen.
+library;
+
+typedef Json = Map<String, dynamic>;
+
+double _d(Object? v) => (v as num).toDouble();
+List<double> _doubles(Object? v) => [for (final n in v as List) _d(n)];
+
+/// An upright rectangle on a page.
+class Box {
+  final double left, top, right, bottom;
+  const Box(this.left, this.top, this.right, this.bottom);
+  factory Box.fromJson(Object? j) {
+    final v = _doubles(j);
+    return Box(v[0], v[1], v[2], v[3]);
+  }
+  double get width => right - left;
+  double get height => bottom - top;
+  bool contains(double x, double y) =>
+      x >= left && x <= right && y >= top && y <= bottom;
+  List<double> toJson() => [left, top, right, bottom];
+  @override
+  String toString() => 'Box($left, $top, $right, $bottom)';
+}
+
+/// Four corners, for text that may be turned: upper left, upper right, lower
+/// right, lower left, as the text reads.
+class Quad {
+  final List<double> points;
+  const Quad(this.points);
+  factory Quad.fromJson(Object? j) => Quad(_doubles(j));
+
+  Box get bounds {
+    var l = points[0], t = points[1], r = points[0], b = points[1];
+    for (var i = 2; i < 8; i += 2) {
+      if (points[i] < l) l = points[i];
+      if (points[i] > r) r = points[i];
+      if (points[i + 1] < t) t = points[i + 1];
+      if (points[i + 1] > b) b = points[i + 1];
+    }
+    return Box(l, t, r, b);
+  }
+
+  /// Whether ([x], [y]) lies inside, whichever way the quad is turned.
+  bool contains(double x, double y) {
+    bool? side;
+    for (var i = 0; i < 4; i++) {
+      final ax = points[i * 2], ay = points[i * 2 + 1];
+      final bx = points[(i * 2 + 2) % 8], by = points[(i * 2 + 3) % 8];
+      final cross = (bx - ax) * (y - ay) - (by - ay) * (x - ax);
+      if (cross == 0) continue;
+      if (side == null) {
+        side = cross > 0;
+      } else if (side != (cross > 0)) {
+        return false;
+      }
+    }
+    return true;
+  }
+}
+
+/// What is known of an open file. A [locked] file has only its path until
+/// its password is given.
+class DocInfo {
+  final int doc;
+  final String path;
+  final bool locked;
+  final List<(double, double)> sizes;
+  final String title, author, producer, creator, format, encryption;
+  final bool encrypted, restricted, repaired, xfa;
+
+  /// What may be done now. All true unless the file is protected and was
+  /// not opened with its owner password.
+  final bool mayPrint, mayCopy, mayChange, mayFill, mayUnprotect;
+  final int fields;
+  final int revision;
+  final bool changed, canUndo, canRedo;
+
+  const DocInfo({
+    required this.doc,
+    required this.path,
+    required this.locked,
+    this.sizes = const [],
+    this.title = '',
+    this.author = '',
+    this.producer = '',
+    this.creator = '',
+    this.format = '',
+    this.encryption = '',
+    this.encrypted = false,
+    this.restricted = false,
+    this.mayPrint = true,
+    this.mayCopy = true,
+    this.mayChange = true,
+    this.mayFill = true,
+    this.mayUnprotect = true,
+    this.repaired = false,
+    this.xfa = false,
+    this.fields = 0,
+    this.revision = 0,
+    this.changed = false,
+    this.canUndo = false,
+    this.canRedo = false,
+  });
+
+  int get pages => sizes.length;
+
+  factory DocInfo.fromJson(Json j) => DocInfo(
+    doc: j['doc'] as int,
+    path: j['path'] as String? ?? '',
+    locked: j['locked'] == true,
+    sizes: [
+      for (final s in (j['sizes'] as List? ?? const []))
+        (_d((s as List)[0]), _d(s[1])),
+    ],
+    title: j['title'] as String? ?? '',
+    author: j['author'] as String? ?? '',
+    producer: j['producer'] as String? ?? '',
+    creator: j['creator'] as String? ?? '',
+    format: j['format'] as String? ?? '',
+    encryption: j['encryption'] as String? ?? '',
+    encrypted: j['encrypted'] == true,
+    restricted: j['restricted'] == true,
+    mayPrint: j['mayPrint'] != false,
+    mayCopy: j['mayCopy'] != false,
+    mayChange: j['mayChange'] != false,
+    mayFill: j['mayFill'] != false,
+    mayUnprotect: j['mayUnprotect'] != false,
+    repaired: j['repaired'] == true,
+    xfa: j['xfa'] == true,
+    fields: j['fields'] as int? ?? 0,
+    revision: j['revision'] as int? ?? 0,
+    changed: j['changed'] == true,
+    canUndo: j['canUndo'] == true,
+    canRedo: j['canRedo'] == true,
+  );
+}
+
+/// One line of text on a page, as it can be edited.
+class PageLine {
+  final int line, block;
+  final Quad quad;
+  final String text, font;
+  final double size;
+
+  /// Whether its text can be changed; [why] says why not.
+  final bool editable;
+  final String? why;
+
+  /// Whether the line runs to the right margin its neighbours share (a line
+  /// of a justified paragraph).
+  final bool full;
+
+  const PageLine({
+    required this.line,
+    required this.block,
+    required this.quad,
+    required this.text,
+    required this.font,
+    required this.size,
+    required this.editable,
+    required this.full,
+    this.why,
+  });
+
+  factory PageLine.fromJson(Json j) => PageLine(
+    line: j['line'] as int,
+    block: j['block'] as int? ?? -1,
+    quad: Quad.fromJson(j['quad']),
+    text: j['text'] as String? ?? '',
+    font: j['font'] as String? ?? '',
+    size: _d(j['size'] ?? 0),
+    editable: j['editable'] == true,
+    full: j['full'] == true,
+    why: j['why'] as String?,
+  );
+}
+
+/// A picture, or a drawing kept as one piece, placed on a page.
+class PageDrawing {
+  final int drawing;
+
+  /// `image` for a picture that can be replaced, `figure` for a drawing
+  /// that can only be moved or removed.
+  final String kind;
+  final Quad quad;
+  final int width, height;
+  const PageDrawing({
+    required this.drawing,
+    required this.kind,
+    required this.quad,
+    required this.width,
+    required this.height,
+  });
+  bool get isImage => kind == 'image';
+  factory PageDrawing.fromJson(Json j) => PageDrawing(
+    drawing: j['drawing'] as int,
+    kind: j['kind'] as String? ?? 'figure',
+    quad: Quad.fromJson(j['quad']),
+    width: (j['width'] as num? ?? 0).toInt(),
+    height: (j['height'] as num? ?? 0).toInt(),
+  );
+}
+
+/// Lines that belong together: a paragraph, a heading.
+class PageBlock {
+  final int block;
+  final Box box;
+  final List<int> lines;
+  const PageBlock(this.block, this.box, this.lines);
+  factory PageBlock.fromJson(Json j) => PageBlock(
+    j['block'] as int,
+    Box.fromJson(j['box']),
+    (j['lines'] as List).cast<int>(),
+  );
+}
+
+/// What can be edited on one page. [revision] changes whenever the page
+/// does; a change sent with an old one is refused as stale.
+class PageModel {
+  final int page, revision;
+  final List<PageLine> lines;
+  final List<PageDrawing> drawings;
+  final List<PageBlock> blocks;
+  const PageModel({
+    required this.page,
+    required this.revision,
+    required this.lines,
+    required this.drawings,
+    required this.blocks,
+  });
+  factory PageModel.fromJson(Json j) => PageModel(
+    page: j['page'] as int,
+    revision: j['revision'] as int,
+    lines: [for (final l in j['lines'] as List) PageLine.fromJson(l as Json)],
+    drawings: [
+      for (final d in j['drawings'] as List) PageDrawing.fromJson(d as Json),
+    ],
+    blocks: [
+      for (final b in j['blocks'] as List) PageBlock.fromJson(b as Json),
+    ],
+  );
+
+  /// The line at ([x], [y]), if any.
+  PageLine? lineAt(double x, double y) {
+    for (final l in lines) {
+      if (l.quad.contains(x, y)) return l;
+    }
+    return null;
+  }
+
+  /// The topmost drawing at ([x], [y]), if any.
+  PageDrawing? drawingAt(double x, double y) {
+    for (final d in drawings.reversed) {
+      if (d.quad.contains(x, y)) return d;
+    }
+    return null;
+  }
+}
+
+/// What came of changing a line's text.
+class EditResult {
+  /// False when the text was already that.
+  final bool changed;
+
+  /// `same`: the line is as wide as before. `kept`: its right edge stayed,
+  /// the spaces took up the difference. `moved`: its end moved by [width].
+  final String edge;
+  final double width;
+  final int revision, line;
+  final String text;
+
+  /// The font the new characters are set in, when it is not the file's own
+  /// ([fontSame] says whether it is the same typeface from this computer).
+  final String? font;
+  final bool fontSame;
+
+  const EditResult({
+    required this.changed,
+    required this.edge,
+    required this.width,
+    required this.revision,
+    required this.line,
+    required this.text,
+    this.font,
+    this.fontSame = true,
+  });
+
+  factory EditResult.fromJson(Json j) => EditResult(
+    changed: j['changed'] == true,
+    edge: j['edge'] as String? ?? 'same',
+    width: _d(j['width'] ?? 0),
+    revision: j['revision'] as int? ?? 0,
+    line: j['line'] as int? ?? -1,
+    text: j['text'] as String? ?? '',
+    font: (j['font'] as Json?)?['name'] as String?,
+    fontSame: (j['font'] as Json?)?['same'] != false,
+  );
+
+  /// What the person should know about the change, in a sentence; null
+  /// when there is nothing to say.
+  String? get note {
+    final parts = <String>[
+      if (font != null && !fontSame)
+        'The file does not carry these characters, so they are set in $font, '
+            'which may look a little different.',
+      if (edge == 'moved' && width.abs() >= 0.5)
+        'The line now ends ${width.abs().toStringAsFixed(1)} pt '
+            '${width > 0 ? 'further right' : 'further left'}.',
+    ];
+    return parts.isEmpty ? null : parts.join(' ');
+  }
+}
+
+/// The steps taken on a document and where it stands among them.
+class History {
+  final List<String> steps;
+  final int position, revision;
+  final bool canUndo, canRedo, changed;
+  const History({
+    required this.steps,
+    required this.position,
+    required this.revision,
+    required this.canUndo,
+    required this.canRedo,
+    required this.changed,
+  });
+  factory History.fromJson(Json j) => History(
+    steps: (j['steps'] as List? ?? const []).cast<String>(),
+    position: j['position'] as int? ?? 0,
+    revision: j['revision'] as int? ?? 0,
+    canUndo: j['canUndo'] == true,
+    canRedo: j['canRedo'] == true,
+    changed: j['changed'] == true,
+  );
+}
+
+/// One place the searched words were found.
+class SearchHit {
+  final int page;
+  final List<Quad> quads;
+  const SearchHit(this.page, this.quads);
+  factory SearchHit.fromJson(Json j) => SearchHit(j['page'] as int, [
+    for (final q in j['quads'] as List) Quad.fromJson(q),
+  ]);
+}
+
+/// A link on a page: to another page ([page], [y]) or to an address
+/// ([uri]).
+class PageLink {
+  final Box box;
+  final int? page;
+  final double y;
+  final String? uri;
+  const PageLink({required this.box, this.page, this.y = 0, this.uri});
+  factory PageLink.fromJson(Json j) => PageLink(
+    box: Box.fromJson(j['box']),
+    page: j['page'] as int?,
+    y: _d(j['y'] ?? 0),
+    uri: j['uri'] as String?,
+  );
+}
+
+/// An entry of the document's own table of contents.
+class OutlineItem {
+  final String title;
+  final int page;
+  final double y;
+  final List<OutlineItem> children;
+  const OutlineItem({
+    required this.title,
+    required this.page,
+    this.y = 0,
+    this.children = const [],
+  });
+  factory OutlineItem.fromJson(Json j) => OutlineItem(
+    title: j['title'] as String? ?? '',
+    page: j['page'] as int? ?? -1,
+    y: _d(j['y'] ?? 0),
+    children: [
+      for (final c in j['children'] as List? ?? const [])
+        OutlineItem.fromJson(c as Json),
+    ],
+  );
+}
+
+/// A form field on a page.
+class PdfField {
+  final int widget;
+
+  /// text, checkbox, radio, combo, list, button or signature.
+  final String type;
+  final String name, label, value;
+  final Box box;
+  final bool readOnly, on, multiline, secret, typed;
+  final int max;
+  final List<String> options;
+
+  const PdfField({
+    required this.widget,
+    required this.type,
+    required this.name,
+    required this.label,
+    required this.box,
+    this.value = '',
+    this.readOnly = false,
+    this.on = false,
+    this.multiline = false,
+    this.secret = false,
+    this.typed = false,
+    this.max = 0,
+    this.options = const [],
+  });
+
+  /// Whether it can be filled in here.
+  bool get fillable =>
+      !readOnly &&
+      const {'text', 'checkbox', 'radio', 'combo', 'list'}.contains(type);
+
+  factory PdfField.fromJson(Json j) => PdfField(
+    widget: j['widget'] as int,
+    type: j['type'] as String? ?? 'text',
+    name: j['name'] as String? ?? '',
+    label: j['label'] as String? ?? '',
+    box: Box.fromJson(j['box']),
+    value: j['value'] as String? ?? '',
+    readOnly: j['readOnly'] == true,
+    on: j['on'] == true,
+    multiline: j['multiline'] == true,
+    secret: j['secret'] == true,
+    typed: j['typed'] == true,
+    max: (j['max'] as num? ?? 0).toInt(),
+    options: (j['options'] as List? ?? const []).cast<String>(),
+  );
+}

@@ -1,0 +1,897 @@
+// Reads a page's content stream into runs of text and drawings with their
+// places on the page, and writes the stream back with some of them changed.
+//
+// MuPDF's interpreter parses the stream and calls the walker below, operator
+// by operator. The walker follows the graphics and text state itself, so every
+// show-text operator gets an ordinal, a position and its glyphs. To change a
+// page, the same walk runs again with a buffer processor behind it: every
+// operator is written back as it was, except the ones a Mods entry names.
+#include "engine.h"
+
+#include <algorithm>
+#include <cstring>
+
+namespace galley {
+
+namespace {
+
+struct TextState {
+  float charSpace = 0, wordSpace = 0, scale = 1, leading = 0, size = 0, rise = 0;
+  int render = 0;
+  std::shared_ptr<FontInfo> font;
+  std::string fontRes;
+};
+
+struct GState {
+  fz_matrix ctm = fz_identity;
+  TextState text;
+};
+
+struct Walk {
+  Doc* doc = nullptr;
+  PageModel* model = nullptr;
+  const Mods* mods = nullptr;
+  std::vector<GState> stack{GState{}};
+  fz_matrix tm = fz_identity, tlm = fz_identity;
+  bool explicitPos = true;
+  int shows = 0, draws = 0;
+  std::exception_ptr thrown;
+
+  GState& gs() { return stack.back(); }
+};
+
+struct WalkProc {
+  pdf_processor super;
+  Walk* walk;
+};
+
+Walk* walkOf(pdf_processor* p) { return reinterpret_cast<WalkProc*>(p)->walk; }
+
+// A C++ exception must not travel through MuPDF's frames: keep it, and leave
+// MuPDF's way.
+#define SAFELY(p, body)                                     \
+  do {                                                      \
+    bool failed_ = false;                                   \
+    try {                                                   \
+      body;                                                 \
+    } catch (...) {                                         \
+      walkOf(p)->thrown = std::current_exception();         \
+      failed_ = true;                                       \
+    }                                                       \
+    if (failed_) fz_throw(c, FZ_ERROR_GENERIC, "galley");   \
+  } while (0)
+
+#define PASS(p, op, ...)                                                        \
+  do {                                                                          \
+    if ((p)->chain && (p)->chain->op) (p)->chain->op(c, (p)->chain __VA_OPT__(, ) __VA_ARGS__); \
+  } while (0)
+
+float kernNumber(float textMove, float size, float scale) {
+  const float unit = size * scale;
+  if (std::fabs(unit) < 1e-6f) return 0;
+  return -textMove * 1000.0f / unit;
+}
+
+// The glyphs and kerns of one show-text operand with the current text state.
+void decodeString(const TextState& ts, const unsigned char* s, size_t n, Run& run) {
+  FontInfo* font = ts.font.get();
+  if (!font || !font->desc) return;
+  pdf_font_desc* desc = font->desc;
+  const unsigned char* end = s + n;
+  while (s < end) {
+    unsigned int cpt = 0;
+    int used = pdf_decode_cmap(desc->encoding, const_cast<unsigned char*>(s),
+                               const_cast<unsigned char*>(end), &cpt);
+    if (used <= 0) used = 1;
+    s += used;
+    Atom atom;
+    atom.kind = Atom::Glyph;
+    atom.code = cpt;
+    atom.nbytes = static_cast<uint8_t>(used);
+    atom.cid = pdf_lookup_cmap(desc->encoding, cpt);
+    if (atom.cid < 0) continue;  // MuPDF draws nothing for it either
+    float w = font->width(cpt);
+    atom.text = font->unicode(atom.cid);
+    atom.space = (cpt == 32 && used == 1);
+    if (font->vertical) {
+      atom.adv = w * 0.001f * ts.size + ts.charSpace;
+      if (atom.space) atom.adv += ts.wordSpace;
+    } else {
+      atom.adv = (w * 0.001f * ts.size + ts.charSpace) * ts.scale;
+      if (atom.space) atom.adv += ts.wordSpace * ts.scale;
+    }
+    font->usedCodes.insert(cpt);
+    run.width += atom.adv;
+    run.glyphs++;
+    run.atoms.push_back(std::move(atom));
+  }
+}
+
+void decodeKern(const TextState& ts, float number, Run& run) {
+  Atom atom;
+  atom.kind = Atom::Kern;
+  const bool vertical = ts.font && ts.font->vertical;
+  atom.adv = -number * 0.001f * ts.size * (vertical ? 1.0f : ts.scale);
+  run.width += atom.adv;
+  run.atoms.push_back(std::move(atom));
+}
+
+void emitKern(fz_context* c, pdf_processor* p, Doc* doc, float number) {
+  if (std::fabs(number) < 1e-4f || !p->chain || !p->chain->op_TJ) return;
+  pdf_obj* array = pdf_new_array(c, doc->pdf, 1);
+  fz_try(c) {
+    pdf_array_push_real(c, array, number);
+    p->chain->op_TJ(c, p->chain, array);
+  }
+  fz_always(c) pdf_drop_obj(c, array);
+  fz_catch(c) fz_rethrow(c);
+}
+
+void emitSegments(fz_context* c, pdf_processor* p, Doc* doc, const Run& run,
+                  const std::vector<Segment>& segments) {
+  std::string current;  // empty: the run's own font
+  for (const Segment& seg : segments) {
+    if (seg.items.empty()) continue;
+    if (seg.fontRes != current) {
+      const std::string& name = seg.fontRes.empty() ? run.fontRes : seg.fontRes;
+      PASS(p, op_Tf, name.c_str(), run.font ? run.font->desc : nullptr, run.size);
+      current = seg.fontRes;
+    }
+    pdf_obj* array = pdf_new_array(c, doc->pdf, static_cast<int>(seg.items.size()));
+    fz_try(c) {
+      for (const Segment::Item& item : seg.items) {
+        if (item.kern)
+          pdf_array_push_real(c, array, item.number);
+        else
+          pdf_array_push_string(c, array, item.bytes.data(), item.bytes.size());
+      }
+      PASS(p, op_TJ, array);
+    }
+    fz_always(c) pdf_drop_obj(c, array);
+    fz_catch(c) fz_rethrow(c);
+  }
+  if (!current.empty())
+    PASS(p, op_Tf, run.fontRes.c_str(), run.font ? run.font->desc : nullptr, run.size);
+}
+
+// A translation of the page (PDF user space at its top level) as a matrix to
+// put in front of the current one.
+fz_matrix shiftedBy(fz_matrix ctm, fz_point delta) {
+  fz_matrix moved = fz_concat(ctm, fz_translate(delta.x, delta.y));
+  return fz_concat(moved, fz_invert_matrix(ctm));
+}
+
+void showText(fz_context* c, pdf_processor* p, char kind, pdf_obj* array, const char* str,
+              size_t len, float aw, float ac) {
+  Walk* w = walkOf(p);
+  TextState& ts = w->gs().text;
+  if (kind == '"') {
+    ts.wordSpace = aw;
+    ts.charSpace = ac;
+  }
+  if (kind == '\'' || kind == '"') {
+    w->tlm = fz_pre_translate(w->tlm, 0, -ts.leading);
+    w->tm = w->tlm;
+    w->explicitPos = true;
+  }
+
+  Run run;
+  run.op = w->shows++;
+  run.kind = kind;
+  run.font = ts.font;
+  run.fontRes = ts.fontRes;
+  run.size = ts.size;
+  run.charSpace = ts.charSpace;
+  run.wordSpace = ts.wordSpace;
+  run.scale = ts.scale;
+  run.rise = ts.rise;
+  run.render = ts.render;
+  run.tm = w->tm;
+  run.tlm = w->tlm;
+  run.ctm = w->gs().ctm;
+  run.explicitPos = w->explicitPos;
+
+  if (array) {
+    const int n = pdf_array_len(c, array);
+    for (int i = 0; i < n; i++) {
+      pdf_obj* item = pdf_array_get(c, array, i);
+      if (pdf_is_string(c, item)) {
+        decodeString(ts, reinterpret_cast<const unsigned char*>(pdf_to_str_buf(c, item)),
+                     pdf_to_str_len(c, item), run);
+      } else {
+        decodeKern(ts, pdf_to_real(c, item), run);
+      }
+    }
+  } else {
+    decodeString(ts, reinterpret_cast<const unsigned char*>(str), len, run);
+  }
+
+  const bool vertical = ts.font && ts.font->vertical;
+  const fz_matrix after =
+      vertical ? fz_pre_translate(w->tm, 0, run.width) : fz_pre_translate(w->tm, run.width, 0);
+
+  if (w->mods) {
+    const auto found = w->mods->shows.find(run.op);
+    const ShowMod* mod = found == w->mods->shows.end() ? nullptr : &found->second;
+    if (!mod) {
+      switch (kind) {
+        case 'J': PASS(p, op_TJ, array); break;
+        case 'j': PASS(p, op_Tj, const_cast<char*>(str), len); break;
+        case '\'': PASS(p, op_squote, const_cast<char*>(str), len); break;
+        default: PASS(p, op_dquote, aw, ac, const_cast<char*>(str), len); break;
+      }
+    } else {
+      // The line move of ' and " is written out, so the text can be anything.
+      if (kind == '"') {
+        PASS(p, op_Tw, aw);
+        PASS(p, op_Tc, ac);
+      }
+      if (kind == '\'' || kind == '"') PASS(p, op_Tstar);
+      if (mod->move) {
+        const fz_matrix m = fz_concat(run.tm, shiftedBy(run.ctm, mod->delta));
+        PASS(p, op_Tm, m.a, m.b, m.c, m.d, m.e, m.f);
+      }
+      if (mod->before != 0) emitKern(c, p, w->doc, kernNumber(mod->before, run.size, run.scale));
+      if (mod->remove) {
+        emitKern(c, p, w->doc, kernNumber(run.width, run.size, run.scale));
+      } else if (mod->replace) {
+        emitSegments(c, p, w->doc, run, mod->segments);
+      } else if (array) {
+        PASS(p, op_TJ, array);
+      } else {
+        PASS(p, op_Tj, const_cast<char*>(str), len);
+      }
+      if (mod->move) {
+        // Back to where the pen would have been, for what follows.
+        const fz_matrix& l = run.tlm;
+        PASS(p, op_Tm, l.a, l.b, l.c, l.d, l.e, l.f);
+        const fz_point pen = fz_transform_point(fz_make_point(after.e, after.f),
+                                                fz_invert_matrix(l));
+        emitKern(c, p, w->doc, kernNumber(pen.x, run.size, run.scale));
+      }
+    }
+  }
+
+  w->tm = after;
+  w->explicitPos = false;
+  if (w->model) w->model->runs.push_back(std::move(run));
+}
+
+fz_quad unitQuad(fz_matrix m) {
+  fz_quad q;
+  q.ul = fz_transform_point(fz_make_point(0, 1), m);
+  q.ur = fz_transform_point(fz_make_point(1, 1), m);
+  q.ll = fz_transform_point(fz_make_point(0, 0), m);
+  q.lr = fz_transform_point(fz_make_point(1, 0), m);
+  return q;
+}
+
+// Returns true when the operator itself should be written.
+void drawThing(fz_context* c, pdf_processor* p, char kind, const char* name, fz_image* image,
+               pdf_obj* form, const char* colorspace) {
+  Walk* w = walkOf(p);
+  const int index = w->draws++;
+  const fz_matrix ctm = w->gs().ctm;
+
+  if (w->model) {
+    Drawing d;
+    d.op = index;
+    d.kind = kind;
+    d.name = name ? name : "";
+    d.ctm = ctm;
+    fz_matrix toPage = fz_concat(ctm, w->model->pageCtm);
+    if (kind == 'f') {
+      fz_rect box = pdf_dict_get_rect(c, form, PDF_NAME(BBox));
+      fz_matrix fm = pdf_dict_get_matrix(c, form, PDF_NAME(Matrix));
+      d.quad = fz_transform_quad(fz_quad_from_rect(box), fz_concat(fm, toPage));
+      d.width = static_cast<int>(box.x1 - box.x0);
+      d.height = static_cast<int>(box.y1 - box.y0);
+    } else {
+      d.quad = unitQuad(toPage);
+      if (image) {
+        d.width = image->w;
+        d.height = image->h;
+      } else if (name) {
+        pdf_obj* x = pdf_lookup_resource(c, p->rstack, PDF_NAME(XObject), name);
+        d.width = pdf_dict_get_int(c, x, PDF_NAME(Width));
+        d.height = pdf_dict_get_int(c, x, PDF_NAME(Height));
+      }
+    }
+    w->model->drawings.push_back(std::move(d));
+  }
+
+  if (!w->mods) return;
+  const auto found = w->mods->draws.find(index);
+  const DrawMod* mod = found == w->mods->draws.end() ? nullptr : &found->second;
+  if (mod && mod->remove) return;
+  const bool wrap = mod && (mod->move || mod->fit);
+  if (wrap) {
+    PASS(p, op_q);
+    if (mod->move) {
+      const fz_matrix m = shiftedBy(ctm, mod->delta);
+      PASS(p, op_cm, m.a, m.b, m.c, m.d, m.e, m.f);
+    }
+    if (mod->fit) {
+      const fz_matrix& m = mod->fitMatrix;
+      PASS(p, op_cm, m.a, m.b, m.c, m.d, m.e, m.f);
+    }
+  }
+  const char* drawn = (mod && !mod->newName.empty()) ? mod->newName.c_str() : name;
+  switch (kind) {
+    case 'i': PASS(p, op_Do_image, drawn, image); break;
+    case 'f': PASS(p, op_Do_form, drawn, form); break;
+    default: PASS(p, op_BI, image, colorspace); break;
+  }
+  if (wrap) PASS(p, op_Q);
+}
+
+// ---- the operators the walker follows ------------------------------------
+
+void w_q(fz_context* c, pdf_processor* p) {
+  SAFELY(p, walkOf(p)->stack.push_back(walkOf(p)->gs()));
+  PASS(p, op_q);
+}
+void w_Q(fz_context* c, pdf_processor* p) {
+  Walk* w = walkOf(p);
+  if (w->stack.size() > 1) w->stack.pop_back();
+  PASS(p, op_Q);
+}
+void w_cm(fz_context* c, pdf_processor* p, float a, float b, float cc, float d, float e, float f) {
+  Walk* w = walkOf(p);
+  w->gs().ctm = fz_concat(fz_make_matrix(a, b, cc, d, e, f), w->gs().ctm);
+  PASS(p, op_cm, a, b, cc, d, e, f);
+}
+void w_BT(fz_context* c, pdf_processor* p) {
+  Walk* w = walkOf(p);
+  w->tm = w->tlm = fz_identity;
+  w->explicitPos = true;
+  PASS(p, op_BT);
+}
+void w_Tc(fz_context* c, pdf_processor* p, float v) {
+  walkOf(p)->gs().text.charSpace = v;
+  PASS(p, op_Tc, v);
+}
+void w_Tw(fz_context* c, pdf_processor* p, float v) {
+  walkOf(p)->gs().text.wordSpace = v;
+  PASS(p, op_Tw, v);
+}
+void w_Tz(fz_context* c, pdf_processor* p, float v) {
+  walkOf(p)->gs().text.scale = v / 100.0f;
+  PASS(p, op_Tz, v);
+}
+void w_TL(fz_context* c, pdf_processor* p, float v) {
+  walkOf(p)->gs().text.leading = v;
+  PASS(p, op_TL, v);
+}
+void w_Tf(fz_context* c, pdf_processor* p, const char* name, pdf_font_desc* font, float size) {
+  Walk* w = walkOf(p);
+  pdf_obj* obj = (name && *name) ? pdf_lookup_resource(c, p->rstack, PDF_NAME(Font), name) : nullptr;
+  SAFELY(p, {
+    TextState& ts = w->gs().text;
+    ts.font = font ? fontInfo(*w->doc, font, obj) : nullptr;
+    ts.fontRes = name ? name : "";
+    ts.size = size;
+  });
+  PASS(p, op_Tf, name, font, size);
+}
+void w_Tr(fz_context* c, pdf_processor* p, int v) {
+  walkOf(p)->gs().text.render = v;
+  PASS(p, op_Tr, v);
+}
+void w_Ts(fz_context* c, pdf_processor* p, float v) {
+  walkOf(p)->gs().text.rise = v;
+  PASS(p, op_Ts, v);
+}
+void w_Td(fz_context* c, pdf_processor* p, float x, float y) {
+  Walk* w = walkOf(p);
+  w->tlm = fz_pre_translate(w->tlm, x, y);
+  w->tm = w->tlm;
+  w->explicitPos = true;
+  PASS(p, op_Td, x, y);
+}
+void w_TD(fz_context* c, pdf_processor* p, float x, float y) {
+  Walk* w = walkOf(p);
+  w->gs().text.leading = -y;
+  w->tlm = fz_pre_translate(w->tlm, x, y);
+  w->tm = w->tlm;
+  w->explicitPos = true;
+  PASS(p, op_TD, x, y);
+}
+void w_Tm(fz_context* c, pdf_processor* p, float a, float b, float cc, float d, float e, float f) {
+  Walk* w = walkOf(p);
+  w->tm = w->tlm = fz_make_matrix(a, b, cc, d, e, f);
+  w->explicitPos = true;
+  PASS(p, op_Tm, a, b, cc, d, e, f);
+}
+void w_Tstar(fz_context* c, pdf_processor* p) {
+  Walk* w = walkOf(p);
+  w->tlm = fz_pre_translate(w->tlm, 0, -w->gs().text.leading);
+  w->tm = w->tlm;
+  w->explicitPos = true;
+  PASS(p, op_Tstar);
+}
+void w_TJ(fz_context* c, pdf_processor* p, pdf_obj* array) {
+  SAFELY(p, showText(c, p, 'J', array, nullptr, 0, 0, 0));
+}
+void w_Tj(fz_context* c, pdf_processor* p, char* s, size_t n) {
+  SAFELY(p, showText(c, p, 'j', nullptr, s, n, 0, 0));
+}
+void w_squote(fz_context* c, pdf_processor* p, char* s, size_t n) {
+  SAFELY(p, showText(c, p, '\'', nullptr, s, n, 0, 0));
+}
+void w_dquote(fz_context* c, pdf_processor* p, float aw, float ac, char* s, size_t n) {
+  SAFELY(p, showText(c, p, '"', nullptr, s, n, aw, ac));
+}
+void w_Do_image(fz_context* c, pdf_processor* p, const char* name, fz_image* image) {
+  SAFELY(p, drawThing(c, p, 'i', name, image, nullptr, nullptr));
+}
+void w_Do_form(fz_context* c, pdf_processor* p, const char* name, pdf_obj* form) {
+  SAFELY(p, drawThing(c, p, 'f', name, nullptr, form, nullptr));
+}
+void w_BI(fz_context* c, pdf_processor* p, fz_image* image, const char* colorspace) {
+  SAFELY(p, drawThing(c, p, 'b', nullptr, image, nullptr, colorspace));
+}
+void w_drop(fz_context*, pdf_processor*) {}
+
+pdf_processor* newWalker(fz_context* c, Walk* walk, pdf_processor* chain) {
+  WalkProc* proc = static_cast<WalkProc*>(pdf_new_processor(c, sizeof(WalkProc)));
+  proc->walk = walk;
+  pdf_processor* p = &proc->super;
+  p->chain = chain;
+  p->drop_processor = w_drop;  // the chain is dropped by whoever made it
+  p->op_q = w_q;
+  p->op_Q = w_Q;
+  p->op_cm = w_cm;
+  p->op_BT = w_BT;
+  p->op_Tc = w_Tc;
+  p->op_Tw = w_Tw;
+  p->op_Tz = w_Tz;
+  p->op_TL = w_TL;
+  p->op_Tf = w_Tf;
+  p->op_Tr = w_Tr;
+  p->op_Ts = w_Ts;
+  p->op_Td = w_Td;
+  p->op_TD = w_TD;
+  p->op_Tm = w_Tm;
+  p->op_Tstar = w_Tstar;
+  p->op_TJ = w_TJ;
+  p->op_Tj = w_Tj;
+  p->op_squote = w_squote;
+  p->op_dquote = w_dquote;
+  p->op_Do_image = w_Do_image;
+  p->op_Do_form = w_Do_form;
+  p->op_BI = w_BI;
+  return p;
+}
+
+// ---- from runs to lines and blocks ---------------------------------------
+
+void placeRun(Run& run, const fz_matrix& pageCtm) {
+  const fz_matrix m = fz_concat(fz_concat(run.tm, run.ctm), pageCtm);
+  const bool vertical = run.font && run.font->vertical;
+  run.origin = fz_transform_point(fz_make_point(0, run.rise), m);
+  fz_point along = fz_transform_vector(vertical ? fz_make_point(0, 1) : fz_make_point(1, 0), m);
+  fz_point across = fz_transform_vector(vertical ? fz_make_point(-1, 0) : fz_make_point(0, 1), m);
+  run.sx = len(along);
+  const float sy = len(across);
+  if (run.sx < 1e-6f || sy < 1e-6f) {
+    run.sx = 0;
+    run.em = 0;
+    return;
+  }
+  run.dir = fz_make_point(along.x / run.sx, along.y / run.sx);
+  run.up = fz_make_point(across.x / sy, across.y / sy);
+  run.em = std::fabs(run.size) * sy;
+  float ascent = 0.8f, descent = -0.2f;
+  if (run.font && run.font->desc) {
+    const float a = run.font->desc->ascent, d = run.font->desc->descent;
+    if (a > 100 && a < 2000) ascent = a / 1000.0f;
+    if (d < -50 && d > -1500) descent = d / 1000.0f;
+  }
+  const fz_point end = fz_make_point(run.origin.x + run.dir.x * run.width * run.sx,
+                                     run.origin.y + run.dir.y * run.width * run.sx);
+  const fz_point top = fz_make_point(run.up.x * ascent * run.em, run.up.y * ascent * run.em);
+  const fz_point bottom = fz_make_point(run.up.x * descent * run.em, run.up.y * descent * run.em);
+  run.quad.ul = fz_make_point(run.origin.x + top.x, run.origin.y + top.y);
+  run.quad.ur = fz_make_point(end.x + top.x, end.y + top.y);
+  run.quad.ll = fz_make_point(run.origin.x + bottom.x, run.origin.y + bottom.y);
+  run.quad.lr = fz_make_point(end.x + bottom.x, end.y + bottom.y);
+
+  if (!run.font || !run.font->desc)
+    run.locked = "no font";
+  else if (run.font->type3)
+    run.locked = "a drawn (Type 3) font";
+  else if (run.font->vertical)
+    run.locked = "vertical writing";
+  else if (run.render == 3 || run.render == 7)
+    run.locked = "hidden text, as a scan's text layer has";
+  else if (std::fabs(run.size * run.scale) < 1e-4f)
+    run.locked = "no size";
+}
+
+bool isSpace(const std::u32string& text) {
+  return text.size() == 1 && (text[0] == U' ' || text[0] == 0xA0);
+}
+
+// Kerns this wide (in ems) read as a space between words.
+const float kGapEm = 0.12f;
+
+void buildLines(PageModel& model) {
+  struct Key {
+    int index;
+    float angle, across, along;
+  };
+  std::vector<Key> keys;
+  for (size_t i = 0; i < model.runs.size(); i++) {
+    Run& run = model.runs[i];
+    if (run.glyphs == 0 || run.sx == 0 || run.em == 0) continue;
+    Key k;
+    k.index = static_cast<int>(i);
+    k.angle = std::atan2(run.dir.y, run.dir.x);
+    // Distance of the baseline from the page origin, and place along it.
+    k.across = run.origin.x * run.up.x + run.origin.y * run.up.y;
+    k.along = dot(run.origin, run.dir);
+    keys.push_back(k);
+  }
+  // Runs on one baseline differ by rounding only: number the baselines first,
+  // so the order within one is by place along it.
+  std::stable_sort(keys.begin(), keys.end(), [](const Key& a, const Key& b) {
+    const long ka = std::lround(a.angle * 100), kb = std::lround(b.angle * 100);
+    if (ka != kb) return ka < kb;
+    return a.across > b.across;
+  });
+  std::vector<int> baseline(keys.size(), 0);
+  for (size_t i = 1; i < keys.size(); i++) {
+    const bool same = std::lround(keys[i].angle * 100) == std::lround(keys[i - 1].angle * 100) &&
+                      keys[i - 1].across - keys[i].across < 0.4f;
+    baseline[i] = baseline[i - 1] + (same ? 0 : 1);
+  }
+  std::vector<size_t> order(keys.size());
+  for (size_t i = 0; i < order.size(); i++) order[i] = i;
+  std::stable_sort(order.begin(), order.end(), [&](size_t a, size_t b) {
+    if (baseline[a] != baseline[b]) return baseline[a] < baseline[b];
+    return keys[a].along < keys[b].along;
+  });
+  {
+    std::vector<Key> sorted;
+    sorted.reserve(keys.size());
+    for (size_t i : order) sorted.push_back(keys[i]);
+    keys.swap(sorted);
+  }
+
+  for (const Key& k : keys) {
+    Run& run = model.runs[k.index];
+    Line* line = model.lines.empty() ? nullptr : &model.lines.back();
+    bool joins = false;
+    if (line) {
+      const Run& last = model.runs[line->runs.back()];
+      const float em = std::max(last.em, run.em);
+      const bool sameWay = dot(line->dir, run.dir) > 0.9995f;
+      const fz_point d = fz_make_point(run.origin.x - line->origin.x, run.origin.y - line->origin.y);
+      const float off = std::fabs(dot(d, line->up));
+      const float start = dot(d, line->dir);
+      const float gap = start - line->x1;
+      joins = sameWay && off < 0.12f * em + 0.05f && gap > -0.35f * em && gap < 1.1f * em &&
+              (last.locked == nullptr) == (run.locked == nullptr);
+    }
+    if (!joins) {
+      model.lines.emplace_back();
+      line = &model.lines.back();
+      line->origin = run.origin;
+      line->dir = run.dir;
+      line->up = run.up;
+      line->x0 = 0;
+      line->x1 = 0;
+    }
+    const fz_point d = fz_make_point(run.origin.x - line->origin.x, run.origin.y - line->origin.y);
+    const float start = dot(d, line->dir);
+    line->x1 = std::max(line->x1, start + run.width * run.sx);
+    line->em = std::max(line->em, run.em);
+    line->runs.push_back(k.index);
+    run.line = static_cast<int>(model.lines.size()) - 1;
+    if (run.locked) {
+      line->editable = false;
+      line->locked = run.locked;
+    }
+  }
+
+  for (Line& line : model.lines) {
+    float ascent = 0, descent = 0;
+    float pen = 0;
+    bool first = true;
+    for (int ri : line.runs) {
+      const Run& run = model.runs[ri];
+      const fz_point d = fz_make_point(run.origin.x - line.origin.x, run.origin.y - line.origin.y);
+      const float start = dot(d, line.dir);
+      if (!first) {
+        LineAtom gap;
+        gap.run = ri;
+        gap.w = start - pen;
+        const bool wide = gap.w > kGapEm * line.em;
+        const bool spaced = !line.atoms.empty() && line.atoms.back().kind == LineAtom::G &&
+                            isSpace(line.atoms.back().text);
+        gap.kind = (wide && !spaced) ? LineAtom::XGap : LineAtom::K;
+        if (gap.kind == LineAtom::XGap) gap.text = U" ";
+        line.atoms.push_back(std::move(gap));
+      }
+      first = false;
+      for (size_t ai = 0; ai < run.atoms.size(); ai++) {
+        const Atom& atom = run.atoms[ai];
+        LineAtom la;
+        la.run = ri;
+        la.atom = static_cast<int>(ai);
+        la.w = atom.adv * run.sx;
+        if (atom.kind == Atom::Glyph) {
+          la.kind = LineAtom::G;
+          la.text = atom.text.empty() ? std::u32string(1, 0xFFFD) : atom.text;
+          if (la.text.size() == 1 && la.text[0] == 0xA0) la.text = U" ";
+        } else if (la.w > kGapEm * run.em) {
+          la.kind = LineAtom::Gap;
+          la.text = U" ";
+        } else {
+          la.kind = LineAtom::K;
+        }
+        line.atoms.push_back(std::move(la));
+      }
+      pen = start + run.width * run.sx;
+      // Tallest and deepest of the runs.
+      const float a = dot(fz_make_point(run.quad.ul.x - run.origin.x, run.quad.ul.y - run.origin.y), line.up);
+      const float b = dot(fz_make_point(run.quad.ll.x - run.origin.x, run.quad.ll.y - run.origin.y), line.up);
+      ascent = std::max(ascent, a);
+      descent = std::min(descent, b);
+    }
+    // A kern that reads as a space right after a space glyph is only spacing.
+    for (size_t i = 1; i < line.atoms.size(); i++) {
+      LineAtom& a = line.atoms[i];
+      if (a.kind == LineAtom::Gap && line.atoms[i - 1].kind == LineAtom::G &&
+          isSpace(line.atoms[i - 1].text)) {
+        a.kind = LineAtom::K;
+        a.text.clear();
+      }
+    }
+    for (size_t i = 0; i < line.atoms.size(); i++) {
+      for (size_t k = 0; k < line.atoms[i].text.size(); k++) line.charAtom.push_back(static_cast<int>(i));
+      line.text += line.atoms[i].text;
+    }
+    const fz_point a = line.origin;
+    const fz_point b = fz_make_point(a.x + line.dir.x * line.x1, a.y + line.dir.y * line.x1);
+    line.quad.ul = fz_make_point(a.x + line.up.x * ascent, a.y + line.up.y * ascent);
+    line.quad.ur = fz_make_point(b.x + line.up.x * ascent, b.y + line.up.y * ascent);
+    line.quad.ll = fz_make_point(a.x + line.up.x * descent, a.y + line.up.y * descent);
+    line.quad.lr = fz_make_point(b.x + line.up.x * descent, b.y + line.up.y * descent);
+  }
+}
+
+void buildBlocks(PageModel& model) {
+  // Lines are already ordered by baseline (down the page for upright text),
+  // then along it. A block is a run of lines of one direction that follow each
+  // other closely and overlap sideways.
+  for (size_t i = 0; i < model.lines.size(); i++) {
+    Line& line = model.lines[i];
+    const fz_rect box = fz_rect_from_quad(line.quad);
+    int joined = -1;
+    for (int b = static_cast<int>(model.blocks.size()) - 1; b >= 0 && joined < 0; b--) {
+      Block& block = model.blocks[b];
+      const Line& last = model.lines[block.lines.back()];
+      if (dot(last.dir, line.dir) < 0.9995f) continue;
+      const fz_point d = fz_make_point(line.origin.x - last.origin.x, line.origin.y - last.origin.y);
+      const float down = -dot(d, last.up);  // baseline to baseline
+      const float em = std::max(last.em, line.em);
+      const float ratio = last.em > 0 ? line.em / last.em : 1;
+      if (down < 0.3f * em || down > 1.75f * em) continue;
+      if (ratio < 0.8f || ratio > 1.25f) continue;
+      const float a0 = dot(fz_make_point(line.origin.x - last.origin.x, line.origin.y - last.origin.y), last.dir);
+      const float a1 = a0 + line.x1;
+      const float overlap = std::min(a1, last.x1) - std::max(a0, 0.0f);
+      if (overlap < 0.3f * std::min(line.x1, last.x1)) continue;
+      joined = b;
+    }
+    if (joined < 0) {
+      model.blocks.emplace_back();
+      joined = static_cast<int>(model.blocks.size()) - 1;
+      model.blocks[joined].box = box;
+    } else {
+      model.blocks[joined].box = fz_union_rect(model.blocks[joined].box, box);
+    }
+    model.blocks[joined].lines.push_back(static_cast<int>(i));
+    line.block = joined;
+  }
+  // Where three or more lines of the page end is a right margin. A line that
+  // reaches one, and is not the last of its block, was set to the full
+  // measure: keep that edge when its text changes.
+  std::map<std::pair<long, long>, int> ends;
+  auto endOf = [&](const Line& line) {
+    const fz_point end = fz_make_point(line.origin.x + line.dir.x * line.x1, line.origin.y + line.dir.y * line.x1);
+    return std::make_pair(std::lround(std::atan2(line.dir.y, line.dir.x) * 100), std::lround(dot(end, line.dir) * 2));
+  };
+  for (const Line& line : model.lines) ends[endOf(line)]++;
+  auto margin = [&](const Line& line) {
+    const auto key = endOf(line);
+    int n = 0;
+    for (long d = -1; d <= 1; d++) {
+      auto found = ends.find({key.first, key.second + d});
+      if (found != ends.end()) n += found->second;
+    }
+    return n >= 3;
+  };
+  for (Block& block : model.blocks) {
+    for (size_t k = 0; k + 1 < block.lines.size(); k++) {
+      Line& line = model.lines[block.lines[k]];
+      line.flushRight = margin(line);
+    }
+  }
+}
+
+}  // namespace
+
+json quadJson(const fz_quad& q) {
+  auto r = [](float v) { return std::round(static_cast<double>(v) * 100.0) / 100.0; };
+  return json::array({r(q.ul.x), r(q.ul.y), r(q.ur.x), r(q.ur.y), r(q.lr.x), r(q.lr.y), r(q.ll.x), r(q.ll.y)});
+}
+
+json rectJson(const fz_rect& b) {
+  auto r = [](float v) { return std::round(static_cast<double>(v) * 100.0) / 100.0; };
+  return json::array({r(b.x0), r(b.y0), r(b.x1), r(b.y1)});
+}
+
+static void walkPage(Doc& doc, int page, PageModel* model, const Mods* mods, fz_buffer* out) {
+  Walk walk;
+  walk.doc = &doc;
+  walk.model = model;
+  walk.mods = mods;
+  bool failed = false;
+  std::string message;
+  try {
+    guard([&] {
+      fz_context* c = ctx();
+      pdf_page* pg = nullptr;
+      pdf_processor* buffer = nullptr;
+      pdf_processor* walker = nullptr;
+      fz_var(pg);
+      fz_var(buffer);
+      fz_var(walker);
+      fz_try(c) {
+        pg = pdf_load_page(c, doc.pdf, page);
+        if (model) {
+          fz_rect media;
+          pdf_page_transform(c, pg, &media, &model->pageCtm);
+          model->bounds = fz_transform_rect(media, model->pageCtm);
+        }
+        if (out) buffer = pdf_new_buffer_processor(c, out, 0, 0);
+        walker = newWalker(c, &walk, buffer);
+        pdf_process_contents(c, walker, doc.pdf, pdf_page_resources(c, pg), pdf_page_contents(c, pg),
+                             nullptr, nullptr);
+        pdf_close_processor(c, walker);
+      }
+      fz_always(c) {
+        pdf_drop_processor(c, walker);
+        pdf_drop_processor(c, buffer);
+        fz_drop_page(c, &pg->super);
+      }
+      fz_catch(c) fz_rethrow(c);
+    });
+  } catch (const Error& e) {
+    failed = true;
+    message = e.what();
+  }
+  if (walk.thrown) std::rethrow_exception(walk.thrown);
+  if (failed) throw Error("pdf", message);
+}
+
+std::shared_ptr<PageModel> modelOf(Doc& doc, int page) {
+  const int rev = doc.pageRev(page);
+  auto found = doc.models.find(page);
+  if (found != doc.models.end() && found->second->revision == rev) return found->second;
+  auto model = std::make_shared<PageModel>();
+  model->page = page;
+  model->revision = rev;
+  walkPage(doc, page, model.get(), nullptr, nullptr);
+  for (Run& run : model->runs) placeRun(run, model->pageCtm);
+  for (Drawing& d : model->drawings) (void)d;
+  buildLines(*model);
+  buildBlocks(*model);
+  if (doc.models.size() > 24) doc.models.clear();
+  doc.models[page] = model;
+  return model;
+}
+
+void ensureOwnResources(Doc& doc, pdf_page* pg) {
+  fz_context* c = ctx();
+  pdf_obj* own = pdf_dict_get(c, pg->obj, PDF_NAME(Resources));
+  if (!own) {
+    pdf_obj* inherited = pdf_page_resources(c, pg);
+    pdf_obj* copy = inherited ? pdf_copy_dict(c, inherited) : pdf_new_dict(c, doc.pdf, 4);
+    pdf_dict_put_drop(c, pg->obj, PDF_NAME(Resources), copy);
+  }
+}
+
+void rewritePage(Doc& doc, int page, const Mods& mods) {
+  fz_buffer* out = nullptr;
+  guard([&] { out = fz_new_buffer(ctx(), 4096); });
+  try {
+    walkPage(doc, page, nullptr, &mods, out);
+    guard([&] {
+      fz_context* c = ctx();
+      pdf_page* pg = nullptr;
+      pdf_obj* stream = nullptr;
+      fz_var(pg);
+      fz_var(stream);
+      fz_try(c) {
+        pg = pdf_load_page(c, doc.pdf, page);
+        stream = pdf_add_new_dict(c, doc.pdf, 2);
+        pdf_update_stream(c, doc.pdf, stream, out, 0);
+        pdf_dict_put(c, pg->obj, PDF_NAME(Contents), stream);
+      }
+      fz_always(c) {
+        pdf_drop_obj(c, stream);
+        fz_drop_page(c, &pg->super);
+      }
+      fz_catch(c) fz_rethrow(c);
+    });
+  } catch (...) {
+    fz_drop_buffer(ctx(), out);
+    throw;
+  }
+  fz_drop_buffer(ctx(), out);
+  doc.touched(page);
+}
+
+json describeModel(Doc& doc, const PageModel& model, bool detail) {
+  (void)doc;
+  json lines = json::array();
+  for (size_t i = 0; i < model.lines.size(); i++) {
+    const Line& line = model.lines[i];
+    const Run& first = model.runs[line.runs.front()];
+    json j = {
+        {"line", i},
+        {"quad", quadJson(line.quad)},
+        {"text", utf8(line.text)},
+        {"size", std::round(static_cast<double>(line.em) * 100.0) / 100.0},
+        {"font", first.font ? first.font->baseName : ""},
+        {"block", line.block},
+        {"editable", line.editable},
+        {"full", line.flushRight},
+    };
+    if (line.locked) j["why"] = line.locked;
+    if (detail) {
+      json runs = json::array();
+      for (int ri : line.runs) {
+        const Run& run = model.runs[ri];
+        std::u32string text;
+        for (const Atom& a : run.atoms)
+          if (a.kind == Atom::Glyph) text += a.text.empty() ? std::u32string(1, 0xFFFD) : a.text;
+        runs.push_back({{"op", run.op},
+                        {"font", run.font ? run.font->rawName : ""},
+                        {"res", run.fontRes},
+                        {"size", run.size},
+                        {"text", utf8(text)},
+                        {"quad", quadJson(run.quad)},
+                        {"explicit", run.explicitPos}});
+      }
+      j["runs"] = std::move(runs);
+    }
+    lines.push_back(std::move(j));
+  }
+  json drawings = json::array();
+  for (size_t i = 0; i < model.drawings.size(); i++) {
+    const Drawing& d = model.drawings[i];
+    drawings.push_back({{"drawing", i},
+                        {"kind", d.kind == 'f' ? "figure" : "image"},
+                        {"quad", quadJson(d.quad)},
+                        {"width", d.width},
+                        {"height", d.height}});
+  }
+  json blocks = json::array();
+  for (size_t i = 0; i < model.blocks.size(); i++) {
+    const Block& b = model.blocks[i];
+    blocks.push_back({{"block", i}, {"box", rectJson(b.box)}, {"lines", b.lines}});
+  }
+  return {{"page", model.page},
+          {"revision", model.revision},
+          {"box", rectJson(model.bounds)},
+          {"lines", std::move(lines)},
+          {"drawings", std::move(drawings)},
+          {"blocks", std::move(blocks)}};
+}
+
+}  // namespace galley

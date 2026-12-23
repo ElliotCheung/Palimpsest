@@ -1,0 +1,147 @@
+import 'dart:async';
+import 'dart:isolate';
+
+import 'package:galley_core/galley_core.dart';
+
+/// The PDF engine as the window uses it: every call off the UI isolate, so
+/// the window keeps drawing while a page is drawn or a file is saved.
+abstract class Engine {
+  /// One request (see native/src/api.cpp). Throws [EngineError].
+  Future<Json> call(String op, [Json arguments = const {}]);
+
+  /// A page, or a part of it, as pixels; null when it cannot be drawn.
+  Future<PagePixels?> render({
+    required int doc,
+    required int page,
+    double scale = 1,
+    List<double>? clip,
+  });
+
+  /// The Windows file dialog ([GalleyNative.pick]); empty when cancelled.
+  Future<List<String>> pick(
+    String kind, {
+    String? title,
+    List<(String, String)> filters = const [],
+    String? folder,
+    String? name,
+    String? extension,
+  });
+}
+
+/// The engine on isolates of their own. The library keeps the open
+/// documents for the whole process and takes one call at a time, so any
+/// isolate may ask.
+class IsolateEngine implements Engine {
+  const IsolateEngine();
+
+  @override
+  Future<Json> call(String op, [Json arguments = const {}]) async {
+    final (reply, code, message) = await Isolate.run(_callTask(op, arguments));
+    if (reply == null) throw EngineError(code!, message!);
+    return reply;
+  }
+
+  // Built by functions of their own, so the closure an isolate is given
+  // captures the values named here and nothing else.
+  static (Json?, String?, String?) Function() _callTask(
+    String op,
+    Json arguments,
+  ) => () {
+    try {
+      return (GalleyNative.load().call(op, arguments), null, null);
+    } on EngineError catch (e) {
+      return (null, e.code, e.message);
+    } catch (e) {
+      return (null, 'failed', '$e');
+    }
+  };
+
+  @override
+  Future<PagePixels?> render({
+    required int doc,
+    required int page,
+    double scale = 1,
+    List<double>? clip,
+  }) => Isolate.run(_renderTask(doc, page, scale, clip));
+
+  static PagePixels? Function() _renderTask(
+    int doc,
+    int page,
+    double scale,
+    List<double>? clip,
+  ) =>
+      () => GalleyNative.load().render(
+        doc: doc,
+        page: page,
+        scale: scale,
+        clip: clip,
+      );
+
+  @override
+  Future<List<String>> pick(
+    String kind, {
+    String? title,
+    List<(String, String)> filters = const [],
+    String? folder,
+    String? name,
+    String? extension,
+  }) => Isolate.run(_pickTask(kind, title, filters, folder, name, extension));
+
+  static List<String> Function() _pickTask(
+    String kind,
+    String? title,
+    List<(String, String)> filters,
+    String? folder,
+    String? name,
+    String? extension,
+  ) =>
+      () => GalleyNative.load().pick(
+        kind,
+        title: title,
+        filters: filters,
+        folder: folder,
+        name: name,
+        extension: extension,
+      );
+}
+
+/// The engine on the calling isolate, answered at once (tests, and the
+/// command line).
+class DirectEngine implements Engine {
+  final GalleyNative native;
+
+  /// What the file dialog answers with, in tests.
+  List<String> Function(String kind)? onPick;
+
+  DirectEngine([GalleyNative? native, this.onPick])
+    : native = native ?? GalleyNative.load();
+
+  @override
+  Future<Json> call(String op, [Json arguments = const {}]) {
+    try {
+      return Future.value(native.call(op, arguments));
+    } catch (e, stack) {
+      return Future.error(e, stack);
+    }
+  }
+
+  @override
+  Future<PagePixels?> render({
+    required int doc,
+    required int page,
+    double scale = 1,
+    List<double>? clip,
+  }) => Future.value(
+    native.render(doc: doc, page: page, scale: scale, clip: clip),
+  );
+
+  @override
+  Future<List<String>> pick(
+    String kind, {
+    String? title,
+    List<(String, String)> filters = const [],
+    String? folder,
+    String? name,
+    String? extension,
+  }) => Future.value(onPick?.call(kind) ?? const []);
+}

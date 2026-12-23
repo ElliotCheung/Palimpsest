@@ -1,0 +1,890 @@
+// What an assistant can and cannot do through the window, on real files
+// with the real engine.
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:galley/agent/bridge.dart';
+import 'package:galley/agent/contract.dart';
+import 'package:galley/agent/doing.dart';
+import 'package:galley/agent/mcp.dart';
+import 'package:galley/app_settings.dart';
+import 'package:galley/engine.dart';
+import 'package:galley/session.dart';
+import 'package:galley_core/galley_core.dart';
+import 'package:paper_clay/agent_task.dart';
+import 'package:path/path.dart' as p;
+
+import 'support.dart';
+
+late Directory tmp;
+
+/// A window's worth of state without the window: settings, the bridge and
+/// one open file.
+class Rig {
+  final settings = AppSettings.memory();
+  final engine = DirectEngine();
+  final pipe = NoPipe();
+  late final AgentBridge bridge;
+  DocSession? session;
+
+  Rig() {
+    bridge = AgentBridge(
+      settings,
+      transport: () => pipe,
+      tick: const Duration(hours: 1),
+    )..start();
+  }
+
+  Future<DocSession> open(String name, {String? password}) async {
+    final s = await DocSession.open(engine, copyOf(tmp, name));
+    if (password != null) await s.unlock(password);
+    session?.dispose();
+    session = s;
+    bridge.session = s;
+    return s;
+  }
+
+  /// One call from the helper [client], as the pipe would deliver it.
+  Future<Map<String, dynamic>> call(
+    String tool, [
+    Map<String, dynamic> arguments = const {},
+    int client = 1,
+    String? key,
+    String? document,
+  ]) => bridge.handle(
+    client,
+    jsonEncode({
+      'tool': tool,
+      'arguments': arguments,
+      'key': ?key,
+      'document': ?document,
+    }),
+  );
+
+  /// Connects [client] as "Claude Code" and lets it in.
+  Future<void> connect([int client = 1]) async {
+    await call('galley_connect', {'client': 'Claude Code'}, client);
+    bridge.allow();
+  }
+
+  void dispose() {
+    bridge.dispose();
+    session?.dispose();
+  }
+}
+
+Matcher refusesWith(String words) => throwsA(
+  predicate(
+    (Object e) =>
+        '$e'.contains(words) || (e is StateError && e.message.contains(words)),
+    'says "$words"',
+  ),
+);
+
+void main() {
+  setUpAll(() => tmp = Directory.systemTemp.createTempSync('galley_agent'));
+  tearDownAll(() => tmp.deleteSync(recursive: true));
+
+  late Rig r;
+  setUp(() => r = Rig());
+  tearDown(() => r.dispose());
+
+  group('connection', () {
+    test('an assistant waits to be allowed, and is told when it is', () async {
+      await r.open('writer.pdf');
+      final asked = await r.call('galley_connect', {'client': 'Claude Code'});
+      expect(asked['status'], 'awaiting_approval');
+      expect(r.bridge.state, AgentState.waiting);
+      expect(r.bridge.clientName, 'Claude Code');
+      await expectLater(r.call('galley_status'), refusesWith('Not connected'));
+      r.bridge.allow();
+      final events = await r.call('galley_wait', {'since': 0, 'timeout': 0});
+      expect(
+        (events['events'] as List).map((e) => (e as Map)['now']),
+        contains('connected'),
+      );
+      expect((await r.call('galley_status'))['document']['pages'], 1);
+    });
+
+    test('a declined host is refused without asking again', () async {
+      await r.call('galley_connect', {'client': 'Claude Code'});
+      r.bridge.decline();
+      await expectLater(
+        r.call('galley_connect', {'client': 'Claude Code'}),
+        refusesWith('declined'),
+      );
+      expect(r.bridge.state, AgentState.listening);
+    });
+
+    test('a host that was set up attaches at once', () async {
+      final key = r.settings.addHost('Desk assistant');
+      final answer = await r.call(
+        'galley_connect',
+        {'client': 'whatever it calls itself'},
+        1,
+        key,
+      );
+      expect(answer['status'], 'connected');
+      expect(r.bridge.clientName, 'Desk assistant');
+      expect(r.bridge.remembered, isTrue);
+    });
+
+    test('one assistant at a time', () async {
+      await r.connect();
+      await expectLater(
+        r.call('galley_connect', {'client': 'Another'}, 2),
+        refusesWith('Another assistant'),
+      );
+    });
+
+    test('the window says which file it holds', () async {
+      final s = await r.open('book.pdf');
+      await r.connect();
+      expect(r.pipe.described!['document']['title'], s.name);
+      expect(r.pipe.described!['assistant']['state'], 'connected');
+    });
+
+    test('a change meant for another file is refused; reads are not', () async {
+      await r.open('writer.pdf');
+      await r.connect();
+      await expectLater(
+        r.call(
+          'galley_edit',
+          {
+            'changes': [
+              {
+                'op': 'replace',
+                'args': {'page': 1, 'find': 'second', 'replace': 'third'},
+              },
+            ],
+          },
+          1,
+          null,
+          'the-id-of-another-file',
+        ),
+        refusesWith('not the file this change was meant for'),
+      );
+      final status = await r.call(
+        'galley_status',
+        {},
+        1,
+        null,
+        'the-id-of-another-file',
+      );
+      expect(status['document']['name'], endsWith('writer.pdf'));
+    });
+
+    test('with no file open, status says so', () async {
+      await r.connect();
+      expect((await r.call('galley_status'))['document'], isNull);
+      await expectLater(
+        r.call('galley_read', {'page': 1}),
+        refusesWith('No file is open'),
+      );
+    });
+  });
+
+  group('reading', () {
+    test('read gives the text and the lines that can be changed', () async {
+      await r.open('writer.pdf');
+      await r.connect();
+      final read = await r.call('galley_read', {'page': 1});
+      final page = (read['pages'] as List).single as Map;
+      expect(page['page'], 1);
+      expect(page['text'], contains('Quarterly report'));
+      final lines = (page['lines'] as List).cast<Map>();
+      expect(lines.first['line'], 0);
+      expect(
+        lines.any((l) => '${l['text']}'.contains('second quarter')),
+        isTrue,
+      );
+      await expectLater(
+        r.call('galley_read', {'page': 99}),
+        refusesWith('no page 99'),
+      );
+    });
+
+    test('several pages, the contents, and a search', () async {
+      await r.open('book.pdf');
+      await r.connect();
+      final read = await r.call('galley_read', {'page': 2, 'count': 5});
+      expect((read['pages'] as List).map((pg) => (pg as Map)['page']), [2, 3]);
+      final outline = await r.call('galley_read', {'outline': true});
+      expect(
+        (outline['outline'] as List).map((o) => (o as Map)['title']),
+        contains('Chapter 2'),
+      );
+      final found = await r.call('galley_search', {'text': 'chapter'});
+      expect(found['found'], greaterThanOrEqualTo(3));
+      expect((found['hits'] as List).map((h) => (h as Map)['page']).toSet(), {
+        1,
+        2,
+        3,
+      });
+    });
+
+    test('a page as a picture needs the person\'s leave', () async {
+      await r.open('book.pdf');
+      await r.connect();
+      r.settings.sharePages = false;
+      await expectLater(
+        r.call('galley_page', {'page': 1}),
+        refusesWith('does not share pictures'),
+      );
+      r.settings.sharePages = true;
+      final picture = await r.call('galley_page', {'page': 1});
+      expect(picture['imageMime'], 'image/png');
+      final png = base64Decode(picture['imageBase64'] as String);
+      expect(png.sublist(1, 4), 'PNG'.codeUnits);
+      final part = await r.call('galley_page', {
+        'page': 1,
+        'region': [0, 0, 0.5, 0.25],
+      });
+      expect(part['caption'], contains('a part of it'));
+    });
+
+    test('a locked file is not read, and no password is asked for', () async {
+      final s = await r.open('enc-user.pdf');
+      await r.connect();
+      expect(s.locked, isTrue);
+      final status = await r.call('galley_status');
+      expect(status['document']['locked'], isTrue);
+      expect(status['notice'], contains('types its password in the window'));
+      await expectLater(
+        r.call('galley_read', {'page': 1}),
+        refusesWith('do not ask them to tell it to you'),
+      );
+      // The person types it; the assistant hears that the file is open.
+      await s.unlock('boss');
+      final events = await r.call('galley_wait', {'since': 0, 'timeout': 0});
+      expect(
+        (events['events'] as List).any(
+          (e) => (e as Map)['kind'] == 'document' && e['locked'] == false,
+        ),
+        isTrue,
+      );
+      expect((await r.call('galley_read', {'page': 1}))['pages'], isNotEmpty);
+    });
+
+    test(
+      'what a file\'s owner did not allow stays so for an assistant',
+      () async {
+        // Opened with the password that only opens it: no copying, no changes.
+        await r.open('enc-user.pdf', password: 'open sesame');
+        await r.connect();
+        final status = await r.call('galley_status');
+        expect(status['document']['ownerAllows'], {
+          'changes': false,
+          'copyingText': false,
+          'fillingForm': false,
+        });
+        await expectLater(
+          r.call('galley_read', {'page': 1}),
+          refusesWith('does not allow its text to be copied out'),
+        );
+        await expectLater(
+          r.call('galley_search', {'text': 'the'}),
+          refusesWith('does not allow its text to be copied out'),
+        );
+        final edit = await r.call('galley_edit', {
+          'changes': [
+            {
+              'op': 'text',
+              'args': {'page': 1, 'line': 0, 'after': 'x'},
+            },
+          ],
+        });
+        expect(
+          ((edit['results'] as List).single as Map)['error'],
+          contains('does not allow changes'),
+        );
+      },
+    );
+  });
+
+  group('suggestions', () {
+    Future<DocSession> writer() async {
+      final s = await r.open('writer.pdf');
+      await r.connect();
+      return s;
+    }
+
+    Map<String, dynamic> replace(String find, String put, {int? occurrence}) =>
+        {
+          'op': 'replace',
+          'args': {
+            'page': 1,
+            'find': find,
+            'replace': put,
+            'occurrence': ?occurrence,
+          },
+          'reason': 'A test.',
+        };
+
+    test(
+      'a change is a suggestion: nothing changes until it is accepted',
+      () async {
+        final s = await writer();
+        final sent = await r.call('galley_edit', {
+          'changes': [replace('second quarter', 'third quarter')],
+        });
+        final result = (sent['results'] as List).single as Map;
+        expect(result['status'], 'suggested');
+        expect(result['summary'], 'Change “second quarter” to “third quarter”');
+        expect(s.changed, isFalse);
+        expect((await s.pageText(0))['text'], contains('second quarter'));
+        final waiting = s.waiting.single;
+        expect(waiting.by, 'Claude Code');
+        expect(waiting.reason, 'A test.');
+
+        await s.accept(waiting);
+        expect(waiting.state, SuggestionState.accepted);
+        expect((await s.pageText(0))['text'], contains('third quarter'));
+        expect(s.lastStep?.by, 'Claude Code');
+        final events = await r.call('galley_wait', {'since': 0, 'timeout': 0});
+        final decided = (events['events'] as List)
+            .cast<Map>()
+            .where((e) => e['kind'] == 'decided')
+            .single;
+        expect((decided['suggestions'] as List).single['now'], 'accepted');
+        // Accepting is the person's decision, but not their own edit.
+        expect(
+          (events['events'] as List).where(
+            (e) => (e as Map)['kind'] == 'person-edited',
+          ),
+          isEmpty,
+        );
+        // And it is theirs to undo.
+        await s.undo();
+        expect((await s.pageText(0))['text'], contains('second quarter'));
+      },
+    );
+
+    test(
+      'words that are not there, or are there twice, are not guessed',
+      () async {
+        final s = await writer();
+        Future<String> errorOf(Map<String, dynamic> change) async =>
+            (((await r.call('galley_edit', {
+                              'changes': [change],
+                            }))['results']
+                            as List)
+                        .single
+                    as Map)['error']
+                as String;
+        expect(
+          await errorOf(replace('no such words here', 'x')),
+          contains('is not on page 1 within one line'),
+        );
+        expect(await errorOf(replace('the', 'a')), contains('times'));
+        // The third "the" on the page is one place.
+        final sent = await r.call('galley_edit', {
+          'changes': [replace('the', 'a', occurrence: 2)],
+        });
+        expect((sent['results'] as List).single['status'], 'suggested');
+        expect(s.waiting, hasLength(1));
+      },
+    );
+
+    test(
+      'changes are taken in order, and it stops at the first that fails',
+      () async {
+        final s = await writer();
+        final sent = await r.call('galley_edit', {
+          'changes': [
+            replace('second quarter', 'third quarter'),
+            replace('no such words here', 'x'),
+            replace('booklets', 'leaflets'),
+          ],
+        });
+        final results = (sent['results'] as List).cast<Map>();
+        expect(results, hasLength(2));
+        expect(results[0]['status'], 'suggested');
+        expect(results[1]['error'], isNotNull);
+        expect(sent['notice'], contains('1 after it was not looked at'));
+        expect(s.waiting, hasLength(1));
+      },
+    );
+
+    test(
+      'a suggestion whose line changed since is dropped, not forced',
+      () async {
+        final s = await writer();
+        await r.call('galley_edit', {
+          'changes': [replace('second quarter', 'third quarter')],
+        });
+        final waiting = s.waiting.single;
+        // The person rewrites that line themselves first.
+        final line = (await s.model(
+          0,
+        )).lines.firstWhere((l) => l.text.contains('second quarter'));
+        await s.editLine(
+          0,
+          line.line,
+          line.text.replaceFirst('second quarter', 'fourth quarter'),
+        );
+        await s.accept(waiting);
+        expect(waiting.state, SuggestionState.stale);
+        expect(waiting.note, contains('changed since'));
+        expect((await s.pageText(0))['text'], contains('fourth quarter'));
+        final events = await r.call('galley_wait', {'since': 0, 'timeout': 0});
+        final kinds = [
+          for (final e in events['events'] as List) (e as Map)['kind'],
+        ];
+        expect(kinds, containsAll(['person-edited', 'decided']));
+      },
+    );
+
+    test(
+      'the assistant takes back its own, and only while they wait',
+      () async {
+        final s = await writer();
+        final sent = await r.call('galley_edit', {
+          'changes': [
+            replace('second quarter', 'third quarter'),
+            replace('booklets', 'leaflets'),
+          ],
+        });
+        final ids = [
+          for (final x in sent['results'] as List)
+            (x as Map)['suggestion'] as String,
+        ];
+        await s.accept(s.suggestion(ids[1])!);
+        final back = await r.call('galley_undo', {
+          'suggestions': [...ids, 's99'],
+        });
+        final results = (back['results'] as List).cast<Map>();
+        expect(results[0]['status'], 'withdrawn');
+        expect(results[1]['error'], contains('accepted already'));
+        expect(results[2]['error'], contains('no suggestion s99'));
+        expect(s.waiting, isEmpty);
+        expect((await s.pageText(0))['text'], contains('leaflets'));
+      },
+    );
+
+    test(
+      'a dismissed suggestion is reported, and leaves the page alone',
+      () async {
+        final s = await writer();
+        await r.call('galley_edit', {
+          'changes': [replace('second quarter', 'third quarter')],
+        });
+        s.dismiss(s.waiting.single);
+        final events = await r.call('galley_wait', {'since': 0, 'timeout': 0});
+        final decided = (events['events'] as List)
+            .cast<Map>()
+            .where((e) => e['kind'] == 'decided')
+            .single;
+        expect((decided['suggestions'] as List).single['now'], 'dismissed');
+        expect(s.changed, isFalse);
+      },
+    );
+
+    test('a whole line, a removal and a move', () async {
+      final s = await writer();
+      final model = await s.model(0);
+      final heading = model.lines.first;
+      final sent = await r.call('galley_edit', {
+        'changes': [
+          {
+            'op': 'text',
+            'args': {
+              'page': 1,
+              'line': heading.line,
+              'before': heading.text,
+              'after': 'Quarterly report on the archive project',
+            },
+          },
+          {
+            'op': 'move',
+            'args': {'page': 1, 'line': 1, 'dx': 0, 'dy': 6},
+          },
+        ],
+      });
+      expect((sent['results'] as List).map((x) => (x as Map)['status']), [
+        'suggested',
+        'suggested',
+      ]);
+      // The line as the assistant read it has to be the line that is there.
+      final wrong = await r.call('galley_edit', {
+        'changes': [
+          {
+            'op': 'text',
+            'args': {
+              'page': 1,
+              'line': heading.line,
+              'before': 'Something else entirely',
+              'after': 'x',
+            },
+          },
+        ],
+      });
+      expect((wrong['results'] as List).single['error'], contains('now reads'));
+      for (final g in s.waiting) {
+        await s.accept(g);
+      }
+      final after = await s.model(0);
+      expect(after.lines.first.text, 'Quarterly report on the archive project');
+      expect(
+        after.lines[1].quad.bounds.top,
+        closeTo(model.lines[1].quad.bounds.top + 6, 0.2),
+      );
+    });
+
+    test(
+      'a picture is moved, replaced and removed on the person\'s word',
+      () async {
+        final s = await r.open('book.pdf');
+        await r.connect();
+        final model = await s.model(0);
+        final picture = model.drawings.firstWhere((d) => d.isImage);
+        final sent = await r.call('galley_edit', {
+          'changes': [
+            {
+              'op': 'picture',
+              'args': {
+                'page': 1,
+                'drawing': picture.drawing,
+                'path': data('blue.png'),
+              },
+            },
+          ],
+        });
+        expect((sent['results'] as List).single['status'], 'suggested');
+        final bad = await r.call('galley_edit', {
+          'changes': [
+            {
+              'op': 'picture',
+              'args': {'page': 1, 'drawing': picture.drawing, 'path': 'x.png'},
+            },
+          ],
+        });
+        expect((bad['results'] as List).single['error'], contains('full path'));
+        await s.accept(s.waiting.single);
+        expect(s.lastStep?.what, 'Replaced a picture');
+        await r.call('galley_edit', {
+          'changes': [
+            {
+              'op': 'remove',
+              'args': {'page': 1, 'drawing': picture.drawing},
+            },
+          ],
+        });
+        await s.accept(s.waiting.single);
+        expect((await s.model(0)).drawings.length, model.drawings.length - 1);
+      },
+    );
+
+    test('a form is filled in field by field', () async {
+      final s = await r.open('form.pdf');
+      await r.connect();
+      final read = await r.call('galley_read', {'page': 1});
+      final fields = (((read['pages'] as List).single as Map)['fields'] as List)
+          .cast<Map>();
+      expect(
+        fields.map((f) => f['field']),
+        containsAll(['name', 'agree', 'city']),
+      );
+      final sent = await r.call('galley_edit', {
+        'changes': [
+          {
+            'op': 'fill',
+            'args': {'page': 1, 'field': 'name', 'value': 'Ada Lovelace'},
+          },
+          {
+            'op': 'fill',
+            'args': {'page': 1, 'field': 'agree', 'on': true},
+          },
+          {
+            'op': 'fill',
+            'args': {'page': 1, 'field': 'city', 'value': 'Taipei'},
+          },
+        ],
+      });
+      expect((sent['results'] as List), hasLength(3));
+      final bad = await r.call('galley_edit', {
+        'changes': [
+          {
+            'op': 'fill',
+            'args': {'page': 1, 'field': 'city', 'value': 'Atlantis'},
+          },
+        ],
+      });
+      expect((bad['results'] as List).single['error'], contains('one of'));
+      for (final g in s.waiting) {
+        await s.accept(g);
+      }
+      await s.extras(0);
+      final now = {for (final f in s.fieldsNow(0)) f.name: f};
+      expect(now['name']!.value, 'Ada Lovelace');
+      expect(now['agree']!.on, isTrue);
+      expect(now['city']!.value, 'Taipei');
+    });
+  });
+
+  group('files', () {
+    test('save writes a copy beside the original, never over it', () async {
+      final s = await r.open('writer.pdf');
+      await r.connect();
+      await r.call('galley_edit', {
+        'changes': [
+          {
+            'op': 'replace',
+            'args': {'page': 1, 'find': 'booklets', 'replace': 'leaflets'},
+          },
+        ],
+      });
+      await s.accept(s.waiting.single);
+      final original = File(s.path).readAsBytesSync();
+      final saved = await r.call('galley_save');
+      final copy = saved['saved'] as String;
+      expect(p.dirname(copy), p.dirname(s.path));
+      expect(p.basename(copy), endsWith(' (edited).pdf'));
+      expect(File(s.path).readAsBytesSync(), original);
+      // The window still has its unsaved change, on its own file.
+      expect(s.changed, isTrue);
+      expect(s.path, isNot(copy));
+      final native = GalleyNative.load();
+      final again = native.call('open', {'path': copy});
+      expect(
+        native.call('text', {'doc': again['doc'], 'page': 0})['text'],
+        contains('leaflets'),
+      );
+      native.call('close', {'doc': again['doc']});
+      // A second copy gets a name of its own.
+      expect(
+        p.basename((await r.call('galley_save'))['saved'] as String),
+        endsWith(' (edited 2).pdf'),
+      );
+      await expectLater(
+        r.call('galley_save', {'name': p.basename(s.path)}),
+        refusesWith('That is the original'),
+      );
+      await expectLater(
+        r.call('galley_save', {'name': r'..\elsewhere.pdf'}),
+        refusesWith('plain file name'),
+      );
+      await expectLater(
+        r.call('galley_save', {'name': p.basename(copy)}),
+        refusesWith('already a file'),
+      );
+    });
+
+    test('open asks the window, which refuses over unsaved changes', () async {
+      final s = await r.open('writer.pdf');
+      await r.connect();
+      final asked = <String>[];
+      r.bridge.opener = (path) async {
+        if (r.session!.changed) {
+          throw const Refused('It has changes that are not saved.');
+        }
+        asked.add(path);
+        await r.open('book.pdf');
+      };
+      final line = (await s.model(0)).lines.firstWhere((l) => l.editable);
+      await s.editLine(0, line.line, '${line.text} x');
+      await expectLater(
+        r.call('galley_open', {'path': data('book.pdf')}),
+        refusesWith('not saved'),
+      );
+      await s.undo();
+      final opened = await r.call('galley_open', {'path': data('book.pdf')});
+      expect(asked, [data('book.pdf')]);
+      expect(opened['opened'], endsWith('book.pdf'));
+      expect((await r.call('galley_status'))['document']['pages'], 3);
+    });
+  });
+
+  group('what the assistant is on', () {
+    test('every call is work of a kind, said in words, with its place', () {
+      AgentDoing of(String tool, Map<String, dynamic> args) =>
+          AgentDoing.of(tool, args, onScreen: 2, pageCount: 10);
+      final read = of('galley_read', {'page': 4, 'count': 3});
+      expect(read.title, 'Reading the text');
+      expect(read.task, AgentTask.reading);
+      expect(read.where, 'Pages 4–6');
+      expect(of('galley_read', {'onScreen': true}).where, 'Page 3');
+      final search = of('galley_search', {'text': 'boundary'});
+      expect(search.task, AgentTask.checking);
+      expect(search.where, '“boundary”');
+      final edit = of('galley_edit', {
+        'changes': [
+          {
+            'op': 'replace',
+            'args': {'page': 2},
+          },
+          {
+            'op': 'replace',
+            'args': {'page': 9},
+          },
+        ],
+      });
+      expect(edit.title, 'Suggesting changes');
+      expect(edit.inWords, 'page 2 and 1 more');
+      expect(of('galley_page', {'page': 99}).pages, isEmpty);
+    });
+
+    test(
+      'it shows from a call until a moment after, and the list says what',
+      () async {
+        await r.open('writer.pdf');
+        await r.connect();
+        r.bridge.workLinger = const Duration(milliseconds: 50);
+        await r.call('galley_read', {'page': 1});
+        expect(r.bridge.doing.value?.title, 'Reading the text');
+        await Future<void>.delayed(const Duration(milliseconds: 120));
+        expect(r.bridge.doing.value, isNull);
+        await r.call('galley_edit', {
+          'changes': [
+            {
+              'op': 'replace',
+              'args': {'page': 1, 'find': 'booklets', 'replace': 'leaflets'},
+            },
+          ],
+        });
+        expect(r.bridge.activity.first.text, 'Suggested 1 change on page 1.');
+        expect(r.bridge.activity.first.task, AgentTask.writing);
+      },
+    );
+  });
+
+  group('MCP', () {
+    test('a host session: initialize, list, call, refuse', () async {
+      await r.open('writer.pdf');
+      final server = AgentMcp(
+        (tool, args) =>
+            r.bridge.handle(7, jsonEncode({'tool': tool, 'arguments': args})),
+      );
+      addTearDown(server.close);
+      Future<Map<String, dynamic>?> send(Map<String, dynamic> m) =>
+          server.handle(jsonEncode({'jsonrpc': '2.0', ...m}));
+
+      expect(
+        (await send({'id': 1, 'method': 'tools/list'}))!['error']['code'],
+        -32002,
+      );
+      final init = await send({
+        'id': 2,
+        'method': 'initialize',
+        'params': {
+          'protocolVersion': agentProtocolVersion,
+          'capabilities': <String, dynamic>{},
+          'clientInfo': {'name': 'test'},
+        },
+      });
+      expect(init!['result']['serverInfo']['name'], 'galley');
+      expect(init['result']['instructions'], contains('every change you send'));
+      await send({'method': 'notifications/initialized'});
+      final tools =
+          (await send({'id': 3, 'method': 'tools/list'}))!['result']['tools']
+              as List;
+      expect(tools.map((t) => (t as Map)['name']), [
+        'galley_connect',
+        'galley_windows',
+        'galley_status',
+        'galley_open',
+        'galley_read',
+        'galley_search',
+        'galley_page',
+        'galley_edit',
+        'galley_undo',
+        'galley_show',
+        'galley_wait',
+        'galley_save',
+      ]);
+
+      final connect = await send({
+        'id': 4,
+        'method': 'tools/call',
+        'params': {
+          'name': 'galley_connect',
+          'arguments': {'client': 'Host'},
+        },
+      });
+      expect(
+        connect!['result']['structuredContent']['status'],
+        'awaiting_approval',
+      );
+      r.bridge.allow();
+      final read = await send({
+        'id': 5,
+        'method': 'tools/call',
+        'params': {
+          'name': 'galley_read',
+          'arguments': {'page': 999},
+        },
+      });
+      expect(read!['result']['isError'], isTrue);
+      expect(read['result']['content'][0]['text'], contains('no page 999'));
+      final unknown = await send({
+        'id': 6,
+        'method': 'tools/call',
+        'params': {
+          'name': 'galley_read',
+          'arguments': {'page': 1, 'password': 'x'},
+        },
+      });
+      expect(
+        unknown!['result']['content'][0]['text'],
+        contains('unknown property "password"'),
+      );
+      final prompt = await send({
+        'id': 7,
+        'method': 'prompts/get',
+        'params': {
+          'name': 'proofread',
+          'arguments': {'from': '4', 'to': '6'},
+        },
+      });
+      expect(
+        prompt!['result']['messages'][0]['content']['text'],
+        contains('pages 4 to 6'),
+      );
+      final resource = await send({
+        'id': 8,
+        'method': 'resources/read',
+        'params': {'uri': 'galley://status'},
+      });
+      expect(
+        jsonDecode(resource!['result']['contents'][0]['text'] as String),
+        containsPair('onScreen', 1),
+      );
+      final bad = await server.handle(
+        '{"jsonrpc":"2.0","id":8,"id":9,"method":"ping"}',
+      );
+      expect(bad!['error']['code'], -32700);
+    });
+
+    test('a page picture becomes MCP image content with its caption', () {
+      final result = toolResult({
+        'imageBase64': 'AAAA',
+        'imageMime': 'image/png',
+        'caption': 'Page 2',
+      });
+      expect(result['content'][0]['type'], 'image');
+      expect(result['content'][0]['mimeType'], 'image/png');
+      expect(result['content'][1]['text'], 'Page 2');
+    });
+
+    test('every tool says what it takes, and nothing else gets through', () {
+      for (final tool in agentTools) {
+        final schema = tool['inputSchema'] as Map<String, dynamic>;
+        expect(
+          schema['additionalProperties'],
+          isFalse,
+          reason: '${tool['name']}',
+        );
+        expect(
+          () => validateAgentArguments(schema, {'surprise': 1}),
+          throwsFormatException,
+          reason: '${tool['name']}',
+        );
+      }
+      expect(agentToolChanges('galley_edit'), isTrue);
+      expect(agentToolChanges('galley_save'), isTrue);
+      expect(agentToolChanges('galley_read'), isFalse);
+      expect(agentToolChanges('galley_connect'), isFalse);
+    });
+  });
+}
