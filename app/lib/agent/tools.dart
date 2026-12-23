@@ -101,6 +101,10 @@ class DocTools {
             'line': line.line,
             'text': line.text,
           },
+          PickedBlock(:final page, :final lines) => {
+            'page': page + 1,
+            'lines': [for (final l in lines) l.line],
+          },
           PickedDrawing(:final page, :final drawing) => {
             'page': page + 1,
             'drawing': drawing.drawing,
@@ -175,6 +179,14 @@ class DocTools {
               if (l.why != null) 'why': l.why,
             },
         ],
+        // Lines that read on from one to the next: a change to one of them
+        // can be made to the paragraph as a whole.
+        if (model.paras.any((p) => p.lines.length > 1))
+          'paragraphs': [
+            for (final p in model.paras)
+              if (p.lines.length > 1)
+                {'lines': p.lines, if (!p.wraps) 'wraps': false},
+          ],
         if (model.drawings.isNotEmpty)
           'drawings': [
             for (final d in model.drawings)
@@ -463,6 +475,97 @@ class DocTools {
       return line;
     }
 
+    // The paragraph a line is in: its lines and how it reads.
+    (List<PageLine>, String) paraOf(PageLine line) {
+      final para = model.paraOf(line);
+      final lines = [
+        if (para != null)
+          for (final i in para.lines)
+            if (i < model.lines.length) model.lines[i],
+      ];
+      if (para == null || lines.isEmpty) return ([line], line.text);
+      return (lines, para.text);
+    }
+
+    Box boxOf(List<PageLine> lines) {
+      var b = lines.first.quad.bounds;
+      for (final l in lines.skip(1)) {
+        final o = l.quad.bounds;
+        b = Box(
+          math.min(b.left, o.left),
+          math.min(b.top, o.top),
+          math.max(b.right, o.right),
+          math.max(b.bottom, o.bottom),
+        );
+      }
+      return b;
+    }
+
+    // A place on the page, in points from its top left corner.
+    (double, double) placeOf() {
+      final (w, h) = session.info.sizes[page];
+      final x = _number(args, 'x'), y = _number(args, 'y');
+      if (x < 0 || y < 0 || x > w || y > h) {
+        throw FormatException(
+          'x and y are points from the top left corner of the page, which is ${w.toStringAsFixed(0)} by ${h.toStringAsFixed(0)}.',
+        );
+      }
+      return (x, y);
+    }
+
+    String pictureOf() {
+      final file = _need<String>(args, 'path', 'the full path of the picture');
+      final lower = file.toLowerCase();
+      if (!p.isAbsolute(file) ||
+          !(lower.endsWith('.png') ||
+              lower.endsWith('.jpg') ||
+              lower.endsWith('.jpeg')) ||
+          !File(file).existsSync()) {
+        throw StateError(
+          'path has to be the full path of a PNG or JPEG file on this computer.',
+        );
+      }
+      return file;
+    }
+
+    // What a font change asks for, checked: at least one of a family of
+    // this computer, a size, bold or italic.
+    Future<Json> fontOf() async {
+      final font = args['font'], size = args['size'];
+      final bold = args['bold'], italic = args['italic'];
+      if (font is! String && size is! num && bold is! bool && italic is! bool) {
+        throw const FormatException(
+          'Give at least one of font (a family of this computer), size (points), bold or italic.',
+        );
+      }
+      if (size is num && (size < 2 || size > 400)) {
+        throw const FormatException('size is from 2 to 400 points.');
+      }
+      if (font is String) {
+        final families = await session.fontFamilies();
+        if (!families.any((f) => f.toLowerCase() == font.toLowerCase())) {
+          throw StateError(
+            'This computer has no font family called "$font". Some it has: ${families.take(12).join(', ')}.',
+          );
+        }
+      }
+      return {
+        if (font is String) 'font': font,
+        if (size is num) 'size': size.toDouble(),
+        if (bold is bool) 'bold': bold,
+        if (italic is bool) 'italic': italic,
+      };
+    }
+
+    String fontWords(Json f) => [
+      if (f['font'] != null) '${f['font']}',
+      if (f['size'] != null) '${f['size']} pt',
+      if (f['bold'] == true) 'bold',
+      if (f['bold'] == false) 'not bold',
+      if (f['italic'] == true) 'italic',
+      if (f['italic'] == false) 'upright',
+    ].join(', ');
+
     PageDrawing drawingOf() {
       final index = _need<int>(
         args,
@@ -553,6 +656,16 @@ class DocTools {
           );
         }
         final line = editable(lineOf());
+        if (op == 'move' && args['paragraph'] == true) {
+          final (lines, text) = paraOf(line);
+          return make(
+            'move',
+            'Move the paragraph ${_q(text)} $by',
+            {'target': 'paragraph', 'dx': dx, 'dy': dy},
+            before: text,
+            where: boxOf(lines),
+          );
+        }
         return make(
           op,
           op == 'remove'
@@ -562,6 +675,112 @@ class DocTools {
           before: line.text,
           where: line.quad.bounds,
         );
+      case 'paragraph':
+        final (lines, text) = paraOf(editable(lineOf()));
+        final after = _need<String>(
+          args,
+          'after',
+          'the paragraph as it should read',
+        );
+        if (_plain(after).isEmpty) {
+          throw const FormatException(
+            'after is empty. To take text off the page, remove its lines.',
+          );
+        }
+        if (_plain(after) == _plain(text)) {
+          throw const FormatException('That would change nothing.');
+        }
+        return make(
+          'paragraph',
+          'Rewrite the paragraph ${_q(text)}',
+          {'target': 'paragraph'},
+          before: text,
+          after: _plain(after),
+          where: boxOf(lines),
+        );
+      case 'font':
+        final (lines, text) = paraOf(editable(lineOf()));
+        final font = await fontOf();
+        final find = args['find'];
+        if (find is String) {
+          final places = find.isEmpty
+              ? const <Match>[]
+              : find.allMatches(text).toList();
+          if (places.length != 1) {
+            throw StateError(
+              '${_q(find)} is in that paragraph ${places.length} times. Give words that are in it once, or leave find out for the whole paragraph.',
+            );
+          }
+        }
+        return make(
+          'font',
+          'Set ${find is String ? _q(find) : 'the paragraph ${_q(text)}'} in ${fontWords(font)}',
+          {'target': 'paragraph', ...font, if (find is String) 'find': find},
+          before: text,
+          where: boxOf(lines),
+        );
+      case 'add':
+        final (x, y) = placeOf();
+        final text = _need<String>(args, 'text', 'the text to put there');
+        if (text.trim().isEmpty) throw const FormatException('text is empty.');
+        if (text.length > 4000) {
+          throw const FormatException('That is too much text for one block.');
+        }
+        final font =
+            args.keys.any(const {'font', 'size', 'bold', 'italic'}.contains)
+            ? await fontOf()
+            : const <String, dynamic>{};
+        final width = args['width'] is num ? _number(args, 'width') : null;
+        if (width != null && width < 20) {
+          throw const FormatException('width is at least 20 points.');
+        }
+        final size = (font['size'] as double?) ?? 11;
+        final rows = '\n'.allMatches(text).length + 1;
+        return make(
+          'add',
+          'Add the text ${_q(text)}',
+          {'x': x, 'y': y, 'text': text, 'width': ?width, ...font},
+          after: text,
+          where: Box(
+            x,
+            y,
+            x + (width ?? math.min(text.length * size * 0.5, 400)),
+            y + rows * size * 1.2,
+          ),
+        );
+      case 'place':
+        final (x, y) = placeOf();
+        final file = pictureOf();
+        final width = args['width'] is num ? _number(args, 'width') : null;
+        if (width != null && width < 4) {
+          throw const FormatException('width is at least 4 points.');
+        }
+        return make(
+          'place',
+          'Put the picture ${p.basename(file)} on the page',
+          {'x': x, 'y': y, 'path': file, 'width': ?width},
+          where: Box(x, y, x + (width ?? 120), y + (width ?? 120) * 0.6),
+        );
+      case 'resize':
+        final drawing = drawingOf();
+        final box = (args['box'] as List?)?.whereType<num>().toList();
+        if (box == null ||
+            box.length != 4 ||
+            box[2] - box[0] < 4 ||
+            box[3] - box[1] < 4) {
+          throw const FormatException(
+            'box is needed: [left, top, right, bottom] in points, at least 4 apart.',
+          );
+        }
+        return make(
+          'resize',
+          'Give a ${drawing.isImage ? 'picture' : 'drawing'} the size ${(box[2] - box[0]).toStringAsFixed(0)} by ${(box[3] - box[1]).toStringAsFixed(0)} pt',
+          {
+            'target': 'drawing',
+            'box': [for (final n in box) n.toDouble()],
+          },
+          where: drawing.quad.bounds,
+        );
       case 'picture':
         final drawing = drawingOf();
         if (!drawing.isImage) {
@@ -569,21 +788,7 @@ class DocTools {
             'Only a picture can be replaced, not a drawing made of lines.',
           );
         }
-        final file = _need<String>(
-          args,
-          'path',
-          'the full path of the picture',
-        );
-        final lower = file.toLowerCase();
-        if (!p.isAbsolute(file) ||
-            !(lower.endsWith('.png') ||
-                lower.endsWith('.jpg') ||
-                lower.endsWith('.jpeg')) ||
-            !File(file).existsSync()) {
-          throw StateError(
-            'path has to be the full path of a PNG or JPEG file on this computer.',
-          );
-        }
+        final file = pictureOf();
         return make('picture', 'Replace a picture with ${p.basename(file)}', {
           'target': 'drawing',
           'path': file,

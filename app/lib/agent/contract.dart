@@ -45,7 +45,19 @@ Map<String, dynamic> _tool(
 };
 
 /// The changes an assistant may suggest with palimpsest_edit.
-const agentEditOps = ['replace', 'text', 'remove', 'move', 'picture', 'fill'];
+const agentEditOps = [
+  'replace',
+  'text',
+  'paragraph',
+  'font',
+  'add',
+  'place',
+  'remove',
+  'move',
+  'resize',
+  'picture',
+  'fill',
+];
 
 final agentTools = <Map<String, dynamic>>[
   _tool(
@@ -138,7 +150,7 @@ final agentTools = <Map<String, dynamic>>[
   ),
   _tool(
     'palimpsest_edit',
-    'Suggests changes to the open PDF. Nothing in the file changes until the person accepts a suggestion in the window; each one they accept is a step they can undo. A text change is made inside its line and the rest of the page stays where it is, so keep the new text about as long as the old; a line cannot grow into the next one. Changes are checked in order against the page as it is now and the call stops at the first that does not fit. palimpsest_wait reports what the person accepted or dismissed.',
+    'Suggests changes to the open PDF. Nothing in the file changes until the person accepts a suggestion in the window; each one they accept is a step they can undo. replace and text change one line where it stands, and the line cannot grow into the next one, so keep the new text about as long as the old. paragraph sets a whole paragraph again, so its words move from line to line and the text under it moves up or down; the rest of the page stays. A signature is the person\'s own to put on a page: never place a picture as one. Changes are checked in order against the page as it is now and the call stops at the first that does not fit. palimpsest_wait reports what the person accepted or dismissed.',
     {
       'changes': {
         'type': 'array',
@@ -152,7 +164,7 @@ final agentTools = <Map<String, dynamic>>[
               'type': 'object',
               'additionalProperties': true,
               'description':
-                  'replace {page, find, replace, occurrence?} (find within one line; occurrence from 0 when it is there more than once) · text {page, line, before, after} (the whole line: before is its text as you read it) · remove {page, line, before} or {page, drawing} · move {page, line | drawing, dx, dy} (points, right and down) · picture {page, drawing, path} (a PNG or JPEG on this computer in place of a picture) · fill {page, field, value | on} (a form field by its name; on for a box to tick)',
+                  'replace {page, find, replace, occurrence?} (find within one line; occurrence from 0 when it is there more than once) · text {page, line, before, after} (the whole line: before is its text as you read it) · paragraph {page, line, after} (the paragraph that line is in, as it should read, in one run of text) · font {page, line, find?, font?, size?, bold?, italic?} (the paragraph that line is in, or the words find of it, set in a font family of this computer, at a size in points, bold or italic) · add {page, x, y, text, width?, font?, size?, bold?, italic?} (new text with its top left corner at x, y, in points from the top left corner of the page; with a width its words wrap) · place {page, x, y, path, width?} (a PNG or JPEG on this computer as a new picture) · remove {page, line, before} or {page, drawing} · move {page, line | drawing, dx, dy, paragraph?} (points, right and down; paragraph true moves all of the line\'s paragraph) · resize {page, drawing, box} (box is [left, top, right, bottom] in points) · picture {page, drawing, path} (a PNG or JPEG on this computer in place of a picture) · fill {page, field, value | on} (a form field by its name; on for a box to tick)',
             },
             'reason': {'type': 'string', 'maxLength': 500},
           },
@@ -397,13 +409,13 @@ $_rules''';
 }
 
 const agentInstructions =
-    '''Palimpsest is a PDF viewer and editor for Windows, Linux and macOS. It changes text where it stands: a line is edited in place, in the file's own font where it has the characters, and the rest of the page does not move. You help the person with the PDF open in a Palimpsest window; they stay in control.
+    '''Palimpsest is a PDF viewer and editor for Windows, Linux and macOS. It changes text where it stands: a line is edited in place, or its paragraph is set again, in the file's own font where it has the characters, and the rest of the page does not move. Text and pictures can be added to a page, moved and sized. You help the person with the PDF open in a Palimpsest window; they stay in control.
 
 Connect with palimpsest_connect. A host the person set up in Palimpsest attaches at once; otherwise they allow or decline you in the app (palimpsest_wait tells you which; never retry a decline). If several Palimpsest windows are open, connect answers choose_window with the list: pass window (an id, or part of the file name) to choose, or ask the person. palimpsest_windows shows the windows, which helper holds each and which helper is yours, so you never need to list or end processes. When Palimpsest restarts or another file opens, a change meant for the previous file is refused, so read again first.
 
-The file: pages are numbered from 1, as the window shows them. palimpsest_read gives each page's text in blocks and its lines; a line is what you change. A line that is not editable says why (the text layer of a scan, a drawn font, vertical writing). palimpsest_page gives a page as a picture when the person shares pictures; text is read either way, unless the file's owner switched off copying.
+The file: pages are numbered from 1, as the window shows them. palimpsest_read gives each page's text in blocks and its lines; a line is what you change, and paragraphs lists the lines that read on from one to the next. A line that is not editable says why (the text layer of a scan, a drawn font, vertical writing). palimpsest_page gives a page as a picture when the person shares pictures; text is read either way, unless the file's owner switched off copying.
 
-Authority: every change you send with palimpsest_edit is a suggestion. The person sees it marked on the page and accepts or dismisses it; an accepted one is a step they can undo. A suggestion is checked against the page as it is when they accept it, and one whose line has changed since is dropped as stale: read again and suggest afresh, never resend blindly. You can take back only your own waiting suggestions (palimpsest_undo). You cannot save over the original: palimpsest_save writes a copy beside it.
+Authority: every change you send with palimpsest_edit is a suggestion. The person sees it marked on the page and accepts or dismisses it; an accepted one is a step they can undo. A suggestion is checked against the page as it is when they accept it, and one whose line has changed since is dropped as stale: read again and suggest afresh, never resend blindly. You can take back only your own waiting suggestions (palimpsest_undo). You cannot save over the original: palimpsest_save writes a copy beside it. A signature is the person's own: they draw or choose it and put it on the page themselves, and no tool of yours places one.
 
 Protected files: a file that needs a password is opened by the person, who types it in the window; never ask them to tell you a password. A file whose owner does not allow changes is read-only for you and for the person until they enter the owner password; do not look for a way round it.
 

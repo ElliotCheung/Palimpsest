@@ -555,6 +555,204 @@ void main() {
       );
     });
 
+    test('a paragraph is rewritten, set in a size and moved, whole', () async {
+      final s = await writer();
+      final model = await s.model(0);
+      final read = await r.call('palimpsest_read', {'page': 1});
+      // Read says which lines read on from one to the next.
+      final paragraphs = ((read['pages'] as List).single as Map)['paragraphs'];
+      final para = model.paras.firstWhere(
+        (p) => p.text.contains('We recommend'),
+      );
+      expect(
+        (paragraphs as List).map((x) => (x as Map)['lines']),
+        contains(para.lines),
+      );
+      final after = para.text.replaceFirst(
+        'We recommend',
+        'After two quarters of steady figures, we recommend',
+      );
+      final sent = await r.call('palimpsest_edit', {
+        'changes': [
+          {
+            'op': 'paragraph',
+            'args': {'page': 1, 'line': para.lines.first, 'after': after},
+          },
+        ],
+      });
+      expect((sent['results'] as List).single['status'], 'suggested');
+      expect(s.changed, isFalse);
+      await s.accept(s.waiting.single);
+      var now = await s.model(0);
+      var changed = now.paras.firstWhere(
+        (p) => p.text.contains('steady figures'),
+      );
+      expect(changed.text.replaceAll(' ', ''), after.replaceAll(' ', ''));
+      expect(s.lastStep?.by, 'Claude Code');
+
+      // The whole paragraph a little smaller, then moved as one.
+      await r.call('palimpsest_edit', {
+        'changes': [
+          {
+            'op': 'font',
+            'args': {'page': 1, 'line': changed.lines.first, 'size': 10},
+          },
+        ],
+      });
+      expect(s.waiting.single.summary, contains('10.0 pt'));
+      await s.accept(s.waiting.single);
+      now = await s.model(0);
+      changed = now.paras.firstWhere((p) => p.text.contains('steady figures'));
+      expect(now.lines[changed.lines.first].size, closeTo(10, 0.05));
+      final tops = [
+        for (final i in changed.lines) now.lines[i].quad.bounds.top,
+      ];
+      await r.call('palimpsest_edit', {
+        'changes': [
+          {
+            'op': 'move',
+            'args': {
+              'page': 1,
+              'line': changed.lines.last,
+              'paragraph': true,
+              'dx': 6,
+              'dy': 2,
+            },
+          },
+        ],
+      });
+      expect(s.waiting.single.summary, startsWith('Move the paragraph'));
+      await s.accept(s.waiting.single);
+      now = await s.model(0);
+      final moved = now.paras.firstWhere(
+        (p) => p.text.contains('steady figures'),
+      );
+      expect(
+        [for (final i in moved.lines) now.lines[i].quad.bounds.top],
+        [for (final top in tops) closeTo(top + 2, 0.2)],
+      );
+
+      // A font that is not on this computer is said to be none, before
+      // anything is suggested.
+      final wrong = await r.call('palimpsest_edit', {
+        'changes': [
+          {
+            'op': 'font',
+            'args': {
+              'page': 1,
+              'line': moved.lines.first,
+              'font': 'No Such Family At All',
+            },
+          },
+        ],
+      });
+      expect(
+        (wrong['results'] as List).single['error'],
+        contains('no font family called'),
+      );
+    });
+
+    test('text and a picture are added, and a picture sized', () async {
+      final s = await writer();
+      final model = await s.model(0);
+      final sent = await r.call('palimpsest_edit', {
+        'changes': [
+          {
+            'op': 'add',
+            'args': {
+              'page': 1,
+              'x': 300,
+              'y': 420,
+              'text': 'Checked against the log book.',
+              'size': 9,
+            },
+            'reason': 'The note the person asked for.',
+          },
+          {
+            'op': 'place',
+            'args': {
+              'page': 1,
+              'x': 320,
+              'y': 450,
+              'path': data('red.png'),
+              'width': 40,
+            },
+          },
+        ],
+      });
+      expect((sent['results'] as List).map((x) => (x as Map)['status']), [
+        'suggested',
+        'suggested',
+      ]);
+      expect(s.changed, isFalse);
+      for (final g in s.waiting) {
+        await s.accept(g);
+      }
+      var now = await s.model(0);
+      final added = now.lines.firstWhere(
+        (l) => l.text == 'Checked against the log book.',
+      );
+      expect(added.quad.bounds.left, closeTo(300, 1.5));
+      expect(added.size, closeTo(9, 0.05));
+      expect(now.drawings.length, model.drawings.length + 1);
+      expect(s.steps.map((n) => (n.what, n.by)), [
+        ('Added text', 'Claude Code'),
+        ('Added a picture', 'Claude Code'),
+      ]);
+      // What an assistant places is a picture; the tool the person has in
+      // hand stays as it was.
+      expect(s.tool, Tool.read);
+
+      final picture = now.drawings.last;
+      await r.call('palimpsest_edit', {
+        'changes': [
+          {
+            'op': 'resize',
+            'args': {
+              'page': 1,
+              'drawing': picture.drawing,
+              'box': [320, 450, 400, 510],
+            },
+          },
+        ],
+      });
+      await s.accept(s.waiting.single);
+      now = await s.model(0);
+      expect(now.drawings[picture.drawing].quad.bounds.toJson(), [
+        closeTo(320, 0.1),
+        closeTo(450, 0.1),
+        closeTo(400, 0.1),
+        closeTo(510, 0.1),
+      ]);
+
+      // A place off the page, and a picture that is not a file, are refused.
+      final wrong = await r.call('palimpsest_edit', {
+        'changes': [
+          {
+            'op': 'add',
+            'args': {'page': 1, 'x': 4000, 'y': 10, 'text': 'x'},
+          },
+        ],
+      });
+      expect((wrong['results'] as List).single['error'], contains('top left'));
+      final none = await r.call('palimpsest_edit', {
+        'changes': [
+          {
+            'op': 'place',
+            'args': {'page': 1, 'x': 10, 'y': 10, 'path': 'signature.png'},
+          },
+        ],
+      });
+      expect((none['results'] as List).single['error'], contains('full path'));
+    });
+
+    test('no tool of the assistant\'s places a signature', () {
+      final edit = agentTools.firstWhere((t) => t['name'] == 'palimpsest_edit');
+      expect(agentEditOps, isNot(contains('signature')));
+      expect(edit['description'], contains('never place a picture as one'));
+      expect(agentInstructions, contains('A signature is the person\'s own'));
+    });
+
     test(
       'a picture is moved, replaced and removed on the person\'s word',
       () async {

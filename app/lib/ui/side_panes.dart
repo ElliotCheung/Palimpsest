@@ -288,7 +288,10 @@ class _Changes extends StatelessWidget {
                       child: const Text('Dismiss'),
                     ),
                   ],
-                  child: s.kind == 'text' && s.before != null
+                  child: s.kind == 'add' && s.after != null
+                      ? Text(s.after!, style: context.small)
+                      : (s.kind == 'text' || s.kind == 'paragraph') &&
+                            s.before != null
                       ? Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
