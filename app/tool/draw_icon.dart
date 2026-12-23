@@ -1,6 +1,6 @@
 // Galley icon: one clay shape and one pen line on a pale tile. The chosen
-// design is a slip of clay with a g written over it; three others are kept
-// beside it (see [_designs]).
+// design is a proof a little off register: a slip of clay and its outline in
+// pen, a step apart. Three others are kept beside it (see [_designs]).
 // Drawn the way a hand would cut the clay and run a felt pen over it: plain
 // shapes and a line, steady but not ruled, that swells a little and starts
 // and ends lightly. The hand is seeded, so every run draws the same icon.
@@ -151,7 +151,7 @@ void _tile(Canvas canvas, _Hand hand) {
 /// [_chosen] is the app's icon; the others are kept to be looked at side by
 /// side (`build/icon/<name>_<size>.png`).
 const _designs = ['register', 'upright', 'gee', 'tray'];
-const _chosen = 'gee';
+const _chosen = 'register';
 
 /// A turn about a point, as the 4x4 matrix [Path.transform] takes.
 Float64List _turn(Offset about, double angle) {
