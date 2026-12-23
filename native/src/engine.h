@@ -91,6 +91,13 @@ struct FontInfo {
   bool encode(char32_t ch, uint32_t* code, int* nbytes);
   // Advance of a code in thousandths of the font size, and its CID.
   float width(uint32_t code, int* cid = nullptr) const;
+  // Whether the file's own list of widths has this code's, and the width
+  // the font program gives it (0 when it has none).
+  bool listed(uint32_t code, float* fromFile = nullptr, float* fromFont = nullptr) const;
+  // Before a code the document's text never used is written: puts its
+  // width into the file's list, so that every reader sets the letter as
+  // wide as the font draws it. Call inside an operation.
+  void claim(struct Doc& doc, uint32_t code);
   std::u32string unicode(int cid) const;
 };
 
@@ -285,6 +292,7 @@ struct Doc {
   std::map<std::string, Donor> donors;  // font file path#index -> its copy here
   int donorSeq = 0;
   bool fontsAdded = false;     // a stand-in font was put in the file this session
+  bool widthsAdded = false;    // a font's list of widths grew: what MuPDF keeps of it is stale
   std::vector<std::string> fontFolders;
 
   ~Doc();
@@ -314,6 +322,7 @@ int lineAt(const PageModel& model, fz_point origin);
 
 // para.cpp
 json typeText(Doc& doc, const json& request);
+json styleText(Doc& doc, const json& request);
 json paraJson(const PageModel& model, const Para& para);
 
 // fonts.cpp
@@ -321,6 +330,15 @@ std::shared_ptr<FontInfo> fontInfo(Doc& doc, pdf_font_desc* desc, pdf_obj* obj);
 Donor* donorFor(Doc& doc, pdf_page* page, const FontInfo& font,
                 const std::u32string& needed, std::string* missing);
 json fontReport(Doc& doc, const json& request);
+// A font of this computer by its family's name, bold or italic as asked,
+// that has every character of `needed`; put in the file for `page` to use.
+// Throws "no-font" or "no-glyph", in words for the person.
+Donor* donorNamed(Doc& doc, pdf_page* page, const std::string& family, bool bold, bool italic,
+                  const std::u32string& needed);
+// What a document's font is called on this computer: its family, and
+// whether it is a bold or an italic face. False when no such font is here.
+bool faceOf(const FontInfo& font, std::string* family, bool* bold, bool* italic);
+json fontFamilies();
 
 // view.cpp
 json pagePicture(Doc& doc, const json& request);

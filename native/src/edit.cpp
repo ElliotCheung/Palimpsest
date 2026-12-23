@@ -215,6 +215,7 @@ json applyLineEdit(Doc& doc, std::shared_ptr<PageModel> model, int lineIndex, co
       piece.fresh = true;
       if (ch == U' ') {
         if (hasSpace && (spaceGlyphs || gaps.empty())) {
+          font.claim(doc, spaceCode);
           piece.kind = LineAtom::G;
           piece.blank = true;
           piece.bytes = codeBytes(spaceCode, spaceBytes);
@@ -230,6 +231,7 @@ json applyLineEdit(Doc& doc, std::shared_ptr<PageModel> model, int lineIndex, co
       int nbytes = 0;
       piece.kind = LineAtom::G;
       if (!allFromDonor && font.encode(ch, &code, &nbytes)) {
+        font.claim(doc, code);
         piece.bytes = codeBytes(code, nbytes);
         piece.w = glyphWidth(font.width(code), false);
       } else {

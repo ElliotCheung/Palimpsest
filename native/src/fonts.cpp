@@ -79,12 +79,98 @@ FontInfo::~FontInfo() {
   if (obj) pdf_drop_obj(c, obj);
 }
 
+bool FontInfo::listed(uint32_t code, float* fromFile, float* fromFont) const {
+  fz_context* c = ctx();
+  const int cid = pdf_lookup_cmap(desc->encoding, code);
+  bool found = false;
+  float w = static_cast<float>(desc->dhmtx.w);
+  for (int l = 0, r = desc->hmtx_len - 1; desc->hmtx && cid >= 0 && l <= r;) {
+    const int mid = (l + r) / 2;
+    if (cid < desc->hmtx[mid].lo) {
+      r = mid - 1;
+    } else if (cid > desc->hmtx[mid].hi) {
+      l = mid + 1;
+    } else {
+      found = true;
+      w = static_cast<float>(desc->hmtx[mid].w);
+      break;
+    }
+  }
+  if (fromFile) *fromFile = w;
+  // A nought for a letter the text never used only fills a gap in the list.
+  const bool has = found && (w != 0 || usedCodes.count(code) != 0);
+  if (fromFont) {
+    *fromFont = 0;
+    if (!has && cid >= 0 && desc->font && !type3) {
+      fz_try(c) {
+        const int gid = pdf_font_cid_to_gid(c, desc, cid);
+        if (gid > 0) *fromFont = fz_advance_glyph(c, desc->font, gid, 0) * 1000.0f;
+      }
+      fz_catch(c) {
+        fz_ignore_error(c);
+        *fromFont = 0;
+      }
+    }
+  }
+  return has;
+}
+
 float FontInfo::width(uint32_t code, int* cidOut) const {
   const int cid = pdf_lookup_cmap(desc->encoding, code);
   if (cidOut) *cidOut = cid;
   if (cid < 0) return 0;
   if (vertical) return static_cast<float>(pdf_lookup_vmtx(ctx(), desc, cid).w);
-  return static_cast<float>(pdf_lookup_hmtx(ctx(), desc, cid).w);
+  // A file lists the widths of the letters its text uses. For any other
+  // letter the list has nothing, and what a reader then takes is the file's
+  // default: often a whole em, or no width at all. The font itself knows
+  // better (and claim() writes that into the file before the letter is used).
+  float fromFile = 0, fromFont = 0;
+  if (listed(code, &fromFile, &fromFont)) return fromFile;
+  return fromFont > 0 ? fromFont : fromFile;
+}
+
+void FontInfo::claim(Doc& doc, uint32_t code) {
+  if (!obj || !desc || vertical || type3) return;
+  float fromFile = 0, fromFont = 0;
+  if (listed(code, &fromFile, &fromFont) || fromFont <= 0 || std::fabs(fromFont - fromFile) < 0.5f) {
+    usedCodes.insert(code);
+    return;
+  }
+  fz_context* c = ctx();
+  const int cid = pdf_lookup_cmap(desc->encoding, code);
+  const double w = std::round(static_cast<double>(fromFont) * 10.0) / 10.0;
+  bool wrote = false;
+  guard([&] {
+    if (composite) {
+      pdf_obj* descendant = pdf_array_get(c, pdf_dict_get(c, obj, PDF_NAME(DescendantFonts)), 0);
+      if (!pdf_is_dict(c, descendant)) return;
+      pdf_obj* widths = pdf_dict_get(c, descendant, PDF_NAME(W));
+      if (!pdf_is_array(c, widths)) widths = pdf_dict_put_array(c, descendant, PDF_NAME(W), 8);
+      pdf_array_push_int(c, widths, cid);
+      pdf_obj* one = pdf_new_array(c, doc.pdf, 1);
+      fz_try(c) pdf_array_push_real(c, one, w);
+      fz_catch(c) {
+        pdf_drop_obj(c, one);
+        fz_rethrow(c);
+      }
+      pdf_array_push_drop(c, widths, one);
+      wrote = true;
+    } else {
+      pdf_obj* widths = pdf_dict_get(c, obj, PDF_NAME(Widths));
+      if (!pdf_is_array(c, widths) || code > 255) return;
+      int first = pdf_dict_get_int(c, obj, PDF_NAME(FirstChar));
+      int last = first + pdf_array_len(c, widths) - 1;
+      const int at = static_cast<int>(code);
+      for (; first > at; first--) pdf_array_insert_drop(c, widths, pdf_new_int(c, 0), 0);
+      for (; last < at; last++) pdf_array_push_int(c, widths, 0);
+      pdf_array_put_drop(c, widths, at - first, pdf_new_real(c, static_cast<float>(w)));
+      pdf_dict_put_int(c, obj, PDF_NAME(FirstChar), first);
+      pdf_dict_put_int(c, obj, PDF_NAME(LastChar), last);
+      wrote = true;
+    }
+  });
+  usedCodes.insert(code);
+  if (wrote) doc.widthsAdded = true;
 }
 
 std::u32string FontInfo::unicode(int cid) const {
@@ -590,6 +676,112 @@ Donor* donorFor(Doc& doc, pdf_page* page, const FontInfo& font, const std::u32st
   if (builtin) fz_drop_font(c, builtin);
   if (missing) *missing = firstMissing;
   return nullptr;
+}
+
+namespace {
+
+bool boldName(const std::string& lower) {
+  return contains(lower, "bold") || contains(lower, "black") || contains(lower, "heavy") || contains(lower, "cmbx") ||
+         contains(lower, "semibold") || contains(lower, "demi");
+}
+bool italicName(const std::string& lower) {
+  return contains(lower, "italic") || contains(lower, "oblique") || contains(lower, "cmti") || contains(lower, "cmsl") ||
+         contains(lower, "cmmi") || contains(lower, "slant");
+}
+
+// The faces of a family: every file whose family is `family`.
+std::vector<const FontFile*> facesOf(FontIndex& index, const std::string& family) {
+  index.scan();
+  std::vector<const FontFile*> out;
+  const std::string want = normal(family);
+  for (const FontFile& f : index.files)
+    if (normal(f.family) == want) out.push_back(&f);
+  if (out.empty())
+    for (const FontFile* f : index.named(family)) out.push_back(f);
+  return out;
+}
+
+}  // namespace
+
+bool faceOf(const FontInfo& font, std::string* family, bool* bold, bool* italic) {
+  FontIndex& index = fontIndex();
+  std::lock_guard<std::mutex> hold(index.lock);
+  const std::string lower = normal(font.baseName);
+  const int flags = font.desc ? font.desc->flags : 0;
+  if (bold) *bold = boldName(lower) || (flags & (1 << 18)) != 0;
+  if (italic) *italic = italicName(lower) || (flags & 64) != 0;
+  std::vector<const FontFile*> named = index.named(font.baseName);
+  if (named.empty()) {
+    const std::string modern = latinModernFor(font.baseName);
+    if (!modern.empty()) named = index.named(modern);
+  }
+  if (named.empty()) return false;
+  if (family) *family = named.front()->family;
+  return true;
+}
+
+Donor* donorNamed(Doc& doc, pdf_page* page, const std::string& family, bool bold, bool italic,
+                  const std::u32string& needed) {
+  FontIndex& index = fontIndex();
+  std::lock_guard<std::mutex> hold(index.lock);
+  fz_context* c = ctx();
+  const std::vector<const FontFile*> faces = facesOf(index, family);
+  if (faces.empty()) throw Error("no-font", "There is no font called " + family + " on this computer.");
+  // The face that is bold and italic as asked; a family may call its
+  // upright face Regular, Roman, Book or by a size.
+  const FontFile* best = nullptr;
+  int bestScore = -1;
+  for (const FontFile* f : faces) {
+    const std::string style = normal(f->style + " " + f->full);
+    const bool b = boldName(style), i = italicName(style);
+    if (b != bold || i != italic) continue;
+    int score = 1;
+    const std::string only = normal(f->style);
+    if (only.empty() || only == "regular" || only == "roman" || only == "book" || only == "normal" || only == "bold" ||
+        only == "italic" || only == "bolditalic" || only == "oblique" || only == "boldoblique")
+      score = 3;
+    else if (!contains(only, "condensed") && !contains(only, "narrow") && !contains(only, "light") &&
+             !contains(only, "caps") && !contains(only, "unslanted"))
+      score = 2;
+    if (score > bestScore) best = f, bestScore = score;
+  }
+  if (!best) {
+    const char* what = bold ? (italic ? "bold italic" : "bold") : (italic ? "italic" : "upright");
+    throw Error("no-font", "This computer's " + faces.front()->family + " has no " + what + " face.");
+  }
+  const std::string key = best->path + "#" + std::to_string(best->index);
+  auto have = doc.donors.find(key);
+  fz_font* loaded = nullptr;
+  fz_font* use = have != doc.donors.end() ? have->second.font : nullptr;
+  Donor* donor = nullptr;
+  try {
+    if (!use) use = loaded = loadFont(best->path, best->index);
+    std::string lacks;
+    if (!covers(use, needed, &lacks))
+      throw Error("no-glyph", (best->full.empty() ? best->family : best->full) + " has no " + lacks + ".");
+    donor = adopt(doc, page, key, use, !best->full.empty() ? best->full : best->psName, true);
+  } catch (...) {
+    if (loaded) fz_drop_font(c, loaded);
+    throw;
+  }
+  if (loaded) fz_drop_font(c, loaded);
+  return donor;
+}
+
+json fontFamilies() {
+  FontIndex& index = fontIndex();
+  std::lock_guard<std::mutex> hold(index.lock);
+  index.scan();
+  std::map<std::string, std::set<std::string>> families;
+  for (const FontFile& f : index.files) {
+    if (f.family.empty() || f.family[0] == '.' || f.family.find('?') != std::string::npos) continue;
+    const std::string style = normal(f.style + " " + f.full);
+    const bool b = boldName(style), i = italicName(style);
+    families[f.family].insert(b ? (i ? "bold italic" : "bold") : (i ? "italic" : "upright"));
+  }
+  json list = json::array();
+  for (const auto& entry : families) list.push_back({{"family", entry.first}, {"faces", entry.second}});
+  return {{"families", std::move(list)}};
 }
 
 json fontReport(Doc& doc, const json& request) {

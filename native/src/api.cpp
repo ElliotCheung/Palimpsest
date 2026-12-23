@@ -74,6 +74,7 @@ json dispatch(const json& request) {
     setFontFolders(folders);
     return json::object();
   }
+  if (op == "fontList") return fontFamilies();
   if (op == "open") return openDocument(request);
   if (op == "close") {
     closeDocument(request.value("doc", 0));
@@ -98,13 +99,14 @@ json dispatch(const json& request) {
                       "password it can be.");
     return setField(doc, request);
   }
-  if (op == "editLine" || op == "type" || op == "replace" || op == "remove" || op == "move" ||
+  if (op == "editLine" || op == "type" || op == "style" || op == "replace" || op == "remove" || op == "move" ||
       op == "replaceImage") {
     requirePermission(doc, PDF_PERM_MODIFY,
                       "This file's owner does not allow changes. With the owner password they can "
                       "be made.");
     if (op == "editLine") return editLine(doc, request);
     if (op == "type") return typeText(doc, request);
+    if (op == "style") return styleText(doc, request);
     if (op == "replace") return replaceText(doc, request);
     if (op == "remove") return removeItems(doc, request);
     if (op == "move") return moveItems(doc, request);

@@ -295,11 +295,26 @@ void beginOperation(Doc& doc, const char* title) {
   if (position < doc.savedStep) doc.savedStep = -1;
 }
 
+// A font's list of widths changed in the file: MuPDF keeps each font as it
+// first read it, so let it read them again.
+static void forgetWidths(Doc& doc) {
+  if (!doc.widthsAdded) return;
+  doc.widthsAdded = false;
+  fz_context* c = ctx();
+  fz_try(c) pdf_empty_store(c, doc.pdf);
+  fz_catch(c) fz_ignore_error(c);
+  doc.models.clear();
+  doc.fonts.clear();
+}
+
 void endOperation(Doc& doc, bool keep) {
   fz_context* c = ctx();
   if (keep) {
     guard([&] { pdf_end_operation(c, doc.pdf); });
+    forgetWidths(doc);
   } else {
+    doc.widthsAdded = true;
+    forgetWidths(doc);
     fz_try(c) pdf_abandon_operation(c, doc.pdf);
     fz_catch(c) fz_ignore_error(c);
     forgetDonors(doc);
@@ -321,6 +336,8 @@ json undoRedo(Doc& doc, bool redo) {
   });
   if (done) {
     forgetDonors(doc);
+    doc.widthsAdded = true;  // the lists of widths may have gone back or forth with it
+    forgetWidths(doc);
     doc.touchedAll();
   }
   json info = historyOf(doc);

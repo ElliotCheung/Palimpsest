@@ -355,9 +355,40 @@ json paraByLines(const PageModel& model, const std::vector<int>& lines, const st
   return {{"lines", lines}, {"text", utf8(text)}, {"at", std::move(jat)}, {"len", std::move(jlen)}, {"wraps", true}};
 }
 
+// Another font, size or face for a stretch of a paragraph.
+struct Restyle {
+  size_t from = 0, to = 0;  // characters of the paragraph's text
+  std::string family;       // empty: the family it is in
+  int bold = -1, italic = -1;  // -1: as it is
+  float size = 0;           // points on the page; 0: as it is
+};
+
+json setParagraph(Doc& doc, const json& request, const Restyle* restyle);
+
 }  // namespace
 
-json typeText(Doc& doc, const json& request) {
+json typeText(Doc& doc, const json& request) { return setParagraph(doc, request, nullptr); }
+
+json styleText(Doc& doc, const json& request) {
+  Restyle style;
+  style.family = request.value("font", "");
+  if (request.contains("bold") && request["bold"].is_boolean()) style.bold = request["bold"].get<bool>() ? 1 : 0;
+  if (request.contains("italic") && request["italic"].is_boolean()) style.italic = request["italic"].get<bool>() ? 1 : 0;
+  if (request.contains("size") && request["size"].is_number()) style.size = request["size"].get<float>();
+  if (style.size != 0 && (style.size < 2 || style.size > 400)) throw Error("bad-request", "size is from 2 to 400 points.");
+  if (style.family.empty() && style.bold < 0 && style.italic < 0 && style.size == 0)
+    throw Error("bad-request", "Say what to change: font, size, bold or italic.");
+  // from and to count as Dart counts characters; the paragraph is found first.
+  style.from = static_cast<size_t>(std::max(0, request.value("from", 0)));
+  style.to = request.contains("to") && request["to"].is_number_integer()
+                 ? static_cast<size_t>(std::max(0, request["to"].get<int>()))
+                 : static_cast<size_t>(-1);
+  return setParagraph(doc, request, &style);
+}
+
+namespace {
+
+json setParagraph(Doc& doc, const json& request, const Restyle* restyle) {
   const int page = pageOf(doc, request);
   if (request.contains("revision") && request["revision"].is_number_integer() &&
       request["revision"].get<int>() != doc.pageRev(page))
@@ -368,10 +399,11 @@ json typeText(Doc& doc, const json& request) {
   if (index < 0 || index >= static_cast<int>(m.lines.size())) throw Error("no-item", "There is no such line.");
   if (!m.lines[index].editable)
     throw Error("locked", std::string("This text cannot be edited: ") + (m.lines[index].locked ? m.lines[index].locked : ""));
-  if (!request.contains("text") || !request["text"].is_string()) throw Error("bad-request", "text is needed.");
+  if (!restyle && (!request.contains("text") || !request["text"].is_string()))
+    throw Error("bad-request", "text is needed.");
   const Para para = m.paras.at(static_cast<size_t>(m.lines[index].para));  // a copy: the model goes when the page changes
-  const std::u32string want = tidy(request["text"].get<std::string>());
   const std::u32string& now = para.text;
+  const std::u32string want = restyle ? now : tidy(request["text"].get<std::string>());
   const int slots = static_cast<int>(para.lines.size());
   const fz_point headOrigin = m.lines[para.lines.front()].origin;
 
@@ -387,7 +419,7 @@ json typeText(Doc& doc, const json& request) {
     return result;
   };
 
-  if (want == now) return described({{"changed", false}});
+  if (want == now && !restyle) return described({{"changed", false}});
   if (want.find_first_not_of(U' ') == std::u32string::npos) {
     json remove = {{"doc", doc.id}, {"page", page}, {"lines", para.lines}};
     json result = removeItems(doc, remove);
@@ -403,8 +435,20 @@ json typeText(Doc& doc, const json& request) {
   while (suffix < now.size() - prefix && suffix < want.size() - prefix &&
          now[now.size() - 1 - suffix] == want[want.size() - 1 - suffix])
     suffix++;
-  const size_t a = prefix, b = now.size() - suffix;
+  size_t a = prefix, b = now.size() - suffix;
   std::u32string typed = want.substr(prefix, want.size() - suffix - prefix);
+  if (restyle) {
+    // The stretch to set anew, counted as the window counts characters.
+    auto place = [&](size_t units) {
+      size_t i = 0, n = 0;
+      while (i < now.size() && n < units) n += now[i++] > 0xFFFF ? 2 : 1;
+      return i;
+    };
+    a = place(restyle->from);
+    b = restyle->to == static_cast<size_t>(-1) ? now.size() : place(restyle->to);
+    typed.clear();
+    if (a >= b) return described({{"changed", false}});
+  }
 
   // Inside one line, as editLine changes it: for a paragraph that does not
   // wrap, and when the words cannot be moved.
@@ -428,7 +472,8 @@ json typeText(Doc& doc, const json& request) {
     result.erase("text");
     return described(std::move(result));
   };
-  if (!para.wraps) return inLine();
+  if (!para.wraps && !restyle) return inLine();
+  const char* const cannot = "This text cannot be set in another font here.";
 
   // The paragraph as pieces, line after line, with a mark where each ends.
   std::vector<Piece> pieces;
@@ -507,7 +552,10 @@ json typeText(Doc& doc, const json& request) {
       pieces.push_back(std::move(mark));
     }
   }
-  if (charPiece.size() != now.size()) return inLine();
+  if (charPiece.size() != now.size()) {
+    if (restyle) throw Error("locked", cannot);
+    return inLine();
+  }
   // Room much narrower than a space between words is spacing inside
   // something (the dots of an ellipsis): no line ends there and it does not
   // stretch. Neither does the room under a short rule.
@@ -546,13 +594,16 @@ json typeText(Doc& doc, const json& request) {
   // The same span in pieces. A glyph that stands for several characters (fi)
   // is replaced whole.
   const int count = static_cast<int>(pieces.size());
-  int first, last;  // pieces [first, last) go
+  int first, last;  // pieces [first, last) go, or are set anew
   auto charsBefore = [&](int piece) {
     size_t i = 0;
     while (i < charPiece.size() && charPiece[i] < piece) i++;
     return i;
   };
-  if (a < b) {
+  if (restyle) {
+    first = charPiece[a];
+    last = charPiece[b - 1] + 1;
+  } else if (a < b) {
     first = charPiece[a];
     last = charPiece[b - 1] + 1;
     const size_t startsAt = charsBefore(first);
@@ -580,7 +631,7 @@ json typeText(Doc& doc, const json& request) {
     first = last = count;
   }
   bool removesGlyph = false;
-  for (int i = first; i < last; i++) removesGlyph = removesGlyph || (pieces[i].kind == LineAtom::G && !pieces[i].brk);
+  for (int i = first; i < last && !restyle; i++) removesGlyph = removesGlyph || (pieces[i].kind == LineAtom::G && !pieces[i].brk);
   if (removesGlyph) {
     // Pair kerns next to a removed letter belonged to it.
     auto pairKern = [&](int i) { return !pieces[i].brk && pieces[i].kind == LineAtom::K && pieces[i].atom >= 0; };
@@ -613,7 +664,10 @@ json typeText(Doc& doc, const json& request) {
     if (letter(i)) host = pieces[i].run;
   for (int i = last; i < count && host < 0; i++)
     if (letter(i)) host = pieces[i].run;
-  if (host < 0) return inLine();
+  if (host < 0) {
+    if (restyle) throw Error("locked", cannot);
+    return inLine();
+  }
   const Run& hostRun = m.runs[host];
   FontInfo& font = *hostRun.font;
   const float hostLift = hostRun.line >= 0 ? liftOf(hostRun, m.lines[hostRun.line]) : 0;
@@ -641,7 +695,7 @@ json typeText(Doc& doc, const json& request) {
   bool wrapped = true;
 
   try {
-    operation(doc, "Edit text", [&] {
+    operation(doc, restyle ? "Change font" : "Edit text", [&] {
       fz_context* c = ctx();
       // Letters the document's own font cannot set come from a font file on
       // this computer, added to the file. Only the words that need one are
@@ -757,6 +811,7 @@ json typeText(Doc& doc, const json& request) {
         piece.em = hostRun.em;
         piece.lift = hostLift;
         if (!donor && font.encode(ch, &code, &nbytes)) {
+          font.claim(doc, code);
           piece.bytes = codeBytes(code, nbytes);
           piece.unit = font.width(code) * 0.001f;
           piece.spaceCode = nbytes == 1 && code == 32;
@@ -774,6 +829,107 @@ json typeText(Doc& doc, const json& request) {
         }
         piece.w = (piece.unit * hostRun.size + hostRun.charSpace) * hostRun.scale * hostRun.sx;
         seq.push_back(std::move(piece));
+      }
+      if (restyle) {
+        // The stretch again, letter by letter, in the font and at the size asked for.
+        const bool reface = !restyle->family.empty() || restyle->bold >= 0 || restyle->italic >= 0;
+        auto readable = [](const Piece& p) { return p.text.find(char32_t(0xFFFD)) == std::u32string::npos; };
+        std::map<const FontInfo*, std::u32string> needed;
+        for (int i = first; i < last && reface; i++) {
+          const Piece& p = pieces[i];
+          if (p.brk || p.kind != LineAtom::G || p.blank || p.atom < 0 || !readable(p)) continue;
+          std::u32string& chars = needed[m.runs[p.run].font.get()];
+          for (char32_t ch : p.text)
+            if (ch != U' ' && chars.find(ch) == std::u32string::npos) chars += ch;
+        }
+        pdf_page* pg = nullptr;
+        guard([&] { pg = pdf_load_page(c, doc.pdf, page); });
+        try {
+          std::map<const FontInfo*, Donor*> faces;
+          auto faceFor = [&](const Run& from) {
+            const FontInfo* key = from.font.get();
+            auto have = faces.find(key);
+            if (have != faces.end()) return have->second;
+            std::string family = restyle->family, own;
+            bool bold = false, italic = false;
+            const bool here = faceOf(*from.font, &own, &bold, &italic);
+            if (family.empty()) {
+              if (!here)
+                throw Error("no-font", from.font->baseName +
+                                           " is not on this computer, so it has no other face here. Choose a font first.");
+              family = own;
+            }
+            if (restyle->bold >= 0) bold = restyle->bold == 1;
+            if (restyle->italic >= 0) italic = restyle->italic == 1;
+            Donor* donor = donorNamed(doc, pg, family, bold, italic, needed[key]);
+            faces[key] = donor;
+            result["font"] = {{"name", donor->label}, {"same", true}};
+            return donor;
+          };
+          for (int i = first; i < last; i++) {
+            const Piece& p = pieces[i];
+            if (p.brk) {
+              seq.push_back(p);
+              continue;
+            }
+            const float lineEm = p.home >= 0 ? m.lines[p.home].em : hostRun.em;
+            const float ratio = restyle->size > 0 && lineEm > 0 ? restyle->size / lineEm : 1.0f;
+            if (p.kind != LineAtom::G || p.blank || p.atom < 0) {
+              // Room: a space is set anew with its line; a kern between two
+              // letters belonged to the old font's pair.
+              if (reface && p.kind == LineAtom::K && p.atom >= 0 && !p.stretch) continue;
+              Piece q = p;
+              if (q.kind == LineAtom::K && !q.stretch) q.w *= ratio;
+              seq.push_back(std::move(q));
+              continue;
+            }
+            const Run& from = m.runs[p.run];
+            const Atom& atom = from.atoms[p.atom];
+            if (!reface || !readable(p)) {
+              Piece q = p;
+              q.fresh = true;
+              q.atom = -1;
+              q.bytes = codeBytes(atom.code, atom.nbytes);
+              q.unit = from.font->width(atom.code) * 0.001f;
+              q.spaceCode = atom.space;
+              q.em = p.em * ratio;
+              q.lift = p.lift * ratio;
+              q.w = (q.unit * from.size * ratio + from.charSpace) * from.scale * from.sx;
+              seq.push_back(std::move(q));
+              continue;
+            }
+            Donor* donor = faceFor(from);
+            for (char32_t ch : p.text) {
+              Piece q;
+              q.kind = LineAtom::G;
+              q.run = p.run;
+              q.src = p.run;
+              q.home = p.home;
+              q.at = p.at;
+              q.rule = p.rule;
+              q.soft = p.soft;
+              q.fresh = true;
+              q.text = std::u32string(1, ch);
+              int gid = 0;
+              float adv = 0;
+              guard([&] {
+                gid = fz_encode_character(c, donor->font, static_cast<int>(ch));
+                adv = fz_advance_glyph(c, donor->font, gid, 0);
+              });
+              q.face = donor->resName;
+              q.bytes = codeBytes(static_cast<uint32_t>(gid), 2);
+              q.unit = adv;
+              q.em = p.em * ratio;
+              q.lift = p.lift * ratio;
+              q.w = (q.unit * from.size * ratio + from.charSpace) * from.scale * from.sx;
+              seq.push_back(std::move(q));
+            }
+          }
+        } catch (...) {
+          fz_drop_page(c, &pg->super);
+          throw;
+        }
+        fz_drop_page(c, &pg->super);
       }
       const int editEnd = static_cast<int>(seq.size());  // what follows is as it was
       for (int i = last; i < count; i++) seq.push_back(pieces[i]);
@@ -924,6 +1080,7 @@ json typeText(Doc& doc, const json& request) {
         return n;
       };
       auto measure = [&](int slot) {
+        if (!para.wraps) return 1e9f;  // it stands alone, and grows at its end
         if (slot < slots) {
           const Line& line = m.lines[para.lines[slot]];
           return line.flushRight ? line.x1 : para.right - startOf(line);
@@ -1095,6 +1252,7 @@ json typeText(Doc& doc, const json& request) {
         uint32_t code = 0;
         int nbytes = 0;
         if (spaceGlyphs && run.font && run.font->encode(U' ', &code, &nbytes)) {
+          run.font->claim(doc, code);
           piece.kind = LineAtom::G;
           piece.blank = true;
           piece.bytes = codeBytes(code, nbytes);
@@ -1345,7 +1503,10 @@ json typeText(Doc& doc, const json& request) {
   } catch (const NoWrap&) {
     wrapped = false;
   }
-  if (!wrapped) return inLine();
+  if (!wrapped) {
+    if (restyle) throw Error("locked", cannot);
+    return inLine();
+  }
 
   // The lines, as the page now numbers them.
   auto fresh = modelOf(doc, page);
@@ -1356,7 +1517,10 @@ json typeText(Doc& doc, const json& request) {
     all = all && at >= 0;
     found.push_back(at);
   }
-  if (all) result["para"] = paraByLines(*fresh, found, outAt, outLen, want);
+  if (all) {
+    result["para"] = paraByLines(*fresh, found, outAt, outLen, want);
+    result["para"]["wraps"] = para.wraps;
+  }
   if (grew > 0) {
     result["grew"] = grew;
     // Whether the new lines reach what stands below the paragraph.
@@ -1380,5 +1544,7 @@ json typeText(Doc& doc, const json& request) {
   (void)em;
   return described(std::move(result));
 }
+
+}  // namespace
 
 }  // namespace palimpsest
