@@ -10,7 +10,8 @@ waits for you.
 A palimpsest is a page that was written on again while the first writing still
 shows. The icon is that: a slip of clay and its outline in pen, a step apart.
 
-Status: **0.2, built and tested on Linux, not yet built or run on Windows.**
+Status: **0.2. It builds, passes its tests and starts on Windows, Linux and
+macOS on GitHub's build machines; nobody has used it on Windows or macOS yet.**
 See "What is tested" below. The design is in [docs/design.md](docs/design.md).
 
 ## What it does
@@ -122,9 +123,8 @@ anyway* continue. The build log prints the installer's SHA-256 for anyone who
 wants to compare.
 
 Every build on GitHub installs it on the build machine, starts the installed
-copy, installs over it while an unseen helper runs, and uninstalls it, and
-fails if anything is left behind. **None of this has run yet**: see "What is
-tested".
+copy, reaches it through its assistant helper, installs over it while an
+unseen helper runs, and uninstalls it, and fails if anything is left behind.
 
 ## Connect an assistant
 
@@ -154,7 +154,8 @@ on Linux and macOS.
 
 ## What is tested
 
-On Linux, against the sample files in `testdata/` (pdfLaTeX, XeLaTeX with
+By the checks on GitHub, on Windows (x64), Linux (x64) and macOS (Apple
+silicon), against the sample files in `testdata/` (pdfLaTeX, XeLaTeX with
 Chinese, LibreOffice Writer, a form, AES-256 and RC4 protection, an outline
 with links and a picture):
 
@@ -165,18 +166,26 @@ with links and a picture):
   picture, fill a form, save, close with changes, accept and dismiss an
   assistant's suggestions);
 - the assistant link through `app/test/agent*` (permission, every tool, the MCP
-  protocol itself).
+  protocol itself), and on Linux and macOS the socket itself
+  (`core/test/agent_socket_test.dart`);
+- the built app: it is started with a sample PDF and asked, through its
+  assistant helper, which windows are open (`tool/smoke.sh`,
+  `tool/smoke.ps1`);
+- on Windows, the installer: installed, started, installed over while a helper
+  runs, uninstalled, nothing left behind.
+
+By hand, on Linux only: opening a file and typing into a paragraph with real
+key presses.
 
 Not tested yet:
 
-- **Anything on Windows**: the build, the file dialogs, the named pipe between
-  `palimpsest.exe --mcp` and the window, fonts found on Windows. The Windows-only
-  sources compile with MinGW and link against MuPDF's Windows library, which
-  is a syntax check and no more.
+- **Use by a person on Windows or macOS.** The checks start the app there and
+  talk to it; nobody has looked at the window or worked in it.
+- The open and save dialogs, on every system (no test opens one), and fonts
+  found on Windows and macOS.
 - Files made by Microsoft Word itself (the Word-like sample is from
   LibreOffice), large files, vertical text.
-- Typing with a real keyboard and an input method (the tests set the text of
-  the hidden field; Chinese input on Windows has not been tried).
+- Typing with an input method (Chinese input has not been tried anywhere).
 
 ## Licence
 

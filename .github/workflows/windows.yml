@@ -107,8 +107,12 @@ jobs:
           $entry = Get-ItemProperty $key
           if ($entry.DisplayVersion -ne $env:PALIMPSEST_VERSION) { throw "Installed apps lists version '$($entry.DisplayVersion)'." }
 
-          # The installed copy starts with a file named on its command line,
-          # and while its window is open setup refuses and changes nothing.
+          # The installed copy opens a file named on its command line, and its
+          # assistant helper reaches that window through the named pipe.
+          & pwsh -NoProfile -File tool/smoke.ps1 -Program (Join-Path $app 'palimpsest.exe')
+          if ($LASTEXITCODE -ne 0) { throw 'The installed app did not answer through its assistant helper.' }
+
+          # While its window is open, setup refuses and changes nothing.
           $env:PALIMPSEST_SETTINGS = Join-Path $env:RUNNER_TEMP 'palimpsest-settings.json'
           $sample = (Resolve-Path 'testdata/latex.pdf').Path
           $window = Start-Process (Join-Path $app 'palimpsest.exe') -ArgumentList "`"$sample`"" -PassThru
