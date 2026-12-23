@@ -179,9 +179,17 @@ void _draw(Canvas canvas, int size) {
   );
 }
 
-Future<Uint8List> _png(int size) async {
+/// The mark as a PNG of [size] pixels. With [inset] it keeps that share of
+/// the picture clear on every side, as macOS icons do.
+Future<Uint8List> _png(int size, {double inset = 0}) async {
   final recorder = PictureRecorder();
-  _draw(Canvas(recorder), size);
+  final canvas = Canvas(recorder);
+  if (inset > 0) {
+    canvas
+      ..translate(size * inset, size * inset)
+      ..scale(1 - 2 * inset);
+  }
+  _draw(canvas, size);
   final image = await recorder.endRecording().toImage(size, size);
   final bytes = await image.toByteData(format: ImageByteFormat.png);
   image.dispose();
@@ -227,6 +235,12 @@ void main() {
     File('../installer/mark.png')
       ..parent.createSync(recursive: true)
       ..writeAsBytesSync(await _png(160));
+    // macOS: the sizes its icon set names, each with the usual margin.
+    for (final size in const [16, 32, 64, 128, 256, 512, 1024]) {
+      File('macos/Runner/Assets.xcassets/AppIcon.appiconset/app_icon_$size.png')
+        ..parent.createSync(recursive: true)
+        ..writeAsBytesSync(await _png(size, inset: 0.1));
+    }
     final ico = File('windows/runner/resources/app_icon.ico')
       ..writeAsBytesSync(_ico(images));
     // ignore: avoid_print

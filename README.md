@@ -1,6 +1,6 @@
 # Palimpsest
 
-A PDF viewer and editor for Windows. It opens any PDF, including protected
+A PDF viewer and editor for Windows, Linux and macOS. It opens any PDF, including protected
 ones and forms, and changes text where it stands in a file that LaTeX or Word
 made: you type on the page itself, the paragraph is set again in its own font,
 and the rest of the page stays as it was. An assistant such as Claude Code can
@@ -27,15 +27,17 @@ See "What is tested" below. The design is in [docs/design.md](docs/design.md).
   Palimpsest tells you when it did that.
 - **Edit the rest**: remove a line; move, replace or remove a picture; fill a
   form. Undo and redo for all of it.
-- **Assistants**: `palimpsest.exe --mcp` serves 12 tools over MCP. Changes arrive
+- **Assistants**: Palimpsest serves 12 tools over MCP (`palimpsest.exe --mcp`
+  on Windows, the helper `palimpsest-mcp` beside the app elsewhere). Changes arrive
   as suggestions you accept or dismiss, and an assistant can only save a copy.
 
 Not in it: making PDFs from other formats, new text boxes, annotations, page
 reorder or merge, signatures, OCR.
 
-## Build (Windows)
+## Build
 
-Needs Visual Studio 2022 or newer with the C++ workload, and PowerShell 7.
+**Windows** needs Visual Studio 2022 or newer with the C++ workload, and
+PowerShell 7.
 
 ```powershell
 ./tool/bootstrap_flutter.ps1   # once: the pinned Flutter SDK (3.47.5)
@@ -45,7 +47,38 @@ Needs Visual Studio 2022 or newer with the C++ workload, and PowerShell 7.
 
 The app is then `app/build/windows/x64/runner/Release/palimpsest.exe`.
 
-## Installing
+**Linux and macOS** need CMake, a C++20 compiler and python3. Linux also needs
+what Flutter builds with (`clang ninja-build pkg-config libgtk-3-dev
+liblzma-dev`); macOS needs Xcode, on Apple silicon.
+
+```bash
+export PATH="$(tool/bootstrap_flutter.sh):$PATH"   # once: the same Flutter SDK
+tool/fetch_mupdf.sh                                # once: the same MuPDF, checked by SHA-256
+tool/build.sh --package                            # engine, tests, helper, app, and a package in dist/
+tool/smoke.sh                                      # start it and reach it through its assistant helper
+```
+
+The app is then `app/build/linux/x64/release/bundle/palimpsest` (a folder that
+runs from wherever it is put; `dist/palimpsest-<version>-linux-x64.tar.gz` is
+that folder packed), or `app/build/macos/Build/Products/Release/Palimpsest.app`
+(`dist/Palimpsest-<version>-macos-arm64.zip`).
+
+What differs by system:
+
+| | Windows | Linux | macOS |
+|---|---|---|---|
+| Package | installer (below) | `.tar.gz` of the app folder | `.zip` of `Palimpsest.app` |
+| Assistant helper | `palimpsest.exe --mcp` | `palimpsest-mcp` beside the app | `Palimpsest-mcp` inside the app |
+| Open and save dialogs | the system's | `zenity`, or `kdialog` on KDE | the system's |
+| Command key | Ctrl | Ctrl | ⌘ |
+| Settings | `%LOCALAPPDATA%\Palimpsest` | `~/.config/palimpsest` | `~/Library/Application Support/Palimpsest` |
+
+On macOS the app is signed ad hoc, with no Apple developer account, so the
+first start needs *Open* from the right-click menu (or *Open Anyway* in
+System Settings). There is no Intel build: MuPDF comes prebuilt for Apple
+silicon only. Neither Linux nor macOS registers Palimpsest for PDF files yet.
+
+## Installing (Windows)
 
 `Palimpsest-<version>-setup.exe` copies Palimpsest into your own Programs
 folder (`%LOCALAPPDATA%\Programs\Palimpsest`), adds **Palimpsest** to the
@@ -99,26 +132,25 @@ Settings > Assistant shows the command with your own path and key. It has this
 shape:
 
 ```
-claude mcp add palimpsest -- "C:\path\to\palimpsest.exe" --mcp --key <key>
+claude mcp add palimpsest -- "C:\path\to\palimpsest.exe" --mcp --key <key>     (Windows)
+claude mcp add palimpsest -- "/path/to/palimpsest-mcp" --mcp --key <key>        (Linux, macOS)
 ```
 
 Open a PDF in Palimpsest, then ask the assistant to work on it. The first time,
-the window asks whether to allow it.
+the window asks whether to allow it. The helper and the window find each other
+through a named pipe on Windows and a socket in your own runtime folder
+elsewhere; nothing listens on the network.
 
-## Develop on Linux
+## Develop
 
-The engine and every test run on Linux; the window itself is Windows only.
-
-```bash
-python3 -m venv .venv && .venv/bin/pip install pymupdf==2.3
-cmake -S native -B build/native $(tool/dev_mupdf.sh .venv/bin/python) -DCMAKE_BUILD_TYPE=Release
-cmake --build build/native --parallel
-(cd core && dart pub get && dart test)
-(cd app && flutter pub get && flutter test)
-```
+`tool/build.sh --skip-app` (or `tool/build.ps1 -SkipApp`) builds the engine and
+runs the binding's tests; `(cd app && flutter test)` runs the window's tests
+against it, without building the app.
 
 `PALIMPSEST_NATIVE` names the engine library when it is somewhere else.
 `PALIMPSEST_SETTINGS` names another settings file (tests use it).
+`PALIMPSEST_RUNTIME_DIR` names another folder for the assistant link's sockets
+on Linux and macOS.
 
 ## What is tested
 

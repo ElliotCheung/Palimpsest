@@ -11,6 +11,7 @@ import 'package:path/path.dart' as p;
 import '../agent/bridge.dart';
 import '../app_settings.dart';
 import '../engine.dart';
+import '../host.dart';
 import '../session.dart';
 import '../view_state.dart';
 import 'assistant.dart';
@@ -440,16 +441,11 @@ class AppShellState extends State<AppShell> {
         content: Text(address),
         severity: InfoBarSeverity.info,
         onClose: close,
-        action: known && Platform.isWindows
+        action: known
             ? Button(
                 onPressed: () {
                   close();
-                  unawaited(
-                    Process.start('rundll32', [
-                      'url.dll,FileProtocolHandler',
-                      address,
-                    ]).then((_) {}, onError: (_) {}),
-                  );
+                  unawaited(openAddress(address));
                 },
                 child: const Text('Open it'),
               )
@@ -571,7 +567,7 @@ class AppShellState extends State<AppShell> {
         group: 'Actions',
         icon: AppIcons.folder_open,
         label: 'Open a PDF',
-        detail: 'Ctrl O',
+        detail: shortcut('Ctrl O'),
         onRun: _choose,
       ),
       if (open) ...[
@@ -579,7 +575,7 @@ class AppShellState extends State<AppShell> {
           group: 'Actions',
           icon: AppIcons.search,
           label: 'Find words in the file',
-          detail: 'Ctrl F',
+          detail: shortcut('Ctrl F'),
           onRun: _view.find,
         ),
         PaletteItem(
@@ -598,14 +594,14 @@ class AppShellState extends State<AppShell> {
             group: 'Actions',
             icon: AppIcons.save,
             label: 'Save',
-            detail: 'Ctrl S',
+            detail: shortcut('Ctrl S'),
             onRun: _save,
           ),
         PaletteItem(
           group: 'Actions',
           icon: AppIcons.save_copy,
           label: 'Save a copy',
-          detail: 'Ctrl Shift S',
+          detail: shortcut('Ctrl Shift S'),
           onRun: _saveCopy,
         ),
         PaletteItem(
@@ -620,7 +616,7 @@ class AppShellState extends State<AppShell> {
             group: 'Actions',
             icon: AppIcons.undo,
             label: 'Undo: ${last.words}',
-            detail: 'Ctrl Z',
+            detail: shortcut('Ctrl Z'),
             onRun: _undo,
           ),
         if (session.nextStep case final next?)
@@ -628,7 +624,7 @@ class AppShellState extends State<AppShell> {
             group: 'Actions',
             icon: AppIcons.redo,
             label: 'Put back: ${next.words}',
-            detail: 'Ctrl Y',
+            detail: shortcut('Ctrl Y'),
             keywords: 'redo restore',
             onRun: _redo,
           ),
@@ -652,7 +648,7 @@ class AppShellState extends State<AppShell> {
           group: 'Actions',
           icon: AppIcons.fit_width,
           label: 'Fit the page to the width of the window',
-          detail: 'Ctrl 0',
+          detail: shortcut('Ctrl 0'),
           keywords: 'zoom',
           onRun: _view.fit,
         ),
@@ -668,7 +664,7 @@ class AppShellState extends State<AppShell> {
         group: 'Actions',
         icon: AppIcons.settings,
         label: 'Settings',
-        detail: 'Ctrl ,',
+        detail: shortcut('Ctrl ,'),
         keywords: 'theme dark light assistants',
         onRun: _settings,
       ),
@@ -684,7 +680,7 @@ class AppShellState extends State<AppShell> {
         group: 'Actions',
         icon: AppIcons.list,
         label: _view.sidebarOpen ? 'Hide the sidebar' : 'Show the sidebar',
-        detail: 'Ctrl B',
+        detail: shortcut('Ctrl B'),
         onRun: () => _view.sidebarOpen = !_view.sidebarOpen,
       ),
     ];
@@ -773,51 +769,34 @@ class AppShellState extends State<AppShell> {
 
     return ShortcutScope(
       bindings: {
-        const SingleActivator(LogicalKeyboardKey.keyO, control: true): _choose,
-        const SingleActivator(LogicalKeyboardKey.keyK, control: true): _search,
-        const SingleActivator(LogicalKeyboardKey.keyB, control: true): () =>
+        command(LogicalKeyboardKey.keyO): _choose,
+        command(LogicalKeyboardKey.keyK): _search,
+        command(LogicalKeyboardKey.keyB): () =>
             _view.sidebarOpen = !_view.sidebarOpen,
-        const SingleActivator(LogicalKeyboardKey.comma, control: true):
-            _settings,
+        command(LogicalKeyboardKey.comma): _settings,
         const SingleActivator(LogicalKeyboardKey.f1): _shortcuts,
         if (open) ...{
-          const SingleActivator(LogicalKeyboardKey.keyF, control: true):
-              _view.find,
+          command(LogicalKeyboardKey.keyF): _view.find,
           const SingleActivator(LogicalKeyboardKey.f3): session.nextHit,
           const SingleActivator(LogicalKeyboardKey.f3, shift: true): () =>
               session.nextHit(-1),
-          const SingleActivator(LogicalKeyboardKey.keyS, control: true): _save,
-          const SingleActivator(
-            LogicalKeyboardKey.keyS,
-            control: true,
-            shift: true,
-          ): _saveCopy,
-          const SingleActivator(LogicalKeyboardKey.keyZ, control: true): _undo,
-          const SingleActivator(LogicalKeyboardKey.keyY, control: true): _redo,
-          const SingleActivator(
-            LogicalKeyboardKey.keyZ,
-            control: true,
-            shift: true,
-          ): _redo,
-          const SingleActivator(LogicalKeyboardKey.keyC, control: true): _copy,
-          const SingleActivator(LogicalKeyboardKey.equal, control: true): () =>
+          command(LogicalKeyboardKey.keyS): _save,
+          command(LogicalKeyboardKey.keyS, shift: true): _saveCopy,
+          command(LogicalKeyboardKey.keyZ): _undo,
+          command(LogicalKeyboardKey.keyY): _redo,
+          command(LogicalKeyboardKey.keyZ, shift: true): _redo,
+          command(LogicalKeyboardKey.keyC): _copy,
+          command(LogicalKeyboardKey.equal): () =>
               _view.zoomTo(_view.shownZoom.value * 1.2),
-          const SingleActivator(LogicalKeyboardKey.add, control: true): () =>
+          command(LogicalKeyboardKey.add): () =>
               _view.zoomTo(_view.shownZoom.value * 1.2),
-          const SingleActivator(
-            LogicalKeyboardKey.numpadAdd,
-            control: true,
-          ): () =>
+          command(LogicalKeyboardKey.numpadAdd): () =>
               _view.zoomTo(_view.shownZoom.value * 1.2),
-          const SingleActivator(LogicalKeyboardKey.minus, control: true): () =>
+          command(LogicalKeyboardKey.minus): () =>
               _view.zoomTo(_view.shownZoom.value / 1.2),
-          const SingleActivator(
-            LogicalKeyboardKey.numpadSubtract,
-            control: true,
-          ): () =>
+          command(LogicalKeyboardKey.numpadSubtract): () =>
               _view.zoomTo(_view.shownZoom.value / 1.2),
-          const SingleActivator(LogicalKeyboardKey.digit0, control: true):
-              _view.fit,
+          command(LogicalKeyboardKey.digit0): _view.fit,
           const SingleActivator(LogicalKeyboardKey.f2): () =>
               session.tool = session.tool == Tool.read ? Tool.edit : Tool.read,
           const SingleActivator(LogicalKeyboardKey.escape): () =>

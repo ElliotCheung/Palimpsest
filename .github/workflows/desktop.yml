@@ -1,0 +1,90 @@
+name: Linux and macOS build and tests
+
+# Like the Windows check: a push to a working branch does not start a run.
+# main, a v* tag and a pull request do. Check any other branch on demand:
+# Actions > Linux and macOS build and tests > Run workflow.
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: desktop-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  validate:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            name: linux-x64
+          - os: macos-15
+            name: macos-arm64
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    env:
+      FLUTTER_SUPPRESS_ANALYTICS: 'true'
+      DART_SUPPRESS_ANALYTICS: 'true'
+      FLUTTER_SDK_ROOT: ${{ github.workspace }}/.sdk
+    steps:
+      - uses: actions/checkout@v7
+      - name: Linux build needs
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends clang cmake ninja-build pkg-config libgtk-3-dev liblzma-dev xvfb xauth zenity
+      - uses: actions/cache@v6
+        with:
+          path: .sdk/flutter
+          key: ${{ matrix.name }}-flutter-${{ hashFiles('tool/bootstrap_flutter.sh') }}
+      - uses: actions/cache@v6
+        with:
+          path: third_party/mupdf
+          key: ${{ matrix.name }}-mupdf-${{ hashFiles('tool/fetch_mupdf.sh') }}
+      - name: Bootstrap the pinned Flutter SDK
+        run: echo "$(tool/bootstrap_flutter.sh)" >> "$GITHUB_PATH"
+      - name: Fetch MuPDF (pinned, checked by SHA-256)
+        run: tool/fetch_mupdf.sh
+      - name: Fetch packages (as locked)
+        run: |
+          (cd core && dart pub get --enforce-lockfile)
+          (cd app && flutter pub get --enforce-lockfile)
+      - name: Build, analyze, test and pack (engine, binding, helper, app)
+        run: |
+          mkdir -p build/ci
+          if ! tool/build.sh --package > build/ci/build.log 2>&1; then
+            # Test failures are reported where they happen, which can be far
+            # above the end of the log.
+            grep -n -A12 -E '\[E\]$|^\s*(Expected|Actual|Which):|error:|error -|Error:' build/ci/build.log | head -120 || true
+            tail -120 build/ci/build.log
+            echo 'Build or tests failed.'
+            exit 1
+          fi
+          tail -4 build/ci/build.log
+      - name: Repository checks
+        run: |
+          git diff --exit-code -- core/pubspec.lock app/pubspec.lock
+          git diff --check
+      - name: Start the built app and reach it through its assistant helper
+        run: tool/smoke.sh
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: ${{ matrix.name }}-build-logs
+          path: build/ci/*.log
+          if-no-files-found: warn
+          retention-days: 14
+      - uses: actions/upload-artifact@v7
+        with:
+          name: palimpsest-${{ matrix.name }}
+          path: dist/*
+          if-no-files-found: error
+          retention-days: 14

@@ -38,8 +38,11 @@ that work.
 ## Commands
 
 ```bash
-# Linux (engine and all tests)
-cmake -S native -B build/native $(tool/dev_mupdf.sh .venv/bin/python) -DCMAKE_BUILD_TYPE=Release && cmake --build build/native --parallel
+# Linux and macOS: engine, all tests, the assistant helper and the app
+tool/build.sh            # --skip-app: engine and binding only; --package: also pack dist/
+tool/smoke.sh            # start the built app and reach it through its helper
+# The inner loop, once the engine is built
+export PALIMPSEST_NATIVE=$PWD/build/native/libpalimpsest_native.so
 (cd core && dart analyze --fatal-infos && dart test)
 (cd app && flutter analyze --fatal-infos && flutter test)
 # Screens, to look at: PNGs of the main states
@@ -51,13 +54,29 @@ cmake -S native -B build/native $(tool/dev_mupdf.sh .venv/bin/python) -DCMAKE_BU
 ./tool/build.ps1
 ```
 
-Format with `dart format lib test` before a commit; the Windows check fails on
+Format with `dart format lib bin test` before a commit; the checks fail on
 unformatted code.
 
-The Windows check runs on main, v* tags, pull requests and by hand only; do
-not add a trigger for working branches, and read a failed run's log before
-starting another. It also builds the installer (`installer/palimpsest.iss`,
-`tool/installer.ps1`), installs it, installs over it and uninstalls it.
+The two checks on GitHub (Windows; Linux and macOS) run on main, v* tags, pull
+requests and by hand only; do not add a trigger for working branches, and read
+a failed run's log before starting another. The Windows one also builds the
+installer (`installer/palimpsest.iss`, `tool/installer.ps1`), installs it,
+installs over it and uninstalls it.
+
+## Three systems
+
+What differs between Windows, Linux and macOS is kept in few places:
+
+- Engine: `agent_pipe.cpp` and `shell_win.cpp` (Windows), `agent_socket.cpp`
+  (Linux and macOS), `shell_linux.cpp`, `shell_mac.mm`. The same calls and the
+  same JSON on all three.
+- App: `app/lib/host.dart` (command key, settings folder, the program an
+  assistant host starts, opening a link). Ask it; do not test `Platform` in a
+  widget.
+- The assistant helper is the app itself on Windows (`--mcp`) and
+  `app/bin/palimpsest_mcp.dart`, compiled beside the app, elsewhere.
+- macOS cannot be built or run outside a Mac: a change there is checked by the
+  GitHub job, so read its log.
 
 ## Interface: paper_clay first
 

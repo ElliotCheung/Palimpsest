@@ -6,6 +6,8 @@ import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
 import 'package:path/path.dart' as p;
 
+import 'host.dart';
+
 enum ThemeChoice { system, light, dark }
 
 /// An assistant host the person set up: it attaches without asking. Only a
@@ -24,8 +26,9 @@ String newPairingKey() {
 }
 
 /// User preferences: theme, recent files and assistants. Stored only when
-/// changed, under `%LOCALAPPDATA%\Palimpsest\settings.json` (or the file
-/// PALIMPSEST_SETTINGS names); never inside a PDF or beside one.
+/// changed, as `settings.json` in this system's place for them (see
+/// [settingsFolder]; on Windows `%LOCALAPPDATA%\Palimpsest`), or the file
+/// PALIMPSEST_SETTINGS names; never inside a PDF or beside one.
 class AppSettings extends ChangeNotifier {
   final String? path;
   ThemeChoice _theme;
@@ -55,8 +58,8 @@ class AppSettings extends ChangeNotifier {
   static String? defaultPath() {
     final override = Platform.environment['PALIMPSEST_SETTINGS'];
     if (override != null && override.isNotEmpty) return override;
-    final base = Platform.environment['LOCALAPPDATA'];
-    return base == null ? null : p.join(base, 'Palimpsest', 'settings.json');
+    final folder = settingsFolder();
+    return folder == null ? null : p.join(folder, 'settings.json');
   }
 
   static AppSettings load([String? path]) {

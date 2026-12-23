@@ -596,7 +596,7 @@ class AgentBridge extends ChangeNotifier {
     );
     if (tool == 'palimpsest_windows') {
       throw StateError(
-        'palimpsest_windows is answered by the palimpsest.exe --mcp helper.',
+        'palimpsest_windows is answered by the assistant helper.',
       );
     }
     if (tool == 'palimpsest_connect') {

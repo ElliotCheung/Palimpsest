@@ -1,5 +1,4 @@
 import 'dart:convert';
-import 'dart:io';
 
 import 'package:fluent_ui/fluent_ui.dart';
 import 'package:flutter/services.dart';
@@ -9,6 +8,7 @@ import 'package:paper_clay/agent_task.dart';
 
 import '../agent/bridge.dart';
 import '../app_settings.dart';
+import '../host.dart';
 import '../session.dart';
 import 'dialogs.dart';
 import 'theme.dart';
@@ -202,9 +202,11 @@ class _Activity extends StatelessWidget {
   }
 }
 
-/// The command an assistant host runs to reach this Palimpsest.
+/// The command an assistant host runs to reach this Palimpsest. [exe] is
+/// the program to start, when it is not this one's own (see
+/// [assistantProgram]).
 String assistantCommand(String key, {String? exe}) {
-  final path = exe ?? Platform.resolvedExecutable;
+  final path = exe ?? assistantProgram();
   return 'claude mcp add palimpsest -- "$path" --mcp --key $key';
 }
 
@@ -212,7 +214,7 @@ String assistantConfig(String key, {String? exe}) =>
     const JsonEncoder.withIndent('  ').convert({
       'mcpServers': {
         'palimpsest': {
-          'command': exe ?? Platform.resolvedExecutable,
+          'command': exe ?? assistantProgram(),
           'args': ['--mcp', '--key', key],
         },
       },

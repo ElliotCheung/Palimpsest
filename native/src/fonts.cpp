@@ -330,6 +330,18 @@ struct FontIndex {
         out.push_back(textOf(fonts / "truetype"));
       }
     }
+#elif defined(__APPLE__)
+    out.push_back("/System/Library/Fonts");
+    out.push_back("/Library/Fonts");
+    const std::string home = env("HOME");
+    if (!home.empty()) out.push_back(home + "/Library/Fonts");
+    std::error_code ec;
+    for (fs::directory_iterator it("/usr/local/texlive", ec), end; !ec && it != end;
+         it.increment(ec)) {
+      const fs::path fonts = it->path() / "texmf-dist" / "fonts";
+      out.push_back(textOf(fonts / "opentype"));
+      out.push_back(textOf(fonts / "truetype"));
+    }
 #else
     out.push_back("/usr/share/fonts");
     out.push_back("/usr/local/share/fonts");

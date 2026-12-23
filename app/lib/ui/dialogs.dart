@@ -1,6 +1,7 @@
 import 'package:fluent_ui/fluent_ui.dart';
 import 'package:palimpsest_core/palimpsest_core.dart';
 
+import '../host.dart';
 import '../session.dart';
 import 'theme.dart';
 import 'widgets/common.dart';
@@ -446,10 +447,10 @@ class ShortcutsSheet extends StatelessWidget {
                       width: 130,
                       child: Align(
                         alignment: Alignment.centerLeft,
-                        child: Kbd(key),
+                        child: Kbd(shortcut(key)),
                       ),
                     ),
-                    Expanded(child: Text(what, style: context.body)),
+                    Expanded(child: Text(shortcut(what), style: context.body)),
                   ],
                 ),
               ),

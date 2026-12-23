@@ -4,6 +4,8 @@ analyzer:
   exclude:
     - build/**
     - windows/**
+    - macos/**
+    - linux/**
 
 linter:
   rules:

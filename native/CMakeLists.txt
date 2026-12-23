@@ -1,13 +1,19 @@
 cmake_minimum_required(VERSION 3.22)
-project(palimpsest_native LANGUAGES CXX)
+if(APPLE)
+  # The file dialogs on macOS are Objective-C++ (src/shell_mac.mm).
+  project(palimpsest_native LANGUAGES CXX OBJCXX)
+else()
+  project(palimpsest_native LANGUAGES CXX)
+endif()
 
-# MuPDF comes prebuilt: its headers and the library to link.
-#   Windows: third_party/mupdf, filled by tool/fetch_mupdf.ps1
-#   Linux (development and tests): tool/dev_mupdf.sh prints the two values
+# MuPDF comes prebuilt, in third_party/mupdf: its headers and the library to
+# link. tool/fetch_mupdf.ps1 (Windows) and tool/fetch_mupdf.sh (Linux, macOS)
+# fill it; tool/dev_mupdf.sh prints the two values for a PyMuPDF that pip
+# installed.
 set(PALIMPSEST_MUPDF_INCLUDE "" CACHE PATH "Folder that holds mupdf/fitz.h")
-set(PALIMPSEST_MUPDF_LIBRARY "" CACHE FILEPATH "mupdfcpp64.lib, or libmupdf.so")
+set(PALIMPSEST_MUPDF_LIBRARY "" CACHE FILEPATH "mupdfcpp64.lib, libmupdf.so.<version> or libmupdf.dylib")
 if(NOT PALIMPSEST_MUPDF_INCLUDE OR NOT PALIMPSEST_MUPDF_LIBRARY)
-  message(FATAL_ERROR "Set PALIMPSEST_MUPDF_INCLUDE and PALIMPSEST_MUPDF_LIBRARY (see tool/fetch_mupdf.ps1).")
+  message(FATAL_ERROR "Set PALIMPSEST_MUPDF_INCLUDE and PALIMPSEST_MUPDF_LIBRARY (see tool/fetch_mupdf.ps1 and tool/fetch_mupdf.sh).")
 endif()
 
 set(SOURCES
@@ -19,8 +25,13 @@ set(SOURCES
   src/forms.cpp
   src/para.cpp
   src/view.cpp)
+# The assistant connection and the file dialogs are each platform's own.
 if(WIN32)
   list(APPEND SOURCES src/agent_pipe.cpp src/shell_win.cpp)
+elseif(APPLE)
+  list(APPEND SOURCES src/agent_socket.cpp src/shell_mac.mm)
+else()
+  list(APPEND SOURCES src/agent_socket.cpp src/shell_linux.cpp)
 endif()
 
 add_library(palimpsest_native SHARED ${SOURCES})
@@ -44,6 +55,21 @@ if(MSVC)
   # /Zc:preprocessor: the standard preprocessor, which knows __VA_OPT__.
   target_compile_options(palimpsest_native PRIVATE /W4 /utf-8 /EHsc /permissive- /Zc:preprocessor /wd4611 /wd4324)
 else()
-  target_compile_options(palimpsest_native PRIVATE -Wall -Wextra -Wno-unused-parameter -Wno-clobbered)
-  set_property(TARGET palimpsest_native PROPERTY BUILD_RPATH_USE_ORIGIN ON)
+  target_compile_options(palimpsest_native PRIVATE -Wall -Wextra -Wno-unused-parameter)
+  if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
+    target_compile_options(palimpsest_native PRIVATE -Wno-clobbered)
+  endif()
+  find_package(Threads REQUIRED)
+  target_link_libraries(palimpsest_native PRIVATE Threads::Threads)
+  # MuPDF's library sits beside this one, in the app and in the build
+  # folder (tool/build.sh copies it there), and is looked for nowhere else:
+  # no build machine's folder is left in the library.
+  set_property(TARGET palimpsest_native PROPERTY BUILD_WITH_INSTALL_RPATH ON)
+  if(APPLE)
+    target_link_libraries(palimpsest_native PRIVATE "-framework AppKit")
+    set_property(TARGET palimpsest_native PROPERTY INSTALL_RPATH "@loader_path")
+    set_property(TARGET palimpsest_native PROPERTY OBJCXX_STANDARD 20)
+  else()
+    set_property(TARGET palimpsest_native PROPERTY INSTALL_RPATH "$ORIGIN")
+  endif()
 endif()

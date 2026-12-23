@@ -8,7 +8,8 @@ import 'mcp.dart';
 
 const agentUsage =
     'Palimpsest assistant connection (local stdio MCP)\n'
-    'Usage: palimpsest.exe --mcp [--key PAIRING_KEY]\n'
+    'Usage: palimpsest.exe --mcp [--key PAIRING_KEY]   (Windows)\n'
+    '       palimpsest-mcp [--key PAIRING_KEY]         (Linux, macOS)\n'
     'Copy the command from Settings > Assistants in Palimpsest: its pairing key '
     'lets the app recognise this host. It connects to an open Palimpsest window '
     '(palimpsest_windows lists them; palimpsest_connect chooses one by document) and '
@@ -17,8 +18,10 @@ const agentUsage =
 final _pairingKey = RegExp(r'^[A-Za-z0-9_-]{32,128}$');
 
 /// Serves MCP over stdin/stdout for one assistant host and relays every
-/// call to the open Palimpsest window. Runs as `palimpsest.exe --mcp`, without a
-/// window. Returns the process exit code.
+/// call to the open Palimpsest window. Runs without a window: as
+/// `palimpsest.exe --mcp` on Windows, and as the helper `palimpsest-mcp`
+/// (bin/palimpsest_mcp.dart) on Linux and macOS. Returns the process exit
+/// code.
 Future<int> runAgentStdio(List<String> arguments) async {
   var instance = 0;
   String? key;
@@ -44,7 +47,7 @@ Future<int> runAgentStdio(List<String> arguments) async {
             ? int.tryParse(arguments[i]) ?? 0
             : 0;
         if (value <= 0 || value > 0xffffffff) {
-          stderr.writeln('--instance needs a Windows process ID.');
+          stderr.writeln('--instance needs a process ID.');
           return 2;
         }
         instance = value;

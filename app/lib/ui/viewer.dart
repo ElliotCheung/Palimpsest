@@ -2,8 +2,8 @@ import 'dart:math' as math;
 
 import 'package:fluent_ui/fluent_ui.dart';
 import 'package:flutter/gestures.dart';
-import 'package:flutter/services.dart';
 
+import '../host.dart';
 import '../session.dart';
 import '../view_state.dart';
 import 'page_images.dart';
@@ -137,8 +137,7 @@ class _DocViewerState extends State<DocViewer> {
   }
 
   void _signal(PointerSignalEvent event) {
-    if (event is! PointerScrollEvent ||
-        !HardwareKeyboard.instance.isControlPressed) {
+    if (event is! PointerScrollEvent || !commandPressed) {
       return;
     }
     GestureBinding.instance.pointerSignalResolver.register(event, (_) {

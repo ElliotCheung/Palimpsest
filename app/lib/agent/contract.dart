@@ -71,7 +71,7 @@ final agentTools = <Map<String, dynamic>>[
   ),
   _tool(
     'palimpsest_windows',
-    'The open Palimpsest windows of this Windows user, in any Windows session, without connecting: id, open file, installed or development build, Windows session, start time, whether it responds, and which assistant helper holds it (yours or another\'s). Also who you are: this helper\'s process, its Windows session and the host that started it. Use it instead of listing processes; never end Palimpsest processes yourself.',
+    'The open Palimpsest windows of this user on this computer, in any of their sessions, without connecting: id, open file, installed or development build, session, start time, whether it responds, and which assistant helper holds it (yours or another\'s). Also who you are: this helper\'s process, its session and the host that started it. Use it instead of listing processes; never end Palimpsest processes yourself.',
     {},
     readOnly: true,
   ),
@@ -397,7 +397,7 @@ $_rules''';
 }
 
 const agentInstructions =
-    '''Palimpsest is a PDF viewer and editor for Windows. It changes text where it stands: a line is edited in place, in the file's own font where it has the characters, and the rest of the page does not move. You help the person with the PDF open in a Palimpsest window; they stay in control.
+    '''Palimpsest is a PDF viewer and editor for Windows, Linux and macOS. It changes text where it stands: a line is edited in place, in the file's own font where it has the characters, and the rest of the page does not move. You help the person with the PDF open in a Palimpsest window; they stay in control.
 
 Connect with palimpsest_connect. A host the person set up in Palimpsest attaches at once; otherwise they allow or decline you in the app (palimpsest_wait tells you which; never retry a decline). If several Palimpsest windows are open, connect answers choose_window with the list: pass window (an id, or part of the file name) to choose, or ask the person. palimpsest_windows shows the windows, which helper holds each and which helper is yours, so you never need to list or end processes. When Palimpsest restarts or another file opens, a change meant for the previous file is refused, so read again first.
 

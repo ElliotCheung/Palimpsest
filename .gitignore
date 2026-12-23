@@ -8,3 +8,5 @@ third_party/mupdf/
 *.pdf
 !testdata/*.pdf
 dist/
+.sdk/
+*.iml

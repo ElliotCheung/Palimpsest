@@ -1,6 +1,6 @@
 # Palimpsest: design
 
-Palimpsest is a PDF viewer and editor for Windows. It opens any PDF, including
+Palimpsest is a PDF viewer and editor for Windows, Linux and macOS. It opens any PDF, including
 protected ones and forms, and it changes text where it stands in a file that
 LaTeX or Word made, so the rest of the page stays as it was. An assistant can
 read and edit the open file through the window (MCP).
@@ -106,7 +106,10 @@ This is a choice, not a technical limit: it can be relaxed in one place
 The design follows Folio and Imprint: the app is the server. `palimpsest.exe --mcp`
 is a small stdio helper that an MCP client starts; it relays each call over a
 local named pipe to the open window, which checks it again and acts. Nothing
-listens on the network.
+listens on the network. On Linux and macOS the helper is a program of its own
+beside the app (`palimpsest-mcp`, taking the same arguments), because there a
+program with a window cannot also run without one, and the pipe is a socket in
+a folder only this user can open.
 
 ```
 Claude Code ──stdio──► palimpsest.exe --mcp ──named pipe──► Palimpsest window ──► engine
@@ -159,4 +162,4 @@ are read through the same tools.
   but not edited.
 - No new text box, no annotations or highlights, no page reorder or merge, no
   signatures, no OCR for scans (an assistant can read a scan from its picture).
-- Windows only. The engine also builds on Linux, which is where its tests ran.
+- Windows, Linux and macOS (Apple silicon). No phone or web version.

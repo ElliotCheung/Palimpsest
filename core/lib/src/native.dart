@@ -73,6 +73,17 @@ class PalimpsestNative {
     final candidates = <String>[
       ?Platform.environment['PALIMPSEST_NATIVE'],
       p.join(p.dirname(Platform.resolvedExecutable), name),
+      // A built app: lib/ beside the program on Linux, Frameworks beside
+      // MacOS in the bundle on macOS.
+      p.join(p.dirname(Platform.resolvedExecutable), 'lib', name),
+      p.normalize(
+        p.join(
+          p.dirname(Platform.resolvedExecutable),
+          '..',
+          'Frameworks',
+          name,
+        ),
+      ),
     ];
     // Development: walk up from the script and from here to the repo's
     // build folder.
@@ -100,7 +111,7 @@ class PalimpsestNative {
       return _instance = PalimpsestNative._(DynamicLibrary.open(c));
     }
     throw StateError(
-      '$name not found (run tool/build_native.ps1, or set PALIMPSEST_NATIVE). Looked in:\n  ${candidates.join('\n  ')}',
+      '$name not found (run tool/build_native.ps1 on Windows or tool/build.sh elsewhere, or set PALIMPSEST_NATIVE). Looked in:\n  ${candidates.join('\n  ')}',
     );
   }
 
@@ -186,8 +197,9 @@ class PalimpsestNative {
     }
   }
 
-  /// The local assistant connection (native/src/agent_pipe.cpp, Windows
-  /// only). The app calls start, describe, poll, reply and stop, and wait
+  /// The local assistant connection (native/src/agent_pipe.cpp on Windows,
+  /// agent_socket.cpp on Linux and macOS). The app calls start, describe,
+  /// poll, reply and stop, and wait
   /// (which blocks until a request arrives) on an isolate of its own;
   /// `palimpsest.exe --mcp` calls windows, exchange and disconnect. Throws
   /// [StateError] with the transport's message.
@@ -210,7 +222,7 @@ class PalimpsestNative {
     return _namedCall('palimpsest_agent_$call', request);
   }
 
-  /// The Windows file dialog: [kind] open, openMany, save or folder;
+  /// The system's file dialog: [kind] open, openMany, save or folder;
   /// [filters] are (name, pattern) pairs such as ('PDF', '*.pdf'). Blocks
   /// until it closes, so call it off the UI isolate. Empty when cancelled.
   List<String> pick(
