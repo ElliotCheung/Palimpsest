@@ -186,9 +186,15 @@ jobs:
       GH_REPO: ${{ github.repository }}
       RELEASE_TAG: ${{ inputs.release || github.ref_name }}
     steps:
+      - uses: actions/checkout@v7
       - run: |
           tag="$RELEASE_TAG"
-          gh run download "$GITHUB_RUN_ID" --name Palimpsest-setup --dir out
+          gh run download "$GITHUB_RUN_ID" --name Palimpsest-setup --dir "$RUNNER_TEMP/out"
+          # The notes are docs/releases/<tag>.md. The other check may have
+          # made the draft already; then this one only adds its files.
+          notes="docs/releases/$tag.md"
+          [ -f "$notes" ] || { echo "No release notes: $notes" >&2; exit 1; }
           gh release view "$tag" > /dev/null 2>&1 ||
-            gh release create "$tag" --draft --target "$GITHUB_SHA" --title "Palimpsest ${tag#v}" --notes 'Notes to come.'
-          gh release upload "$tag" out/* --clobber
+            gh release create "$tag" --draft --target "$GITHUB_SHA" --title "Palimpsest ${tag#v}" --notes-file "$notes" ||
+            gh release view "$tag" > /dev/null
+          gh release upload "$tag" "$RUNNER_TEMP"/out/* --clobber

@@ -63,6 +63,15 @@ a failed run's log before starting another. The Windows one also builds the
 installer (`installer/palimpsest.iss`, `tool/installer.ps1`), installs it,
 installs over it and uninstalls it.
 
+## Releasing
+
+A release is a `v*` tag on main. Write its notes as `docs/releases/<tag>.md`
+first and set the version in `app/pubspec.yaml`, `core/pubspec.yaml` and
+`app/lib/agent/mcp.dart`. The tag's builds put the installer and the packages
+on a **draft** release with those notes; a person reads it and publishes it.
+The commit that gets the tag must not say `[skip ci]`, or the tag starts no
+build.
+
 ## Three systems
 
 What differs between Windows, Linux and macOS is kept in few places:
