@@ -1,9 +1,8 @@
 name: Windows build and tests
 
-# Windows minutes are most of what this account spends on Actions, so a push to
-# a working branch does not start a run. main, a v* tag and a pull request do.
-# Check any other branch on demand: Actions > Windows build and tests > Run
-# workflow, with that branch chosen.
+# A push to a working branch does not start a run. main, a v* tag and a pull
+# request do. Check any other branch on demand: Actions > Windows build and
+# tests > Run workflow, with that branch chosen.
 on:
   push:
     branches: [main]
