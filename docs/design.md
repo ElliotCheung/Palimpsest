@@ -22,8 +22,8 @@ native/   palimpsest_native.dll: the engine, C++ on MuPDF     JSON in, JSON out
   so the window, the tests and an assistant all go through the same code.
 - **MuPDF 1.28.7** does the parsing, drawing, encryption and saving. It comes
   prebuilt from the PyMuPDF 2.3 wheel (`tool/fetch_mupdf.ps1`, pinned by
-  SHA-256), so nothing of MuPDF is compiled here. MuPDF is AGPL: see
-  "Licence" in the README before giving a build to anyone else.
+  SHA-256), so nothing of MuPDF is compiled here. MuPDF is AGPL, and
+  so is Palimpsest (see "Licence" in the README).
 - **Window.** One file per window. Each engine call runs off the UI thread.
 
 ## Reading

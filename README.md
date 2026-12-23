@@ -100,9 +100,15 @@ Not tested yet:
 
 ## Licence
 
-No licence is set for Palimpsest's own code yet. It links MuPDF, which is under
-the GNU AGPL 3.0 (or a commercial licence from Artifex). Using Palimpsest yourself
-is fine. Giving a build to someone else means giving them the source under the
-AGPL too, or buying MuPDF's commercial licence.
+Copyright (C) 2026 Palimpsest contributors.
+
+Palimpsest is free software: you can redistribute it and/or modify it under the
+terms of the GNU Affero General Public License as published by the Free
+Software Foundation, either version 3 of the License, or (at your option) any
+later version. It comes with no warranty. The full text is in
+[LICENSE](LICENSE).
+
+It links MuPDF, which is under the same licence (or a commercial licence from
+Artifex), so a build given to someone else comes with this source.
 
 `third_party/json` is nlohmann/json (MIT).
