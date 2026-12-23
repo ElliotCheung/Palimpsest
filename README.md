@@ -23,17 +23,28 @@ See "What is tested" below. The design is in [docs/design.md](docs/design.md).
   protection kept, removed or set anew.
 - **Edit text**: click into a paragraph and type, as in Word. The paragraph
   sets itself again as you go, justified lines stay justified, and when it
-  needs another line what is under it makes room. A letter the file's subset
-  font lacks comes from the same or a similar font on your computer, and
-  Palimpsest tells you when it did that.
-- **Edit the rest**: remove a line; move, replace or remove a picture; fill a
-  form. Undo and redo for all of it.
+  needs another line what is under it makes room. A paragraph with indices,
+  exponents or a formula in its lines is set again like any other, and the
+  columns of a page are read apart. A letter the file's subset font lacks
+  comes from the same or a similar font on your computer, and Palimpsest
+  tells you when it did that.
+- **Fonts**: while you type, the bar under the page sets what is selected (or
+  the whole paragraph) in another font family of your computer, another size,
+  bold or italic.
+- **Add**: new text where you click (drag to give it a width), a picture, or
+  your signature, drawn with the mouse or a pen or taken from a picture of it.
+  A signature goes on the page as a picture; it is not a digital certificate.
+- **Move**: with the Move tool a click picks a paragraph or a picture up and a
+  drag takes it elsewhere; the arrow keys move it a point at a time, and a
+  picture is sized by its corners.
+- **Edit the rest**: remove a line or a paragraph; replace or remove a
+  picture; fill a form. Undo and redo for all of it.
 - **Assistants**: Palimpsest serves 12 tools over MCP (`palimpsest.exe --mcp`
   on Windows, the helper `palimpsest-mcp` beside the app elsewhere). Changes arrive
   as suggestions you accept or dismiss, and an assistant can only save a copy.
 
-Not in it: making PDFs from other formats, new text boxes, annotations, page
-reorder or merge, signatures, OCR.
+Not in it: making PDFs from other formats, annotations, page reorder or
+merge, signing with a certificate, OCR.
 
 ## Build
 
@@ -157,14 +168,18 @@ on Linux and macOS.
 By the checks on GitHub, on Windows (x64), Linux (x64) and macOS (Apple
 silicon), against the sample files in `testdata/` (pdfLaTeX, XeLaTeX with
 Chinese, LibreOffice Writer, a form, AES-256 and RC4 protection, an outline
-with links and a picture):
+with links and a picture, two columns, a font with an incomplete list of
+widths):
 
 - the engine through `core/test` (open, locked and restricted files, text
-  edits and their layout, fonts, pictures, forms, undo, save and protection);
+  edits and their layout, paragraphs with formulas, two columns, letter
+  widths, fonts and sizes, new text, pictures and their size, forms, undo,
+  save and protection);
 - the window through `app/test` (open, password, find, select and copy, type
-  into a paragraph on the page, a paragraph that grows, move and remove a
-  picture, fill a form, save, close with changes, accept and dismiss an
-  assistant's suggestions);
+  into a paragraph on the page, a paragraph that grows, set words in another
+  size, add text, a picture and a signature, move a paragraph, move, size and
+  remove a picture, fill a form, save, close with changes, accept and dismiss
+  an assistant's suggestions);
 - the assistant link through `app/test/agent*` (permission, every tool, the MCP
   protocol itself), and on Linux and macOS the socket itself
   (`core/test/agent_socket_test.dart`);

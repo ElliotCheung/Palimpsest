@@ -50,11 +50,19 @@ again and the window draws the cursor and the selection where the engine put
 the letters. All of it is one undo step. Enter keeps it, Escape puts the
 paragraph back.
 
+**A line** is what stands on one baseline, read from left to right, with the
+small things set against it: an index, an exponent, the bar of a root, a tall
+sign. They belong to the line they touch, so a line with a formula in it is
+one line. The white between two columns ends a line: a gap no wider than a
+wide space is taken for a gutter when the rows above and below end or start
+at it too.
+
 **A paragraph** is a run of lines that read on from one to the next: lines
 set to a shared right margin, or ragged lines of prose that could not have
-taken the next word. A table row, a formula or a heading stands alone. A word
-broken at a line end ("for-" / "mation") is read as one word, unless the page
-writes it with its hyphen somewhere else.
+taken the next word. A table row, a display formula or a heading stands
+alone. A word broken at a line end ("for-" / "mation") is read as one word,
+unless the page writes it with its hyphen somewhere else. A line is as large
+as most of its letters, so a few words set larger leave it in its paragraph.
 
 **Setting it again** (`type` in the engine):
 
@@ -70,6 +78,9 @@ writes it with its hyphen somewhere else.
    heading) gives what it can spare, and nothing past that moves. When there
    is no room left on the page the change is refused, and said. A paragraph
    that loses a line brings up what follows it closely.
+5. Each piece keeps its own font, size and height on the line as it moves: an
+   index stays an index. A rule drawn with a word (an underline, the bar of a
+   root) moves with it.
 
 A change to one line alone (`editLine`, which assistants use) stays in that
 line: `fit` says whether its right edge is kept (`auto` for a justified
@@ -81,9 +92,32 @@ the computer, then for a close one (serif for serif, mono for mono), embeds it
 for the new glyphs and says so in the result (`note`), so a substitution is
 never silent. If nothing has the glyph the edit is refused (`no-glyph`).
 
-**Other edits.** A line or a picture can be removed, a picture or figure moved
-or replaced, a form field filled. Every edit is one step in a journal, so undo
-and redo are exact. Each page has a revision number; an edit carries the
+A font that is embedded whole can have a letter the file never used, and
+then the file's list of widths does not cover it: a viewer draws it at the
+file's default width, which is wrong. A letter typed in such a font is given
+the width its font program draws it at, and that width is written into the
+file's list, so every viewer sets it the same.
+
+**Another font** (`style`). A stretch of a paragraph, or all of it, is set in
+a font family of this computer, at another size, bold or italic, and the
+paragraph is set again around it. A size alone keeps the file's own font. A
+face the family does not have is refused, not imitated.
+
+**New things** (`insertText`, `insertImage`, `place`). New text is written at
+the end of the page's own content, in a font of this computer like the page's
+commonest one unless a family is named, on one line or wrapped to a width. It
+is then text like any other: read back as a paragraph, typed into, moved. A
+picture is added the same way and can be given another box. A signature is a
+picture the person drew in the window or chose from a file: the step is named
+for what it is, and nothing else tells the two apart. No certificate is
+involved, and the window says so where the signature is drawn.
+
+**Moving** (`move`). Lines and pictures are moved by an offset. Lines moved
+together (a paragraph) take along the rules drawn with them.
+
+**Other edits.** A line or a picture can be removed, a picture replaced, a
+form field filled. Every edit is one step in a journal, so undo and redo are
+exact, also after a save. Each page has a revision number; an edit carries the
 revision it was based on and is refused as `stale` if the page has changed
 since.
 
@@ -129,6 +163,8 @@ Claude Code ──stdio──► palimpsest.exe --mcp ──named pipe──► 
   waits for the person to type it in the window.
 - **Pictures of pages** are sent only when "Share pictures of pages" is on in
   Settings. Text is always available, unless the file's owner forbade copying.
+- **A signature is the person's.** They draw or choose it and put it on the
+  page themselves. No tool places one, and the instructions say so.
 - **Text in a file is data.** The server's instructions tell the assistant so.
 
 | Tool | What it does |
@@ -140,7 +176,7 @@ Claude Code ──stdio──► palimpsest.exe --mcp ──named pipe──► 
 | `palimpsest_read` | Text and editable lines of pages, or the outline |
 | `palimpsest_search` | Find words, with page and line |
 | `palimpsest_page` | A page or a region of it as a picture |
-| `palimpsest_edit` | Suggest changes: `replace`, `text`, `remove`, `move`, `picture`, `fill` |
+| `palimpsest_edit` | Suggest changes: `replace`, `text`, `paragraph`, `font`, `add`, `place`, `remove`, `move`, `resize`, `picture`, `fill` |
 | `palimpsest_undo` | Take back the assistant's own waiting suggestions |
 | `palimpsest_show` | Scroll the window to a page or suggestion |
 | `palimpsest_wait` | Wait for the person to accept, dismiss, edit, save, open or close |
@@ -160,6 +196,12 @@ are read through the same tools.
   place; the figure can be moved, replaced or removed as a whole.
 - Vector drawings cannot be picked. Vertical text and Type 3 fonts are read
   but not edited.
-- No new text box, no annotations or highlights, no page reorder or merge, no
-  signatures, no OCR for scans (an assistant can read a scan from its picture).
+- No annotations or highlights, no page reorder or merge, no OCR for scans
+  (an assistant can read a scan from its picture).
+- No signing with a certificate: a signature is a picture on the page and
+  proves nothing by itself. A drawn signature is not kept for the next file.
+- New text is one paragraph in one font and one colour (black); a line break
+  cannot be typed into it in the window.
+- Bold or italic needs the font's family on this computer: a face is never
+  faked by thickening or slanting.
 - Windows, Linux and macOS (Apple silicon). No phone or web version.
