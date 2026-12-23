@@ -7,3 +7,4 @@ third_party/mupdf/
 # Documents never belong in the repository; the made-up samples do.
 *.pdf
 !testdata/*.pdf
+dist/

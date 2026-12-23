@@ -54,9 +54,10 @@ cmake -S native -B build/native $(tool/dev_mupdf.sh .venv/bin/python) -DCMAKE_BU
 Format with `dart format lib test` before a commit; the Windows check fails on
 unformatted code.
 
-GitHub Actions minutes are short on this account. The Windows check runs on
-main, v* tags, pull requests and by hand only; do not add a trigger for
-working branches, and read a failed run's log before starting another.
+The Windows check runs on main, v* tags, pull requests and by hand only; do
+not add a trigger for working branches, and read a failed run's log before
+starting another. It also builds the installer (`installer/palimpsest.iss`,
+`tool/installer.ps1`), installs it, installs over it and uninstalls it.
 
 ## Interface: paper_clay first
 

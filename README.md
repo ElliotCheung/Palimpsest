@@ -45,6 +45,54 @@ Needs Visual Studio 2022 or newer with the C++ workload, and PowerShell 7.
 
 The app is then `app/build/windows/x64/runner/Release/palimpsest.exe`.
 
+## Installing
+
+`Palimpsest-<version>-setup.exe` copies Palimpsest into your own Programs
+folder (`%LOCALAPPDATA%\Programs\Palimpsest`), adds **Palimpsest** to the
+Start menu, and lists it under *Installed apps* so it can be uninstalled from
+there. It asks for no administrator rights, because Palimpsest needs none. Two
+boxes are offered, unticked: a desktop shortcut, and listing Palimpsest under
+*Open with* for PDF files (your default PDF app stays what it is).
+
+Its main use is updating. Installing a newer version over an older one
+replaces every file. An open Palimpsest window has to be closed first, and
+setup asks for that. The unseen `palimpsest.exe --mcp` copies that carry an
+assistant's requests have no window to close, so setup ends those itself;
+reconnect the assistant afterwards (in Claude Code, `/mcp`) and its host
+starts a new one.
+
+What it does not do: it installs no driver and no service, starts nothing
+with Windows, and reads or writes no PDF. Settings and the assistants you set
+up live in `%LOCALAPPDATA%\Palimpsest` and stay when Palimpsest is
+uninstalled. A copy that was unzipped or built somewhere else is not touched.
+
+Build it, with [Inno Setup 6](https://jrsoftware.org/isinfo.php) installed:
+
+```powershell
+pwsh -File tool/build.ps1 -Installer     # build, test, then dist\setup\Palimpsest-<version>-setup.exe
+pwsh -File tool/installer.ps1            # only the setup, from the built app
+pwsh -File tool/installer.ps1 -Install   # and update the installed copy, silently
+pwsh -File tool/installer_test.ps1       # try it as "Palimpsest (test)", beside the installed one
+```
+
+`tool/installer.ps1` takes `-Version`, `-Source`, `-OutputDir` and `-Iscc`,
+and prints the setup's path and SHA-256. Run silently, setup stops with a
+message, and changes nothing, while a Palimpsest window is open.
+
+The built app carries the Visual C++ runtime files it needs beside
+`palimpsest.exe` (`tool/bundle_runtime.ps1`), because MuPDF comes prebuilt
+against the shared runtime; a PC without Visual Studio can run it.
+
+The installer is **not code-signed**. Windows will most likely show
+"Windows protected your PC" when it is opened; *More info* and then *Run
+anyway* continue. The build log prints the installer's SHA-256 for anyone who
+wants to compare.
+
+Every build on GitHub installs it on the build machine, starts the installed
+copy, installs over it while an unseen helper runs, and uninstalls it, and
+fails if anything is left behind. **None of this has run yet**: see "What is
+tested".
+
 ## Connect an assistant
 
 Settings > Assistant shows the command with your own path and key. It has this

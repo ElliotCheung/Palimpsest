@@ -1,10 +1,15 @@
 #Requires -Version 7.0
 # Builds palimpsest_native.dll; checks and tests the binding (core) and the app;
-# then builds the app to app/build/windows/x64/runner/Release/palimpsest.exe.
+# then builds the app to app/build/windows/x64/runner/Release/palimpsest.exe,
+# with the Visual C++ runtime it needs beside it (tool/bundle_runtime.ps1).
+# With -Installer it then builds the setup,
+# dist/setup/Palimpsest-<version>-setup.exe (tool/installer.ps1; it needs
+# Inno Setup 6).
 param(
     [string]$Flutter = (Join-Path $env:LOCALAPPDATA 'MusicTagReviewDev/flutter/bin/flutter.bat'),
     [switch]$SkipTests,
-    [switch]$SkipApp
+    [switch]$SkipApp,
+    [switch]$Installer
 )
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
@@ -43,7 +48,10 @@ try {
     Pop-Location
 }
 
-if ($SkipApp) { return }
+if ($SkipApp) {
+    if ($Installer) { throw '-Installer needs the app: leave out -SkipApp.' }
+    return
+}
 Push-Location (Join-Path $root 'app')
 try {
     Invoke-Step 'pub get (app)' { & $Flutter pub get }
@@ -53,7 +61,10 @@ try {
     Invoke-Step 'flutter analyze (app)' { & $Flutter analyze --fatal-infos }
     if (!$SkipTests) { Invoke-Step 'App tests' { & $Flutter test } }
     Invoke-Step 'Windows build' { & $Flutter build windows --release }
-    Write-Host "Built $root\app\build\windows\x64\runner\Release\palimpsest.exe"
 } finally {
     Pop-Location
 }
+& (Join-Path $PSScriptRoot 'bundle_runtime.ps1')
+Write-Host "Built $root\app\build\windows\x64\runner\Release\palimpsest.exe"
+
+if ($Installer) { & (Join-Path $PSScriptRoot 'installer.ps1') }

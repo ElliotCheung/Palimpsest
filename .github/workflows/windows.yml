@@ -72,6 +72,81 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Dependency resolution changed a lockfile.' }
           git diff --check
           if ($LASTEXITCODE -ne 0) { throw 'Whitespace check failed.' }
+      - name: Build the installer
+        run: |
+          ./tool/installer.ps1 | Tee-Object -Variable built
+          $setup = ($built | Select-String '^Setup: (.+)$').Matches[0].Groups[1].Value
+          $version = (Select-String -Path app/pubspec.yaml -Pattern '^version:\s*([0-9]+\.[0-9]+\.[0-9]+)').Matches[0].Groups[1].Value
+          "PALIMPSEST_SETUP=$setup" >> $env:GITHUB_ENV
+          "PALIMPSEST_VERSION=$version" >> $env:GITHUB_ENV
+      - name: Install, update over a running helper and uninstall (as "Palimpsest (test)")
+        run: ./tool/installer_test.ps1
+      - name: Install, start and uninstall with the installer
+        run: |
+          function Need($path) { if (-not (Test-Path -LiteralPath $path)) { throw "Missing after install: $path" } }
+          function Gone($path) { if (Test-Path -LiteralPath $path) { throw "Still there after uninstall: $path" } }
+          $app = Join-Path $env:LOCALAPPDATA 'Programs\Palimpsest'
+          $menu = Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs\Palimpsest'
+          $link = Join-Path $menu 'Palimpsest.lnk'
+          $desktop = Join-Path ([Environment]::GetFolderPath('Desktop')) 'Palimpsest.lnk'
+          $key = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\{6E0B6C0B-5B0E-4B55-9B6C-2D1F6B0C7A41}_is1'
+          $progId = 'HKCU:\Software\Classes\Palimpsest.Document'
+          $silent = '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART'
+          if (Test-Path $app) { throw "$app exists before the install." }
+
+          # A plain install: no administrator, no optional box by itself.
+          $log = Join-Path $env:RUNNER_TEMP 'palimpsest-setup.log'
+          $run = Start-Process $env:PALIMPSEST_SETUP -ArgumentList ($silent + "/LOG=`"$log`"") -Wait -PassThru
+          if ($run.ExitCode -ne 0) { Get-Content $log -Tail 40; throw "Setup ended with code $($run.ExitCode)." }
+          foreach ($file in 'palimpsest.exe', 'palimpsest_native.dll', 'mupdfcpp64.dll', 'flutter_windows.dll', 'data\app.so', 'data\icudtl.dat', 'data\flutter_assets', 'README.md', 'LICENSE.txt', 'unins000.exe') {
+            Need (Join-Path $app $file)
+          }
+          Need $link
+          Gone $desktop
+          Gone $progId
+          $entry = Get-ItemProperty $key
+          if ($entry.DisplayVersion -ne $env:PALIMPSEST_VERSION) { throw "Installed apps lists version '$($entry.DisplayVersion)'." }
+
+          # The installed copy starts with a file named on its command line,
+          # and while its window is open setup refuses and changes nothing.
+          $env:PALIMPSEST_SETTINGS = Join-Path $env:RUNNER_TEMP 'palimpsest-settings.json'
+          $sample = (Resolve-Path 'testdata/latex.pdf').Path
+          $window = Start-Process (Join-Path $app 'palimpsest.exe') -ArgumentList "`"$sample`"" -PassThru
+          Start-Sleep -Seconds 10
+          if ($window.HasExited) { throw "The installed palimpsest.exe closed by itself with code $($window.ExitCode)." }
+          $run = Start-Process $env:PALIMPSEST_SETUP -ArgumentList $silent -Wait -PassThru
+          if ($run.ExitCode -eq 0) { throw 'Setup installed over a copy whose window is open.' }
+          if ($window.HasExited) { throw 'Setup closed the open window.' }
+          Stop-Process -Id $window.Id
+          $window.WaitForExit()
+          Write-Output "The installed palimpsest.exe stayed open, and setup waited for it (code $($run.ExitCode))."
+
+          # Installing over it with the boxes ticked adds the desktop
+          # shortcut and the Open with entry.
+          $run = Start-Process $env:PALIMPSEST_SETUP -ArgumentList ($silent + '/TASKS=desktopicon,openwith' + "/LOG=`"$log`"") -Wait -PassThru
+          if ($run.ExitCode -ne 0) { Get-Content $log -Tail 40; throw "Setup over an installed copy ended with code $($run.ExitCode)." }
+          Need $desktop
+          Need (Join-Path $progId 'shell\open\command')
+
+          # Uninstalling takes all of it away again.
+          $run = Start-Process (Join-Path $app 'unins000.exe') -ArgumentList $silent -Wait -PassThru
+          if ($run.ExitCode -ne 0) { throw "Uninstall ended with code $($run.ExitCode)." }
+          for ($i = 0; $i -lt 30 -and (Test-Path $app); $i++) { Start-Sleep -Seconds 1 }
+          Gone $app
+          Gone $link
+          Gone $menu
+          Gone $desktop
+          Gone $key
+          Gone $progId
+          if (Get-Process palimpsest -ErrorAction SilentlyContinue) { throw 'A palimpsest.exe was left running.' }
+          Write-Output 'Installed, started, installed over, and uninstalled cleanly.'
+      - uses: actions/upload-artifact@v7
+        if: success()
+        with:
+          name: Palimpsest-setup
+          path: dist/setup/*.exe
+          if-no-files-found: error
+          retention-days: 30
       - uses: actions/upload-artifact@v7
         if: always()
         with:

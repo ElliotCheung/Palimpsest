@@ -1,0 +1,16 @@
+Palimpsest is a PDF viewer and editor. It opens any PDF, protected ones and forms included, and lets you type on the page of a PDF that LaTeX or Word made while the rest of the page stays as it was. It is an independent project, free software under the GNU AGPL (LICENSE.txt is installed with it).
+
+What this setup does
+
+  - Copies Palimpsest into your own Programs folder and adds it to the Start menu. It asks for no administrator rights.
+  - Adds an uninstaller. Find it under Installed apps in Windows Settings.
+  - If Palimpsest is already there, replaces it with this version. An open window has to be closed first, and setup asks for that. The unseen copies that carry an assistant's requests are closed by setup itself; reconnect the assistant afterwards and it starts a new one.
+  - Only if you tick the box: lists Palimpsest under "Open with" for PDF files. Your default PDF app stays what it is.
+
+What it leaves alone
+
+  - Your PDFs. Setup reads and writes no document.
+  - Your settings and the assistants you set up. They are kept in your own profile and stay there, also when Palimpsest is uninstalled.
+  - Windows itself: no driver, no service, nothing that starts with Windows.
+
+A copy of Palimpsest that was unzipped or built somewhere else is not touched, and can simply be deleted.

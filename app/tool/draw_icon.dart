@@ -13,8 +13,8 @@
 //   flutter test tool/draw_icon.dart
 //
 // It writes windows/runner/resources/app_icon.ico, the mark the sidebar
-// shows (images/mark.png) and, for a look at each size,
-// build/icon/icon_<size>.png.
+// shows (images/mark.png), the setup's picture (../installer/mark.png) and,
+// for a look at each size, build/icon/icon_<size>.png.
 import 'dart:io';
 import 'dart:math' as math;
 import 'dart:typed_data';
@@ -223,6 +223,10 @@ void main() {
     File('images/mark.png')
       ..parent.createSync(recursive: true)
       ..writeAsBytesSync(await _png(96));
+    // The picture in the corner of the setup's pages.
+    File('../installer/mark.png')
+      ..parent.createSync(recursive: true)
+      ..writeAsBytesSync(await _png(160));
     final ico = File('windows/runner/resources/app_icon.ico')
       ..writeAsBytesSync(_ico(images));
     // ignore: avoid_print
