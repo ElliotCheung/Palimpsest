@@ -413,7 +413,13 @@ pdf_document* snapshot(Doc& doc) {
     options.do_encrypt = PDF_ENCRYPT_KEEP;
     data = fz_new_buffer(c, 1 << 16);
     out = fz_new_output_with_buffer(c, data);
-    pdf_write_document(c, doc.pdf, out, &options);
+    // MuPDF counts the open document's changes as settled once it has
+    // written them, and an undo after that leaves them on the page. The
+    // open document was not saved, only copied, so it keeps its count.
+    const int unsettled = doc.pdf->num_incremental_sections;
+    fz_try(c) pdf_write_document(c, doc.pdf, out, &options);
+    fz_always(c) doc.pdf->num_incremental_sections = unsettled;
+    fz_catch(c) fz_rethrow(c);
     fz_close_output(c, out);
     stream = fz_open_buffer(c, data);
     copy = pdf_open_document_with_stream(c, stream);
