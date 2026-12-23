@@ -241,7 +241,9 @@ void shiftBelow(const PageModel& m, const Para& para, float by, Mods& mods) {
   const Line& last = m.lines[para.lines.back()];
   if (std::fabs(last.dir.y) > 0.02f || last.dir.x <= 0 || last.up.y >= 0) return;  // upright pages only
   float xl = 1e9f;
-  for (int li : para.lines) xl = std::min(xl, m.lines[li].origin.x);
+  // Of the column it ends in.
+  for (size_t i = static_cast<size_t>(para.split); i < para.lines.size(); i++)
+    xl = std::min(xl, m.lines[para.lines[i]].origin.x);
   const float xr = para.right;
   const fz_rect lastBox = fz_rect_from_quad(last.quad);
   const float baseline = last.origin.y;
@@ -255,8 +257,25 @@ void shiftBelow(const PageModel& m, const Para& para, float by, Mods& mods) {
     return box.y0 > baseline + 0.15f * last.em && std::min(xr, box.x1) - std::max(xl, box.x0) > 1.0f;
   };
   std::set<int> own(para.lines.begin(), para.lines.end());
+  // A page's number, alone on the lowest line of the page, stays where it
+  // is, whatever its size: it is no part of the text above it.
+  auto blank = [](const Line& line) { return line.text.find_first_not_of(U' ') == std::u32string::npos; };
+  auto folio = [&](size_t index) {
+    const Line& line = m.lines[index];
+    const size_t from = line.text.find_first_not_of(U' '), to = line.text.find_last_not_of(U' ');
+    if (from == std::u32string::npos || to - from + 1 > 6) return false;
+    for (size_t i = from; i <= to; i++) {
+      const char32_t ch = line.text[i];
+      const bool roman = ch == U'i' || ch == U'v' || ch == U'x' || ch == U'l' || ch == U'c' || ch == U'I' ||
+                         ch == U'V' || ch == U'X' || ch == U'L' || ch == U'C';
+      if (!(ch >= U'0' && ch <= U'9') && !roman) return false;
+    }
+    for (size_t i = 0; i < m.lines.size(); i++)
+      if (i != index && !blank(m.lines[i]) && m.lines[i].origin.y > line.origin.y - 0.3f * line.em) return false;
+    return true;
+  };
   for (size_t i = 0; i < m.lines.size(); i++) {
-    if (own.count(static_cast<int>(i))) continue;
+    if (own.count(static_cast<int>(i)) || folio(i)) continue;
     // A line of text is below when its baseline is: the box of a formula's
     // tall signs says little about where it stands.
     const Line& line = m.lines[i];
@@ -300,13 +319,15 @@ void shiftBelow(const PageModel& m, const Para& para, float by, Mods& mods) {
       lowest = std::max(lowest, items[i].bottom + moves[i]);
       if (items[i].kind == 't') moved[static_cast<size_t>(items[i].index)] = 1;
     }
+    // (Small print at the foot of a page can run to several lines too; the
+    // running text is of this paragraph's size, or near it.)
     for (const Line& line : m.lines)
-      if (line.para >= 0 && m.paras[static_cast<size_t>(line.para)].lines.size() >= 2)
+      if (line.para >= 0 && m.paras[static_cast<size_t>(line.para)].lines.size() >= 2 && line.em >= 0.9f * last.em)
         textEnd = std::max(textEnd, fz_rect_from_quad(line.quad).y1);
     if (lowest > textEnd + 0.5f) {
       float under = 1e9f;  // the top of what stands under the text
       for (size_t i = 0; i < m.lines.size(); i++) {
-        if (moved[i] || own.count(static_cast<int>(i))) continue;
+        if (moved[i] || own.count(static_cast<int>(i)) || blank(m.lines[i])) continue;
         const fz_rect box = fz_rect_from_quad(m.lines[i].quad);
         if (box.y0 >= textEnd - 1.0f) under = std::min(under, box.y0);
       }
@@ -566,6 +587,20 @@ json setParagraph(Doc& doc, const json& request, const Restyle* restyle) {
     auto thin = [&](float w) { return w < 0.195f * lineEm; };
     lastGaps.erase(std::remove_if(lastGaps.begin(), lastGaps.end(), thin), lastGaps.end());
     allGaps.erase(std::remove_if(allGaps.begin(), allGaps.end(), thin), allGaps.end());
+    // A line squeezed to take one more word has all its spaces that narrow:
+    // four or more, none clearly wider than the others. Those are spaces.
+    std::map<int, std::pair<int, float>> squeezed;  // line: its gaps, and the widest
+    for (const Piece& piece : pieces)
+      if (!piece.brk && (piece.kind == LineAtom::Gap || piece.kind == LineAtom::XGap)) {
+        auto& entry = squeezed[piece.home];
+        entry.first++;
+        entry.second = std::max(entry.second, piece.w);
+      }
+    auto narrowSpace = [&](const Piece& piece) {
+      const auto found = squeezed.find(piece.home);
+      return found != squeezed.end() && found->second.first >= 4 && piece.w >= 0.8f * found->second.second &&
+             piece.w >= 0.12f * lineEm;
+    };
     for (size_t i = 0; i < pieces.size(); i++) {
       Piece& piece = pieces[i];
       if (piece.brk) continue;
@@ -575,7 +610,8 @@ json setParagraph(Doc& doc, const json& request, const Restyle* restyle) {
         if (rule.first < 0) rule.first = static_cast<int>(i);
         if (room) rule.glues++;
       }
-      if ((piece.kind == LineAtom::Gap || piece.kind == LineAtom::XGap) && thin(piece.w)) piece.tied = true;
+      if ((piece.kind == LineAtom::Gap || piece.kind == LineAtom::XGap) && thin(piece.w) && !narrowSpace(piece))
+        piece.tied = true;
     }
     for (Piece& piece : pieces) {
       const bool room = piece.kind == LineAtom::Gap || piece.kind == LineAtom::XGap || piece.blank;
@@ -1050,7 +1086,30 @@ json setParagraph(Doc& doc, const json& request, const Restyle* restyle) {
             for (auto it = tokens.back().pieces.rbegin(); it != tokens.back().pieces.rend() && !before; ++it)
               if (it->kind == LineAtom::G) before = &*it;
             const bool wasIdeograph = before && !before->text.empty() && isCjk(before->text[0]);
-            if (before && (ideograph || wasIdeograph) && (ideograph != wasIdeograph || ideograph)) {
+            // So it may after the hyphen of a word made of several
+            // ("tens-of-kilometers-long"), between two letters.
+            auto isLetter = [](const std::u32string& t) {
+              return t.size() == 1 && ((t[0] >= U'a' && t[0] <= U'z') || (t[0] >= U'A' && t[0] <= U'Z') ||
+                                       (t[0] >= 0xC0 && t[0] < 0x2000 && t[0] != 0xD7 && t[0] != 0xF7));
+            };
+            bool afterHyphen = false;
+            if (before && before->text == U"-" && isLetter(p.text)) {
+              const Piece* earlier = nullptr;
+              bool seen = false;
+              for (auto it = tokens.back().pieces.rbegin(); it != tokens.back().pieces.rend() && !earlier; ++it) {
+                if (it->kind != LineAtom::G) continue;
+                if (!seen) seen = true;
+                else earlier = &*it;
+              }
+              afterHyphen = earlier && isLetter(earlier->text);
+              // Read again, a hyphen at a line's end is taken for the
+              // break's own unless the word before it has one already. So
+              // only there: "tens-of-" / "kilometers-long".
+              int hyphens = 0;
+              for (const Piece& q : tokens.back().pieces) hyphens += (q.kind == LineAtom::G && q.text == U"-") ? 1 : 0;
+              afterHyphen = afterHyphen && hyphens >= 2;
+            }
+            if (before && (afterHyphen || ((ideograph || wasIdeograph) && (ideograph != wasIdeograph || ideograph)))) {
               open = false;
               Token z;
               z.kind = Token::Zero;
@@ -1083,7 +1142,7 @@ json setParagraph(Doc& doc, const json& request, const Restyle* restyle) {
         if (!para.wraps) return 1e9f;  // it stands alone, and grows at its end
         if (slot < slots) {
           const Line& line = m.lines[para.lines[slot]];
-          return line.flushRight ? line.x1 : para.right - startOf(line);
+          return line.flushRight ? line.x1 : (slot < para.split ? para.right0 : para.right) - startOf(line);
         }
         return para.right - para.left;
       };
@@ -1181,6 +1240,10 @@ json setParagraph(Doc& doc, const json& request, const Restyle* restyle) {
             }
           }
         }
+        // Kept, its spaces stay as they are but for the change. Filled anew
+        // it may end at the same word, and then they are set anew as well:
+        // loose spaces and a longer word would run past the edge.
+        const bool kept = e <= tokens.size();
         if (e > tokens.size()) {
           // Fill the line: as many words as its measure takes.
           size_t best = tokens.size() + 1;
@@ -1201,7 +1264,7 @@ json setParagraph(Doc& doc, const json& request, const Restyle* restyle) {
         plan.slot = slot;
         plan.t0 = t;
         plan.e = e;
-        plan.reset = !(sameStart && slot < slots && e == was);
+        plan.reset = !(kept && sameStart && slot < slots && e == was);
         plan.at = pos;
         for (size_t i = t; i < e; i++) plan.len += tokens[i].chars;
         pos += plan.len;
@@ -1464,7 +1527,7 @@ json setParagraph(Doc& doc, const json& request, const Restyle* restyle) {
       }
       int gone = 0;
       for (const Plan& plan : plans)
-        if (plan.empty && plan.slot < slots) gone++;
+        if (plan.empty && plan.slot < slots && plan.slot >= para.split) gone++;
       // Also clears the runs of a line nothing is left of.
       setPens(m, layout, mods);
       if (mods.empty()) return;

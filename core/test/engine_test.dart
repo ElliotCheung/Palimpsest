@@ -630,15 +630,16 @@ void main() {
   });
 
   group('formulas, columns and widths', () {
-    PageModel read(int doc) => PageModel.fromJson(
-      native.call('model', {'doc': doc, 'page': 0, 'carets': true}),
+    PageModel read(int doc, {int page = 0}) => PageModel.fromJson(
+      native.call('model', {'doc': doc, 'page': page, 'carets': true}),
     );
-    Json type(int doc, PagePara para, String text) => native.call('type', {
-      'doc': doc,
-      'page': 0,
-      'line': para.lines.first,
-      'text': text,
-    });
+    Json type(int doc, PagePara para, String text, {int page = 0}) =>
+        native.call('type', {
+          'doc': doc,
+          'page': page,
+          'line': para.lines.first,
+          'text': text,
+        });
 
     test('an index belongs to the line it is set in', () {
       final info = open('latex.pdf');
@@ -717,6 +718,187 @@ void main() {
         for (final l in after.lines)
           if (!left(l)) (l.text, l.quad.bounds.left, l.quad.bounds.top),
       ], right);
+    });
+
+    test('a squeezed line reads with its spaces and ends at the margin', () {
+      // Its letter spacing is as wide as a space, and a kern takes it back
+      // after every letter but the last of a word.
+      final info = open('journal.pdf');
+      final m = read(info.doc);
+      final line = m.lines.firstWhere((l) => l.text.contains('wheel'));
+      expect(
+        line.text,
+        'those years, and the wheel turned faster on the days after',
+      );
+      expect(line.quad.bounds.right, closeTo(285, 0.3));
+      // And it is one of its paragraph's lines, which is typed in as any.
+      final para = m.paraOf(line)!;
+      expect(para.lines.length, greaterThan(5));
+      final want = para.text.replaceFirst(
+        'turned faster',
+        'turned much faster',
+      );
+      expect(type(info.doc, para, want)['changed'], isTrue);
+      final after = read(info.doc);
+      expect(after.paras.any((p) => p.text == want), isTrue);
+      for (final l in after.lines) {
+        if (l.quad.bounds.left < 290 && l.size == 10) {
+          expect(l.quad.bounds.right, lessThan(285.6), reason: l.text);
+        }
+      }
+    });
+
+    test('a running head over a column does not widen the column', () {
+      final info = open('journal.pdf');
+      final m = read(info.doc);
+      final head = m.lines.firstWhere(
+        (l) => l.text.contains('Mill Society (2026)'),
+      );
+      expect(head.quad.bounds.width, greaterThan(480));
+      final first = m.paras.firstWhere((p) => p.text.startsWith('The river'));
+      expect(first.lines.length, 5);
+      expect(first.text, endsWith('by a clerk with time to spare.'));
+      expect(first.lines, isNot(contains(head.line)));
+    });
+
+    test('a paragraph cut by the foot of a column goes on in the next', () {
+      final info = open('journal.pdf');
+      final m = read(info.doc);
+      final para = m.paras.firstWhere(
+        (p) => p.text.startsWith('What the clerk'),
+      );
+      expect(para.split, 7);
+      expect(para.lines.length, 10);
+      // Each column's part is picked alone when it is moved.
+      expect(para.partOf(para.lines.first), para.lines.sublist(0, 7));
+      expect(para.partOf(para.lines.last), para.lines.sublist(7));
+      expect(para.text, contains('so that a reader who doubts the clerk'));
+      expect(para.text, endsWith('in the end.'));
+      final foot = m.lines[para.lines[para.split - 1]].quad.bounds;
+      final headOfNext = m.lines[para.lines[para.split]].quad.bounds;
+      expect(foot.right, closeTo(285, 0.3));
+      expect(headOfNext.left, closeTo(310, 0.3));
+      expect(headOfNext.top, lessThan(foot.top));
+      // The one after it in the right column is its own.
+      final next = m.paras.firstWhere(
+        (p) => p.text.startsWith('The green book'),
+      );
+      expect(next.split, 0);
+      final nextTop = m.lines[next.lines.first].quad.bounds.top;
+
+      // Words added in the left column push others over into the right one,
+      // and what stands under the paragraph there moves down.
+      const more =
+          ' The clerk wrote to the miller, who did not answer for a month.';
+      final cut = para.text.indexOf(' The level');
+      final want =
+          para.text.substring(0, cut) + more + para.text.substring(cut);
+      final r = type(info.doc, para, want);
+      expect(r['changed'], isTrue);
+      expect(r['grew'], 1);
+      final after = read(info.doc);
+      final now = after.paras.firstWhere(
+        (p) => p.text.startsWith('What the clerk'),
+      );
+      expect(now.text, want);
+      expect(now.split, 7);
+      expect(now.lines.length, 11);
+      for (final (k, li) in now.lines.indexed) {
+        final box = after.lines[li].quad.bounds;
+        if (k < now.split) {
+          expect(box.right, lessThan(285.6), reason: after.lines[li].text);
+        } else {
+          expect(box.left, closeTo(310, 0.3), reason: after.lines[li].text);
+          expect(box.right, lessThan(545.6), reason: after.lines[li].text);
+        }
+      }
+      // The left column is still full to its foot.
+      expect(
+        after.lines[now.lines[now.split - 1]].quad.bounds.top,
+        closeTo(foot.top, 0.1),
+      );
+      final moved = after.paras.firstWhere(
+        (p) => p.text.startsWith('The green book'),
+      );
+      expect(
+        after.lines[moved.lines.first].quad.bounds.top,
+        closeTo(nextTop + 12, 0.1),
+      );
+      // The first paragraph, the head and the small print stand as they stood.
+      for (final text in [
+        'The river that runs past the mill was measured',
+        '12',
+      ]) {
+        final was = m.lines.firstWhere((l) => l.text == text).quad.bounds;
+        final isNow = after.lines.firstWhere((l) => l.text == text).quad.bounds;
+        expect(isNow.top, closeTo(was.top, 0.01));
+      }
+
+      // Taken out again, the words come back and the column closes up.
+      expect(type(info.doc, now, para.text)['changed'], isTrue);
+      final back = read(info.doc);
+      final again = back.paras.firstWhere(
+        (p) => p.text.startsWith('What the clerk'),
+      );
+      expect(again.text, para.text);
+      expect(again.lines.length, 10);
+      final closed = back.paras.firstWhere(
+        (p) => p.text.startsWith('The green book'),
+      );
+      expect(
+        back.lines[closed.lines.first].quad.bounds.top,
+        closeTo(nextTop, 0.1),
+      );
+    });
+
+    test('lines twice their size apart are one paragraph', () {
+      final info = open('journal.pdf');
+      final m = read(info.doc, page: 1);
+      final para = m.paras.firstWhere(
+        (p) => p.text.startsWith('I thank the people'),
+      );
+      expect(para.lines.length, 3);
+      expect(para.text, endsWith('told me where to look.'));
+      final second = m.paras.firstWhere(
+        (p) => p.text.startsWith('The town hall'),
+      );
+      expect(second.lines.length, 3);
+      final secondTop = m.lines[second.lines.first].quad.bounds.top;
+      // The title over them and the empty line are no part of it.
+      expect(m.paras.firstWhere((p) => p.text == 'Thanks').lines.length, 1);
+
+      const more =
+          ' The miller lent me his own chair, which I still have and mean to give back.';
+      final want = para.text + more;
+      final r = type(info.doc, para, want, page: 1);
+      expect(r['changed'], isTrue);
+      expect(r['grew'], 1);
+      final after = read(info.doc, page: 1);
+      final now = after.paras.firstWhere(
+        (p) => p.text.startsWith('I thank the people'),
+      );
+      expect(now.text, want);
+      expect(now.lines.length, 4);
+      // The new line is as far under the last as the others are apart.
+      final tops = [
+        for (final li in now.lines) after.lines[li].quad.bounds.top,
+      ];
+      for (var i = 1; i < tops.length; i++) {
+        expect(tops[i] - tops[i - 1], closeTo(24, 0.1));
+      }
+      final moved = after.paras.firstWhere(
+        (p) => p.text.startsWith('The town hall'),
+      );
+      expect(
+        after.lines[moved.lines.first].quad.bounds.top,
+        closeTo(secondTop + 24, 0.1),
+      );
+      // The page's number stays at the foot.
+      final folio = after.lines.firstWhere((l) => l.text == 'v').quad.bounds;
+      expect(
+        folio.top,
+        closeTo(m.lines.firstWhere((l) => l.text == 'v').quad.bounds.top, 0.01),
+      );
     });
 
     test(

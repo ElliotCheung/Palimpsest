@@ -251,12 +251,18 @@ class PagePara {
 
   /// False when a change stays inside its line (a table row, a formula).
   final bool wraps;
+
+  /// For a paragraph cut by the foot of a column, which goes on at the head
+  /// of the next one: how many of [lines] stand in the column it starts in.
+  /// 0 for a paragraph that stands in one place.
+  final int split;
   const PagePara({
     required this.lines,
     required this.text,
     required this.at,
     required this.len,
     required this.wraps,
+    this.split = 0,
   });
   factory PagePara.fromJson(Json j) => PagePara(
     lines: (j['lines'] as List).cast<int>(),
@@ -264,7 +270,18 @@ class PagePara {
     at: (j['at'] as List).cast<int>(),
     len: (j['len'] as List).cast<int>(),
     wraps: j['wraps'] != false,
+    split: j['split'] as int? ?? 0,
   );
+
+  /// The lines that stand together with [line]: all of them, or those of
+  /// its column when the paragraph is in two.
+  List<int> partOf(int line) {
+    if (split <= 0 || split >= lines.length) return lines;
+    final at = lines.indexOf(line);
+    return at >= 0 && at < split
+        ? lines.sublist(0, split)
+        : lines.sublist(split);
+  }
 
   /// Which of its lines the place [offset] of [text] is on (counted from 0),
   /// and how many characters into that line.

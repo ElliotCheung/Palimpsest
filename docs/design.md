@@ -57,12 +57,42 @@ one line. The white between two columns ends a line: a gap no wider than a
 wide space is taken for a gutter when the rows above and below end or start
 at it too.
 
+Some typesetters squeeze a line with a letter spacing as wide as a space and
+take it back with a kern after every letter but the last of a word. Read as
+written, such a line has no spaces and runs past its margin. The spacing is
+moved into the kerns when the line is read (the letters stay where they
+are), and a rewrite of the line sets the letter spacing to nothing and back.
+In such a line a space may be a seventh of an em: when four or more of a
+line's spaces are that narrow and none is clearly wider, they are spaces and
+a line may end there, where elsewhere room that narrow is taken for the
+inside of something (the dots of an ellipsis).
+
 **A paragraph** is a run of lines that read on from one to the next: lines
 set to a shared right margin, or ragged lines of prose that could not have
 taken the next word. A table row, a display formula or a heading stands
 alone. A word broken at a line end ("for-" / "mation") is read as one word,
-unless the page writes it with its hyphen somewhere else. A line is as large
+unless the page writes it with its hyphen somewhere else, or the word before
+the hyphen has one already ("signal-to-" / "noise"). A line is as large
 as most of its letters, so a few words set larger leave it in its paragraph.
+
+Lines up to three times their size apart (double spacing) are one paragraph
+when the lines around them keep the same distance; one pair alone is a
+heading over its text. A column's edges are those of the lines of one size
+that follow each other: a running head over a column, smaller and as wide as
+the page, says nothing of how wide the column is. In a list set with first
+lines out and the rest in (references), a line set out starts the next item.
+A line of prose has words: the pieces of a formula, one over the other and
+by chance as wide as each other, are not read on.
+
+**A paragraph cut by the foot of a column** goes on at the head of the next:
+its last line there is full, no running text of its size stands under it,
+and the column to its right starts with a line that is not set in. (On a
+page that does not set its paragraphs in, a full stop at the foot ends the
+paragraph.) The two parts are one paragraph: a change in the first pushes
+words over into the second or brings them back, each line keeps to its own
+column's edges, and a new line goes under the last one, in the second
+column. `split` in a page's paragraphs says how many lines stand in the
+first. The move tool takes one column's part at a time.
 
 **Setting it again** (`type` in the engine):
 
@@ -72,12 +102,17 @@ as most of its letters, so a few words set larger leave it in its paragraph.
    line until one ends where it did. Lines the change does not reach are not
    written again: every other byte of the page stays.
 3. Lines of a justified paragraph are set to the margin again; its last line
-   and ragged text are left as they fall. No word is hyphenated anew.
+   and ragged text are left as they fall. No word is hyphenated anew, but a
+   line may end after a hyphen of a word that has two or more
+   ("tens-of-" / "kilometers-long"). A line filled anew has its spaces set
+   anew, also when it ends at the word it ended at before.
 4. When the paragraph needs another line, what stands under it in its column
    makes room: the white between things (before a formula, a table, a
    heading) gives what it can spare, and nothing past that moves. When there
-   is no room left on the page the change is refused, and said. A paragraph
-   that loses a line brings up what follows it closely.
+   is no room left on the page the change is refused, and said: the small
+   print at a page's foot and its number, alone on the lowest line, stay
+   where they are. A paragraph that loses a line brings up what follows it
+   closely.
 5. Each piece keeps its own font, size and height on the line as it moves: an
    index stays an index. A rule drawn with a word (an underline, the bar of a
    root) moves with it.
@@ -188,8 +223,10 @@ are read through the same tools.
 
 ## Not built
 
-- Text never runs on to the next page, and a paragraph does not split across
-  two columns or pages.
+- Text never runs on to the next page: a paragraph at the foot of a full page
+  takes no more lines, and one that goes on overleaf is two paragraphs. A
+  paragraph is read across two columns of one page, not across three, and
+  not past a figure or a table that stands in the second column's head.
 - A moved word keeps its font, but not a colour of its own.
 
 - Text inside a form XObject (a figure pasted as one object) is not editable in

@@ -141,6 +141,11 @@ struct Run {
   std::vector<Atom> atoms;
   float width = 0;  // text space
   int glyphs = 0;
+  // Letter spacing the file took back with a kern after nearly every letter
+  // (word spaces made of what is left). The atoms carry it as kerns, and
+  // charSpace is 0; a rewrite of the run sets Tc to 0 and back to this.
+  float folded = 0;
+  float tail = 0;   // what the pen moves on by after the last letter; `width` is without it
 
   // On the page, in MuPDF's page space (points, y down).
   fz_point origin{0, 0}, dir{1, 0}, up{0, -1};
@@ -206,6 +211,11 @@ struct Para {
   float leading = 0;          // baseline to baseline
   bool justified = false;
   bool wraps = true;          // false: each change stays in its line
+  // A paragraph that goes on in the next column: its first `split` lines
+  // stand in the one it starts in, whose right edge is `right0`; `right`,
+  // `left` and the room under it are those of the column it ends in.
+  int split = 0;
+  float right0 = 0;
 };
 
 struct Block {

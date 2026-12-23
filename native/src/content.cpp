@@ -125,6 +125,55 @@ void decodeKern(const TextState& ts, float number, Run& run) {
   run.atoms.push_back(std::move(atom));
 }
 
+// Some typesetters make a tight line with a large letter spacing and take it
+// back with a kern after each letter; the letters where they take nothing back
+// end a word. Read as written, such a line has no spaces and every letter is
+// a fifth of an em wider than it is. So the spacing is moved into the kerns:
+// the same positions, with the white where it really is.
+void foldSpacing(const TextState& ts, Run& run) {
+  if (!ts.font || ts.font->vertical || ts.size <= 0) return;
+  const float tc = ts.charSpace * ts.scale;
+  if (tc < 0.08f * ts.size * ts.scale) return;
+  int glyphs = 0, undone = 0, exact = 0;
+  for (size_t i = 0; i < run.atoms.size(); i++) {
+    if (run.atoms[i].kind != Atom::Glyph) continue;
+    glyphs++;
+    if (i + 1 < run.atoms.size() && run.atoms[i + 1].kind == Atom::Kern) {
+      if (run.atoms[i + 1].adv < -0.5f * tc) undone++;
+      if (std::fabs(run.atoms[i + 1].adv + tc) < 0.15f * tc) exact++;
+    }
+  }
+  // Else the letters are set apart on purpose. (A short piece of such a line
+  // may have one kern only, and that one takes the spacing back to a hair.)
+  if (glyphs < 2 || (undone * 2 < glyphs && exact == 0)) return;
+  std::vector<Atom> atoms;
+  atoms.reserve(run.atoms.size() + glyphs);
+  for (size_t i = 0; i < run.atoms.size(); i++) {
+    Atom atom = std::move(run.atoms[i]);
+    if (atom.kind != Atom::Glyph) {
+      atoms.push_back(std::move(atom));
+      continue;
+    }
+    atom.adv -= tc;
+    atoms.push_back(std::move(atom));
+    if (i + 1 == run.atoms.size()) {
+      // After the last letter it is no part of the text: the pen moves on by
+      // it, and that is all.
+      run.tail = tc;
+      run.width -= tc;
+      break;
+    }
+    Atom white;
+    white.kind = Atom::Kern;
+    white.adv = tc;
+    if (run.atoms[i + 1].kind == Atom::Kern) white.adv += run.atoms[++i].adv;
+    atoms.push_back(std::move(white));
+  }
+  run.atoms = std::move(atoms);
+  run.folded = ts.charSpace;
+  run.charSpace = 0;
+}
+
 void emitKern(fz_context* c, pdf_processor* p, Doc* doc, float number) {
   if (std::fabs(number) < 1e-4f || !p->chain || !p->chain->op_TJ) return;
   pdf_obj* array = pdf_new_array(c, doc->pdf, 1);
@@ -226,9 +275,11 @@ void showText(fz_context* c, pdf_processor* p, char kind, pdf_obj* array, const 
     decodeString(ts, reinterpret_cast<const unsigned char*>(str), len, run);
   }
 
+  foldSpacing(ts, run);
+
   const bool vertical = ts.font && ts.font->vertical;
   const fz_matrix after =
-      vertical ? fz_pre_translate(w->tm, 0, run.width) : fz_pre_translate(w->tm, run.width, 0);
+      vertical ? fz_pre_translate(w->tm, 0, run.width) : fz_pre_translate(w->tm, run.width + run.tail, 0);
 
   if (w->mods) {
     const auto found = w->mods->shows.find(run.op);
@@ -252,10 +303,13 @@ void showText(fz_context* c, pdf_processor* p, char kind, pdf_obj* array, const 
         PASS(p, op_Tm, m.a, m.b, m.c, m.d, m.e, m.f);
       }
       if (mod->before != 0) emitKern(c, p, w->doc, kernNumber(mod->before, run.size, run.scale));
+      const bool unfold = run.folded != 0 && (mod->replace || !mod->tails.empty());
+      if (unfold) PASS(p, op_Tc, 0.0f);
       if (mod->remove) {
-        emitKern(c, p, w->doc, kernNumber(run.width, run.size, run.scale));
+        emitKern(c, p, w->doc, kernNumber(run.width + run.tail, run.size, run.scale));
       } else if (mod->replace) {
         emitSegments(c, p, w->doc, run, mod->segments);
+        if (run.tail != 0) emitKern(c, p, w->doc, kernNumber(run.tail, run.size, run.scale));
       } else if (array) {
         PASS(p, op_TJ, array);
       } else {
@@ -265,6 +319,7 @@ void showText(fz_context* c, pdf_processor* p, char kind, pdf_obj* array, const 
         PASS(p, op_Tm, tail.tm.a, tail.tm.b, tail.tm.c, tail.tm.d, tail.tm.e, tail.tm.f);
         emitSegments(c, p, w->doc, run, tail.segments);
       }
+      if (unfold) PASS(p, op_Tc, run.folded);
       if (mod->move || !mod->tails.empty()) {
         // Back to where the pen would have been, for what follows.
         const fz_matrix& l = run.tlm;
@@ -1103,7 +1158,20 @@ void buildBlocks(PageModel& model) {
       const float down = -dot(d, last.up);  // baseline to baseline
       const float em = std::max(last.em, line.em);
       const float ratio = last.em > 0 ? line.em / last.em : 1;
-      if (down < 0.3f * em || down > 1.75f * em) continue;
+      if (down < 0.3f * em) continue;
+      if (down > 1.75f * em) {
+        // Lines set far apart (double spacing) are still one block when the
+        // lines before keep the same distance; a first pair is taken on trust,
+        // and the paragraphs ask for a second pair before they believe it.
+        if (down > 3.0f * em) continue;
+        if (block.lines.size() >= 2) {
+          const Line& before = model.lines[block.lines[block.lines.size() - 2]];
+          const float pitch = -dot(fz_make_point(last.origin.x - before.origin.x, last.origin.y - before.origin.y), before.up);
+          if (std::fabs(pitch - down) > 0.08f * down) continue;
+        } else if (down > 2.6f * em) {
+          continue;
+        }
+      }
       if (ratio < 0.8f || ratio > 1.25f) continue;
       const float a0 = dot(fz_make_point(line.origin.x - last.origin.x, line.origin.y - last.origin.y), last.dir);
       const float a1 = a0 + line.x1;
@@ -1194,17 +1262,108 @@ void buildParas(PageModel& model) {
     auto found = pageRight.find(way);
     if (found == pageRight.end() || end > found->second) pageRight[way] = end;
   }
-  for (const Block& block : model.blocks) {
-    float right = -1e9f, left = 1e9f;
-    for (int li : block.lines) {
-      const Line& line = model.lines[li];
-      right = std::max(right, startOf(line) + line.x1);
-      left = std::min(left, startOf(line));
+  // How the lines of a paragraph read as one text.
+  auto readThrough = [&](Para& para) {
+    para.text.clear();
+    para.at.clear();
+    para.len.clear();
+    para.join.clear();
+  for (size_t i = 0; i < para.lines.size(); i++) {
+    const Line& line = model.lines[para.lines[i]];
+    uint8_t join = 0;
+    size_t shown = line.text.size();
+    if (i + 1 < para.lines.size()) {
+      const Line& next = model.lines[para.lines[i + 1]];
+      const char32_t last = line.text.back(), first = next.text.front();
+      join = 1;
+      if (last == U' ' || first == U' ' || (isCjk(last) && isCjk(first))) {
+        join = 3;
+      } else if (hyphen(last) && line.text.size() > 2 && letter(line.text[line.text.size() - 2]) &&
+                 !(first >= U'a' && first <= U'z') && letter(first)) {
+        // "no-" / "U-turn": the hyphen is the word's own.
+        join = 3;
+      } else if (hyphen(last) && line.text.size() > 2 && letter(line.text[line.text.size() - 2]) &&
+                 first >= U'a' && first <= U'z' && line.atoms.back().kind == LineAtom::G &&
+                 line.atoms.back().text.size() == 1) {
+        // "for-" / "mation": one word, unless the page writes it with the
+        // hyphen somewhere else.
+        std::u32string tail, headWord;
+        for (size_t c = line.text.size() - 1; c-- > 0 && (letter(line.text[c]) || line.text[c] == U'-');)
+          tail.insert(tail.begin(), lower(line.text[c]));
+        for (size_t c = 0; c < next.text.size() && (letter(next.text[c]) || next.text[c] == U'-'); c++)
+          headWord += lower(next.text[c]);
+        // A word that has a hyphen already is made of several, and so is
+        // its last one: "signal-to-" / "noise".
+        join = (words.count(tail + U"-" + headWord) || tail.find(U'-') != std::u32string::npos) ? 3 : 2;
+        if (join == 2) shown--;
+      }
     }
+    para.at.push_back(static_cast<int>(para.text.size()));
+    para.len.push_back(static_cast<int>(shown));
+    para.join.push_back(join);
+    para.text += line.text.substr(0, shown);
+    if (join == 1) para.text += U' ';
+  }
+  };
+  struct Made {
+    Para para;
+    float edge = 0, left = 0;  // of the lines around it, of its size
+    bool blockJustified = false;
+    bool gone = false;
+    bool lone = false;  // no line of its size next to it
+  };
+  auto pitchOf = [](const Line& a, const Line& b) {
+    return -dot(fz_make_point(b.origin.x - a.origin.x, b.origin.y - a.origin.y), a.up);
+  };
+  std::vector<Made> made;
+  for (const Block& block : model.blocks) {
+    // The edges are those of the lines of one size that follow each other: a
+    // running head over a column, a size smaller and as wide as the page, is
+    // in the column's block and says nothing of how wide the column is.
+    std::vector<float> rights(block.lines.size(), 0), lefts(block.lines.size(), 0);
+    std::vector<char> lone(block.lines.size(), 0);
+    // A list set with its first lines out and the rest in (references, a
+    // glossary): most lines start at the inner place, several at the outer.
+    std::vector<char> hanging(block.lines.size(), 0);
+    for (size_t from = 0; from < block.lines.size();) {
+      size_t to = from + 1;
+      while (to < block.lines.size() &&
+             std::fabs(model.lines[block.lines[to]].em - model.lines[block.lines[to - 1]].em) <=
+                 0.03f * model.lines[block.lines[to - 1]].em)
+        to++;
+      float r = -1e9f, l = 1e9f;
+      for (size_t i = from; i < to; i++) {
+        const Line& line = model.lines[block.lines[i]];
+        r = std::max(r, startOf(line) + line.x1);
+        l = std::min(l, startOf(line));
+      }
+      int outer = 0, inner = 0;
+      float innerAt = 0;
+      {
+        const float em = model.lines[block.lines[from]].em;
+        std::map<long, int> starts;
+        for (size_t i = from; i < to; i++) starts[std::lround((startOf(model.lines[block.lines[i]]) - l) / (0.25f * em))]++;
+        for (const auto& entry : starts) {
+          if (entry.first <= 1) outer += entry.second;
+          else if (entry.second > inner) inner = entry.second, innerAt = l + static_cast<float>(entry.first) * 0.25f * em;
+        }
+        // The lines one step either way of the inner place are of it too.
+        inner = 0;
+        for (size_t i = from; i < to; i++)
+          if (std::fabs(startOf(model.lines[block.lines[i]]) - innerAt) < 0.4f * em) inner++;
+      }
+      const bool hang = outer >= 2 && inner > outer && innerAt > l + 0.5f * model.lines[block.lines[from]].em;
+      for (size_t i = from; i < to; i++)
+        rights[i] = r, lefts[i] = l, lone[i] = to - from == 1, hanging[i] = hang;
+      from = to;
+    }
+    float right = 0, left = 0;
     bool blockJustified = false;
     for (int li : block.lines) blockJustified = blockJustified || model.lines[li].flushRight;
     auto wrappable = [&](const Line& line) {
       if (!line.editable || line.text.empty()) return false;
+      // An empty line some programs write as a single space.
+      if (line.text.find_first_not_of(U' ') == std::u32string::npos) return false;
       // Signs with no reading (a root, a tall bracket) move with their words;
       // a line of little else is a formula, and stands as it is.
       size_t unread = 0;
@@ -1245,12 +1404,33 @@ void buildParas(PageModel& model) {
       const char32_t close = t[i + n];
       return (close == U'.' || close == U')' || close == U']') && t[i + n + 1] == U' ';
     };
+    auto wordy = [&](const Line& line) {
+      int words = 0, run = 0;
+      for (char32_t ch : line.text) {
+        if (isCjk(ch)) return true;
+        const bool l = (ch >= U'a' && ch <= U'z') || (ch >= U'A' && ch <= U'Z') || (ch >= 0xC0 && ch <= 0x52F && ch != 0xD7 && ch != 0xF7);
+        if (l) {
+          if (++run == 3) words++;
+        } else {
+          run = 0;
+        }
+      }
+      return words >= 2;
+    };
+    auto numbered = [](const Line& line) {
+      const std::u32string& t = line.text;
+      size_t n = 0;
+      while (n < t.size() && n < 4 && t[n] >= U'0' && t[n] <= U'9') n++;
+      return n > 0 && n + 1 < t.size() && t[n] == U':' && t[n + 1] == U' ';
+    };
     size_t k = 0;
     while (k < block.lines.size()) {
       Para para;
+      right = rights[k];
+      left = lefts[k];
       para.right = right;
-      if (block.lines.size() == 1) {
-        const Line& only = model.lines[block.lines[0]];
+      if (lone[k]) {
+        const Line& only = model.lines[block.lines[k]];
         para.right = std::max(right, pageRight[std::lround(std::atan2(only.dir.y, only.dir.x) * 100)]);
       }
       para.lines.push_back(block.lines[k]);
@@ -1260,15 +1440,36 @@ void buildParas(PageModel& model) {
         const Line& b = model.lines[block.lines[j + 1]];
         if (!wrappable(a) || !wrappable(b)) break;
         const fz_point d = fz_make_point(b.origin.x - a.origin.x, b.origin.y - a.origin.y);
-        if (-dot(d, a.up) < 0.3f * a.em) break;  // side by side
+        const float pitch = -dot(d, a.up);
+        if (pitch < 0.3f * a.em) break;  // side by side
+        // Far apart, they are one paragraph only if the lines around keep
+        // the same distance: a heading over its text does not.
+        const float first = para.lines.size() >= 2
+                                ? pitchOf(model.lines[para.lines[0]], model.lines[para.lines[1]])
+                                : pitch;
+        if ((pitch > 1.75f * a.em || first > 1.75f * a.em) && std::fabs(pitch - first) > 0.1f * first) break;
+        if (pitch > 1.75f * a.em && para.lines.size() < 2) {
+          bool kept = false;
+          if (j + 2 < block.lines.size())
+            kept = std::fabs(pitchOf(b, model.lines[block.lines[j + 2]]) - pitch) < 0.08f * pitch;
+          if (!kept && j > 0) kept = std::fabs(pitchOf(model.lines[block.lines[j - 1]], a) - pitch) < 0.08f * pitch;
+          if (!kept) break;
+        }
         const bool cjkJoin = isCjk(a.text.back()) && isCjk(b.text.front());
         const float space = cjkJoin ? 0 : 0.25f * a.em;
         if (std::fabs(a.em - b.em) > 0.03f * a.em) break;
+        // In such a list a line set out starts the next item.
+        if (hanging[j] && startOf(b) < startOf(a) - 0.5f * a.em) break;
+        // The numbered lines of a listing: "7: ..." under "6: ...".
+        if (numbered(a) && numbered(b)) break;
         // A line set to the margin carries on. So does a ragged one that is
         // plainly prose and could not have taken the next word.
         // A first line may be set out with a number or a mark before it,
         // the lines after it starting further in.
-        const bool hangs = j == k && glues(a) >= 4 && startOf(b) <= startOf(a) + 4.0f * a.em;
+        // Two lines set to the middle are no such pair.
+        const bool centred = std::fabs(startOf(b) - startOf(a)) > 0.5f * a.em &&
+                             std::fabs((startOf(a) + 0.5f * a.x1) - (startOf(b) + 0.5f * b.x1)) < 0.3f * a.em;
+        const bool hangs = j == k && glues(a) >= 4 && startOf(b) <= startOf(a) + 4.0f * a.em && !centred;
         const bool prose = (glues(a) >= 4 || cjkJoin) && a.x1 >= 0.5f * (right - left) &&
                            (startOf(b) <= startOf(a) + 0.5f * a.em || hangs);
         // A line set to the margin has words, starts where the next does (or
@@ -1282,10 +1483,13 @@ void buildParas(PageModel& model) {
         const bool full = flush ||
                           (prose && startOf(a) + a.x1 + space + firstWord(b) > right + 0.02f * a.em);
         if (!full) break;
+        // Prose has words. The pieces of a formula, set one over the other
+        // and by chance as wide as each other, have letters and signs.
+        if (!wordy(a)) break;
         // A first line set in from the lines around it starts a paragraph,
         // unless the line before begins with an item's number or mark and
         // this one hangs under its text.
-        if (j + 2 < block.lines.size() && !(hangs && labelled(a))) {
+        if (j + 2 < block.lines.size() && !(hangs && labelled(a)) && !hanging[j]) {
           const Line& c = model.lines[block.lines[j + 2]];
           if (startOf(b) > startOf(a) + 0.5f * b.em && startOf(b) > startOf(c) + 0.5f * b.em) break;
         }
@@ -1311,48 +1515,118 @@ void buildParas(PageModel& model) {
           const Line& o = model.lines[block.lines[other]];
           const fz_point d = fz_make_point(o.origin.x - head.origin.x, o.origin.y - head.origin.y);
           const float pitch = std::fabs(dot(d, head.up));
-          if (pitch > 0.6f * head.em && pitch < 2.0f * head.em) para.leading = pitch;
+          if (pitch > 0.6f * head.em && pitch < 3.0f * head.em) para.leading = pitch;
         }
       }
-      for (size_t i = 0; i < para.lines.size(); i++) {
-        const Line& line = model.lines[para.lines[i]];
-        uint8_t join = 0;
-        size_t shown = line.text.size();
-        if (i + 1 < para.lines.size()) {
-          const Line& next = model.lines[para.lines[i + 1]];
-          const char32_t last = line.text.back(), first = next.text.front();
-          join = 1;
-          if (last == U' ' || first == U' ' || (isCjk(last) && isCjk(first))) {
-            join = 3;
-          } else if (hyphen(last) && line.text.size() > 2 && letter(line.text[line.text.size() - 2]) &&
-                     !(first >= U'a' && first <= U'z') && letter(first)) {
-            // "no-" / "U-turn": the hyphen is the word's own.
-            join = 3;
-          } else if (hyphen(last) && line.text.size() > 2 && letter(line.text[line.text.size() - 2]) &&
-                     first >= U'a' && first <= U'z' && line.atoms.back().kind == LineAtom::G &&
-                     line.atoms.back().text.size() == 1) {
-            // "for-" / "mation": one word, unless the page writes it with the
-            // hyphen somewhere else.
-            std::u32string tail, headWord;
-            for (size_t c = line.text.size() - 1; c-- > 0 && (letter(line.text[c]) || line.text[c] == U'-');)
-              tail.insert(tail.begin(), lower(line.text[c]));
-            for (size_t c = 0; c < next.text.size() && (letter(next.text[c]) || next.text[c] == U'-'); c++)
-              headWord += lower(next.text[c]);
-            join = words.count(tail + U"-" + headWord) ? 3 : 2;
-            if (join == 2) shown--;
-          }
-        }
-        para.at.push_back(static_cast<int>(para.text.size()));
-        para.len.push_back(static_cast<int>(shown));
-        para.join.push_back(join);
-        para.text += line.text.substr(0, shown);
-        if (join == 1) para.text += U' ';
-      }
-      const int index = static_cast<int>(model.paras.size());
-      for (int li : para.lines) model.lines[li].para = index;
-      model.paras.push_back(std::move(para));
+      Made one;
+      one.edge = right;
+      one.left = left;
+      one.blockJustified = blockJustified;
+      one.lone = lone[k] != 0;
+      one.para = std::move(para);
+      made.push_back(std::move(one));
       k = j + 1;
     }
+  }
+
+  // A paragraph cut by the foot of its column goes on at the head of the
+  // next one: its last line is full, nothing of the running text stands
+  // under it, and the column to its right starts with a line that is not
+  // set in. The two are one paragraph, so a change flows from one column
+  // into the other.
+  auto upright = [](const Line& line) { return line.dir.x > 0.999f && line.up.y < -0.999f; };
+  auto sameSize = [](const Line& a, const Line& b) { return std::fabs(a.em - b.em) <= 0.03f * a.em; };
+  bool setsIn = false;  // the page marks a new paragraph by setting its first line in
+  for (const Made& one : made)
+    if (one.para.lines.size() >= 2) {
+      const Line& head = model.lines[one.para.lines[0]];
+      const Line& second = model.lines[one.para.lines[1]];
+      setsIn = setsIn || (startOf(head) > startOf(second) + 0.5f * head.em && startOf(head) < startOf(second) + 4.0f * head.em);
+    }
+  for (size_t ai = 0; ai < made.size(); ai++) {
+    Made& A = made[ai];
+    if (A.gone || A.para.split > 0 || !A.para.wraps) continue;
+    const int lastIndex = A.para.lines.back();
+    const Line& foot = model.lines[lastIndex];
+    if (!upright(foot) || foot.text.empty()) continue;
+    const float footEnd = startOf(foot) + foot.x1;
+    const bool reaches = std::fabs(footEnd - A.edge) <= 0.02f * foot.em + 0.5f;
+    int words = 0;
+    for (const LineAtom& atom : foot.atoms) words += isGlue(atom) ? 1 : 0;
+    float aLeft = 1e9f;
+    for (int li : A.para.lines) aLeft = std::min(aLeft, startOf(model.lines[li]));
+    aLeft = std::min(aLeft, A.left);
+    // Running text: a column of some width, its last line of several words
+    // and most of that width. The pieces of a formula are neither.
+    const float aWidth = A.edge - aLeft;
+    if (A.lone || words < 3 || aWidth < 8.0f * foot.em || foot.x1 < 0.6f * aWidth) continue;
+    int best = -1;
+    for (size_t bi = 0; bi < made.size(); bi++) {
+      Made& B = made[bi];
+      if (bi == ai || B.gone || B.para.split > 0 || !B.para.wraps) continue;
+      const Line& head = model.lines[B.para.lines.front()];
+      if (!upright(head) || head.text.empty() || !sameSize(foot, head)) continue;
+      if (B.edge - B.left < 0.6f * aWidth || B.edge - B.left > 1.6f * aWidth) continue;  // a column like it
+      if (startOf(head) < A.edge + 0.3f * foot.em) continue;           // to the right of it
+      if (head.origin.y > foot.origin.y - 0.5f * A.para.leading) continue;  // and higher on the page
+      if (best >= 0 && startOf(model.lines[made[static_cast<size_t>(best)].para.lines.front()]) <= startOf(head)) continue;
+      best = static_cast<int>(bi);
+    }
+    if (best < 0) continue;
+    Made& B = made[static_cast<size_t>(best)];
+    const Line& head = model.lines[B.para.lines.front()];
+    // Not set in, and no item of a list.
+    const float bLeft = B.para.lines.size() >= 2 ? startOf(model.lines[B.para.lines[1]]) : B.left;
+    if (startOf(head) > bLeft + 0.5f * head.em) continue;
+    // Full: it reaches the column's edge, or could not have taken the word
+    // the next column starts with.
+    const bool cjkJoin = isCjk(foot.text.back()) && isCjk(head.text.front());
+    const float space = cjkJoin ? 0 : 0.25f * foot.em;
+    const bool full = reaches || (words >= 4 && footEnd + space + firstWord(head) > A.edge + 0.02f * foot.em);
+    if (!full) continue;
+    // A sentence that ends there may end the paragraph too, on a page that
+    // does not set its paragraphs in.
+    const char32_t lastCh = foot.text.back(), firstCh = head.text.front();
+    const bool ended = lastCh == U'.' || lastCh == U'?' || lastCh == U'!' || lastCh == U':' || lastCh == 0x3002;
+    if (ended && !setsIn && !(firstCh >= U'a' && firstCh <= U'z')) continue;
+    // Nothing of the running text under the one, or over the other, in its
+    // own column: a line as wide as both columns is of neither.
+    const float bRight = B.edge;
+    bool alone = true;
+    std::set<int> mine(A.para.lines.begin(), A.para.lines.end());
+    mine.insert(B.para.lines.begin(), B.para.lines.end());
+    for (size_t li = 0; li < model.lines.size() && alone; li++) {
+      const Line& line = model.lines[li];
+      if (mine.count(static_cast<int>(li)) || !upright(line) || !sameSize(foot, line) || line.text.empty()) continue;
+      const float from = startOf(line), to = from + line.x1;
+      const bool inA = std::min(to, A.edge) - std::max(from, aLeft) > 1.0f;
+      const bool inB = std::min(to, bRight) - std::max(from, bLeft) > 1.0f;
+      if (inA && inB) continue;
+      if (inA && line.origin.y > foot.origin.y + 0.3f * foot.em) alone = false;
+      if (inB && line.origin.y < head.origin.y - 0.3f * head.em) alone = false;
+    }
+    if (!alone) continue;
+    Para& para = A.para;
+    para.split = static_cast<int>(para.lines.size());
+    para.right0 = A.edge;
+    if (para.lines.size() < 2) para.leading = B.para.leading;
+    para.lines.insert(para.lines.end(), B.para.lines.begin(), B.para.lines.end());
+    para.right = B.edge;
+    para.left = bLeft;
+    if (reaches && (para.justified || B.para.justified || A.blockJustified)) {
+      model.lines[static_cast<size_t>(lastIndex)].flushRight = true;
+      para.justified = true;
+    }
+    para.justified = para.justified || B.para.justified;
+    B.gone = true;
+  }
+
+  for (Made& one : made) {
+    if (one.gone) continue;
+    readThrough(one.para);
+    const int index = static_cast<int>(model.paras.size());
+    for (int li : one.para.lines) model.lines[li].para = index;
+    model.paras.push_back(std::move(one.para));
   }
 }
 
@@ -1540,8 +1814,12 @@ json paraJson(const PageModel& model, const Para& para) {
     at.push_back(from);
     len.push_back(units16(para.text, para.at[i] + para.len[i]) - from);
   }
-  return {{"lines", para.lines}, {"text", utf8(para.text)}, {"at", std::move(at)}, {"len", std::move(len)},
-          {"wraps", para.wraps}};
+  json out = {{"lines", para.lines}, {"text", utf8(para.text)}, {"at", std::move(at)}, {"len", std::move(len)},
+              {"wraps", para.wraps}};
+  // How many of its lines stand in the column it starts in, when it goes on
+  // in the next.
+  if (para.split > 0) out["split"] = para.split;
+  return out;
 }
 
 json describeModel(Doc& doc, const PageModel& model, bool detail, bool carets) {
