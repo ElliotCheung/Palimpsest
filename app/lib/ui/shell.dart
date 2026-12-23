@@ -20,6 +20,7 @@ import 'doc_page.dart';
 import 'page_images.dart';
 import 'settings_page.dart';
 import 'side_panes.dart';
+import 'signature.dart';
 import 'start_page.dart';
 import 'theme.dart';
 import 'widgets/common.dart';
@@ -378,6 +379,8 @@ class AppShellState extends State<AppShell> {
       switch (picked) {
         case PickedLine(:final page, :final line):
           await session.remove(page, lines: [line.line]);
+        case PickedBlock(:final page, :final lines):
+          await session.remove(page, lines: [for (final l in lines) l.line]);
         case PickedDrawing(:final page, :final drawing):
           await session.remove(page, drawings: [drawing.drawing]);
         default:
@@ -388,9 +391,13 @@ class AppShellState extends State<AppShell> {
     if (done == true && mounted) {
       showToast(
         context,
-        picked is PickedLine
-            ? 'Removed the line from page ${picked.page + 1}'
-            : 'Removed the picture from page ${picked.page + 1}',
+        switch (picked) {
+          PickedBlock(whole: true) =>
+            'Removed the paragraph from page ${picked.page + 1}',
+          PickedLine() ||
+          PickedBlock() => 'Removed the line from page ${picked.page + 1}',
+          _ => 'Removed the picture from page ${picked.page + 1}',
+        },
         actionLabel: 'Undo',
         onAction: _undo,
       );
@@ -425,6 +432,41 @@ class AppShellState extends State<AppShell> {
         onAction: _undo,
       );
     }
+  }
+
+  /// Asks for a picture file; null when none was chosen.
+  Future<String?> _choosePicture(String title) async {
+    final files = await attempt(
+      context,
+      () => widget.engine.pick('open', title: title, filters: [_pictures]),
+    );
+    return files == null || files.isEmpty ? null : files.first;
+  }
+
+  /// A picture to add: once chosen, it waits for the click that says where.
+  Future<void> _insertPicture() async {
+    final session = _session;
+    if (session == null) return;
+    final file = await _choosePicture('The picture to add');
+    if (file == null || !mounted || session.disposed) return;
+    session.placing = PlacingPicture(file);
+  }
+
+  /// The person's signature, drawn here or chosen as a picture: it waits for
+  /// the click that says where, like any picture.
+  Future<void> _insertSignature() async {
+    final session = _session;
+    if (session == null) return;
+    final signature = await askSignature(
+      context,
+      choose: () => _choosePicture('A picture of your signature'),
+    );
+    if (signature == null || !mounted || session.disposed) return;
+    session.placing = PlacingPicture(
+      signature.file,
+      signature: true,
+      temporary: signature.drawn,
+    );
   }
 
   /// A link that leaves the file: says where it goes, and opens it only on
@@ -547,6 +589,8 @@ class AppShellState extends State<AppShell> {
     close: _close,
     undo: _undo,
     redo: _redo,
+    insertPicture: _insertPicture,
+    insertSignature: _insertSignature,
     facts: _facts,
     ownerPassword: _ownerPassword,
     copy: _copy,
@@ -589,6 +633,36 @@ class AppShellState extends State<AppShell> {
           onRun: () =>
               session.tool = session.tool == Tool.read ? Tool.edit : Tool.read,
         ),
+        if (session.info.mayChange) ...[
+          PaletteItem(
+            group: 'Actions',
+            icon: AppIcons.move,
+            label: 'Move things on the page',
+            keywords: 'drag reposition paragraph picture arrange tool',
+            onRun: () => session.tool = Tool.move,
+          ),
+          PaletteItem(
+            group: 'Actions',
+            icon: AppIcons.text,
+            label: 'Add text',
+            keywords: 'insert new text block box',
+            onRun: () => session.placing = const PlacingText(),
+          ),
+          PaletteItem(
+            group: 'Actions',
+            icon: AppIcons.image,
+            label: 'Add a picture',
+            keywords: 'insert image photo',
+            onRun: _insertPicture,
+          ),
+          PaletteItem(
+            group: 'Actions',
+            icon: AppIcons.signature,
+            label: 'Add your signature',
+            keywords: 'insert sign e-sign esign',
+            onRun: _insertSignature,
+          ),
+        ],
         if (session.changed)
           PaletteItem(
             group: 'Actions',
@@ -802,8 +876,12 @@ class AppShellState extends State<AppShell> {
           const SingleActivator(LogicalKeyboardKey.escape): () =>
               session.pick(null),
           const SingleActivator(LogicalKeyboardKey.delete): () {
-            if (session.picked case final PickedDrawing picked) {
-              unawaited(_removePicked(picked));
+            switch (session.picked) {
+              case final PickedDrawing picked:
+                unawaited(_removePicked(picked));
+              case final PickedBlock picked:
+                unawaited(_removePicked(picked));
+              default:
             }
           },
         },

@@ -423,6 +423,16 @@ class ShortcutsSheet extends StatelessWidget {
         ('Delete', 'Remove the picked picture'),
       ],
     ),
+    (
+      'Moving',
+      [
+        ('Click', 'Pick a paragraph or a picture up; again for one line'),
+        ('Drag', 'Take it elsewhere; a picture\'s corner sizes it'),
+        ('Shift drag', 'Size a picture without keeping its shape'),
+        ('Arrow keys', 'Move it a point (with Shift: ten)'),
+        ('Delete', 'Remove what is picked'),
+      ],
+    ),
   ];
 
   @override

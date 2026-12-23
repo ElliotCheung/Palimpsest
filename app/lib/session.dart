@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:palimpsest_core/palimpsest_core.dart';
@@ -7,8 +8,9 @@ import 'package:path/path.dart' as p;
 import 'engine.dart';
 
 /// What a click on the page does: [read] selects text, follows links and
-/// fills in forms; [edit] picks a line or a picture to change.
-enum Tool { read, edit }
+/// fills in forms; [edit] puts a caret in the text to type there; [move]
+/// picks a paragraph or a picture up, to drag it to another place.
+enum Tool { read, edit, move }
 
 /// The author of a change the person made themselves.
 const you = 'you';
@@ -48,6 +50,86 @@ class PickedDrawing extends Picked {
   PickedDrawing(this.page, this.drawing);
 }
 
+/// Lines of text picked together, to be moved or removed: a paragraph, or
+/// one line of it.
+class PickedBlock extends Picked {
+  @override
+  final int page;
+  final List<PageLine> lines;
+
+  /// The line that was clicked: the one that stays picked when the
+  /// paragraph is narrowed to a line.
+  final PageLine at;
+  PickedBlock(this.page, this.lines, this.at);
+
+  bool get whole => lines.length > 1;
+
+  /// The upright box around all of it.
+  Box get box {
+    var b = lines.first.quad.bounds;
+    for (final l in lines.skip(1)) {
+      final o = l.quad.bounds;
+      b = Box(
+        o.left < b.left ? o.left : b.left,
+        o.top < b.top ? o.top : b.top,
+        o.right > b.right ? o.right : b.right,
+        o.bottom > b.bottom ? o.bottom : b.bottom,
+      );
+    }
+    return b;
+  }
+}
+
+/// Something chosen to be put on a page, which waits for the click that
+/// says where.
+sealed class Placing {
+  const Placing();
+}
+
+/// New text: a click starts it there, a drag gives it a width to wrap to.
+class PlacingText extends Placing {
+  const PlacingText();
+}
+
+/// A picture from [file]. A [signature] is the person's own, drawn or
+/// chosen by them; it goes on the page as a picture.
+class PlacingPicture extends Placing {
+  final String file;
+  final bool signature;
+
+  /// Whether [file] was written only for this (a signature just drawn): it
+  /// is deleted once it is on the page, or when it is let go.
+  final bool temporary;
+  const PlacingPicture(
+    this.file, {
+    this.signature = false,
+    this.temporary = false,
+  });
+}
+
+/// New text being typed where there was none: where it starts and how it
+/// is set.
+class NewText {
+  final double x, y;
+
+  /// The width its words are set to; one line when null.
+  final double? width;
+
+  /// A font family of this computer; like the page's own text when null.
+  String? font;
+  double size;
+  bool bold, italic;
+  NewText(
+    this.x,
+    this.y, {
+    this.width,
+    this.font,
+    required this.size,
+    this.bold = false,
+    this.italic = false,
+  });
+}
+
 /// A form field, picked to be filled in.
 class PickedField extends Picked {
   @override
@@ -72,7 +154,22 @@ class Typing {
 
   /// A line of the paragraph, as the page numbered its lines when the
   /// typing began: every keystroke starts again from the page as it was.
-  final int line;
+  int line;
+
+  /// Set when the text is new on the page ([DocSession.putText]): every
+  /// keystroke puts all of it there again.
+  final NewText? fresh;
+
+  /// What is selected of the text, for the font controls: places in [want].
+  int from = 0, to = 0;
+
+  /// Whether the keys may go elsewhere for a moment (to the font controls
+  /// under the page) without the typing ending.
+  bool held = false;
+
+  /// Whether the page has to be set again though the text is the same (the
+  /// font of new text changed).
+  bool stale = false;
 
   /// The paragraph's text when the typing began.
   final String original;
@@ -97,10 +194,18 @@ class Typing {
   Typing(this.page, this.line, this.para)
     : original = para.text,
       want = para.text,
-      shown = para.text;
+      shown = para.text,
+      fresh = null;
+
+  Typing.fresh(this.page, NewText this.fresh)
+    : line = -1,
+      original = '',
+      want = '',
+      shown = '',
+      para = const PagePara(lines: [], text: '', at: [], len: [], wraps: false);
 
   /// Whether what was typed is on the page.
-  bool get settled => want == shown;
+  bool get settled => want == shown && !stale;
 }
 
 /// A place the viewer is asked to bring into view.
@@ -124,7 +229,8 @@ class Suggestion {
   final String by;
   final int page;
 
-  /// text, remove, move, picture or field.
+  /// text, paragraph, font, add, place, remove, move, resize, picture or
+  /// field.
   final String kind;
 
   /// What it would do, in a line: "Change “teh” to “the”".
@@ -205,6 +311,7 @@ class DocSession extends ChangeNotifier {
   void dispose() {
     if (_disposed) return;
     _disposed = true;
+    _letGo();
     jump.dispose();
     busy.dispose();
     // The engine lets go of the file; nothing waits for it.
@@ -375,6 +482,7 @@ class DocSession extends ChangeNotifier {
     if (value == _tool) return;
     _tool = value;
     _picked = null;
+    _letGo();
     if (_typing != null) unawaited(endTyping().catchError((_) => null));
     _changed();
   }
@@ -403,8 +511,36 @@ class DocSession extends ChangeNotifier {
 
   void pick(Picked? value) {
     _picked = value;
+    _letGo();
     if (value != null && _typing != null) {
       unawaited(endTyping().catchError((_) => null));
+    }
+    _changed();
+  }
+
+  Placing? _placing;
+
+  /// Nothing waits to be placed any more; a file written only for it goes.
+  void _letGo() {
+    final was = _placing;
+    _placing = null;
+    if (was is PlacingPicture && was.temporary) {
+      unawaited(
+        File(
+          was.file,
+        ).parent.delete(recursive: true).then((_) {}, onError: (_) {}),
+      );
+    }
+  }
+
+  /// What waits to be put on a page by the next click there.
+  Placing? get placing => _placing;
+  set placing(Placing? value) {
+    if (!identical(value, _placing)) _letGo();
+    _placing = value;
+    if (value != null) {
+      _picked = null;
+      if (_typing != null) unawaited(endTyping().catchError((_) => null));
     }
     _changed();
   }
@@ -435,6 +571,31 @@ class DocSession extends ChangeNotifier {
         );
     _picked = null;
     _typing = Typing(page, para.lines.first, para);
+    _changed();
+    return _typing;
+  }
+
+  /// Starts new text on [page] with its top left corner at ([x], [y]); with
+  /// a [width] its words are set to it. Nothing is on the page until
+  /// something is typed.
+  Future<Typing?> putText(int page, double x, double y, {double? width}) async {
+    await endTyping();
+    _mayChange();
+    final m = await model(page);
+    if (_disposed) return null;
+    // As large as most of the page's own text.
+    final sizes = <double, int>{};
+    for (final l in m.lines) {
+      if (l.size > 0) sizes[l.size] = (sizes[l.size] ?? 0) + l.text.length;
+    }
+    var size = 11.0, most = 0;
+    for (final MapEntry(:key, :value) in sizes.entries) {
+      if (value > most) (size, most) = (key, value);
+    }
+    _letGo();
+    _picked = null;
+    _tool = Tool.edit;
+    _typing = Typing.fresh(page, NewText(x, y, width: width, size: size));
     _changed();
     return _typing;
   }
@@ -478,7 +639,25 @@ class DocSession extends ChangeNotifier {
         t.live = false;
       }
       t.note = null;
-      if (want != t.original) {
+      t.stale = false;
+      if (t.fresh case final fresh?) {
+        if (want.trim().isNotEmpty) {
+          final r = await engine.call('insertText', {
+            'doc': doc,
+            'page': t.page,
+            'x': fresh.x,
+            'y': fresh.y,
+            'text': want,
+            'size': fresh.size,
+            'width': ?fresh.width,
+            'font': ?fresh.font,
+            if (fresh.bold) 'bold': true,
+            if (fresh.italic) 'italic': true,
+          });
+          t.live = r['changed'] == true;
+          t.line = r['line'] as int? ?? -1;
+        }
+      } else if (want != t.original) {
         final r = await engine.call('type', {
           'doc': doc,
           'page': t.page,
@@ -507,14 +686,37 @@ class DocSession extends ChangeNotifier {
         while (_notes.length < at - 1) {
           _notes.add(const StepNote('Changed the file'));
         }
-        _notes.add(StepNote('Changed text', page: t.page));
+        _notes.add(
+          StepNote(
+            t.fresh == null ? 'Changed text' : 'Added text',
+            page: t.page,
+          ),
+        );
       }
       final m = await _readModel(t.page);
       _models[t.page] = m;
+      final on = t.fresh == null || t.live;
+      final line = on && t.line >= 0 && t.line < m.lines.length
+          ? m.lines[t.line]
+          : null;
       t.para =
           para ??
-          (t.line < m.lines.length ? m.paraOf(m.lines[t.line]) : null) ??
-          const PagePara(lines: [], text: '', at: [], len: [], wraps: false);
+          (line == null ? null : m.paraOf(line)) ??
+          (line == null || t.fresh == null
+              ? const PagePara(
+                  lines: [],
+                  text: '',
+                  at: [],
+                  len: [],
+                  wraps: false,
+                )
+              : PagePara(
+                  lines: [line.line],
+                  text: line.text,
+                  at: const [0],
+                  len: [line.text.length],
+                  wraps: false,
+                ));
       t.shown = want;
     }
   }
@@ -536,6 +738,79 @@ class DocSession extends ChangeNotifier {
       _changed();
     }
     return t;
+  }
+
+  static List<String>? _families;
+
+  /// The font families of this computer that text can be set in.
+  Future<List<String>> fontFamilies() async {
+    final have = _families;
+    if (have != null) return have;
+    final r = await engine.call('fontList', const {});
+    return _families = [
+      for (final f in r['families'] as List? ?? const [])
+        (f as Json)['family'] as String,
+    ];
+  }
+
+  /// Sets what is selected of the paragraph being typed in (all of it when
+  /// nothing is) in another font: a [font] family of this computer, a
+  /// [size] in points, [bold] or [italic]. The typing goes on after it.
+  Future<void> restyle({
+    String? font,
+    double? size,
+    bool? bold,
+    bool? italic,
+  }) async {
+    final t = _typing;
+    if (t == null) return;
+    if (t.fresh case final fresh?) {
+      if (font != null) fresh.font = font;
+      if (size != null) fresh.size = size;
+      if (bold != null) fresh.bold = bold;
+      if (italic != null) fresh.italic = italic;
+      t.stale = true;
+      await _follow(t);
+      _changed();
+      if (t.trouble case final trouble?) throw Refused(trouble);
+      return;
+    }
+    final page = t.page, line = t.line;
+    final from = t.from < t.to ? t.from : t.to,
+        to = t.from < t.to ? t.to : t.from;
+    await endTyping();
+    try {
+      await _stepNow(
+        StepNote('Changed the font', page: page),
+        () => engine.call('style', {
+          'doc': doc,
+          'page': page,
+          'line': line,
+          if (to > from) ...{'from': from, 'to': to},
+          'font': ?font,
+          'size': ?size,
+          'bold': ?bold,
+          'italic': ?italic,
+        }),
+      );
+    } finally {
+      // The typing goes on where it was, with the same text selected.
+      final m = await model(page);
+      if (!_disposed &&
+          _typing == null &&
+          line < m.lines.length &&
+          m.lines[line].editable) {
+        final again = await startTyping(page, m.lines[line]);
+        if (again != null) {
+          final end = again.want.length;
+          again
+            ..from = from > end ? end : from
+            ..to = to > end ? end : to
+            ..held = true;
+          _changed();
+        }
+      }
+    }
   }
 
   /// Selects the text between two points of [page] (in points), by
@@ -747,6 +1022,20 @@ class DocSession extends ChangeNotifier {
         }, onError: (_) {}),
       );
     }
+    if (picked is PickedBlock) {
+      unawaited(
+        model(picked.page).then((m) {
+          if (_picked != null ||
+              picked.lines.any((l) => l.line >= m.lines.length)) {
+            return;
+          }
+          _picked = PickedBlock(picked.page, [
+            for (final l in picked.lines) m.lines[l.line],
+          ], m.lines[picked.at.line]);
+          _changed();
+        }, onError: (_) {}),
+      );
+    }
     if (picked is PickedLine) {
       unawaited(
         model(picked.page).then((m) {
@@ -832,21 +1121,181 @@ class DocSession extends ChangeNotifier {
     required double dx,
     required double dy,
     String by = you,
+  }) async {
+    final had = _picked;
+    await _step(
+      StepNote(
+        drawings.isNotEmpty && lines.isEmpty ? 'Moved a picture' : 'Moved text',
+        by: by,
+        page: page,
+      ),
+      () => engine.call('move', {
+        'doc': doc,
+        'page': page,
+        if (lines.isNotEmpty) 'lines': lines,
+        if (drawings.isNotEmpty) 'drawings': drawings,
+        'dx': dx,
+        'dy': dy,
+      }),
+      // Lines are numbered as they stand on the page, so a moved line may
+      // have another number now: it is found again where it went.
+      keepPicked: lines.isEmpty,
+    );
+    if (lines.isEmpty || had == null || had.page != page || _disposed) return;
+    final m = await model(page);
+    PageLine? moved(PageLine was) {
+      final from = was.quad.bounds;
+      for (final l in m.lines) {
+        final to = l.quad.bounds;
+        if (l.text == was.text &&
+            (to.left - from.left - dx).abs() < 1.5 &&
+            (to.top - from.top - dy).abs() < 1.5) {
+          return l;
+        }
+      }
+      return null;
+    }
+
+    if (_picked != null) return;
+    if (had is PickedBlock) {
+      final now = [for (final l in had.lines) ?moved(l)];
+      final at = moved(had.at);
+      if (now.length == had.lines.length && at != null) {
+        _picked = PickedBlock(page, now, at);
+      }
+    } else if (had is PickedLine) {
+      if (moved(had.line) case final line?) _picked = PickedLine(page, line);
+    }
+    _changed();
+  }
+
+  /// Puts the picture in [file] on [page] with its top left corner at
+  /// ([x], [y]), [width] points wide (as large as it is, or half the page,
+  /// without one), and picks it. A [signature] is a picture like any other
+  /// to the file; the step says what it is.
+  Future<void> putPicture(
+    int page,
+    String file, {
+    required double x,
+    required double y,
+    double? width,
+    bool signature = false,
+    String by = you,
+  }) async {
+    final r = await _step(
+      StepNote(
+        signature ? 'Added a signature' : 'Added a picture',
+        by: by,
+        page: page,
+      ),
+      () => engine.call('insertImage', {
+        'doc': doc,
+        'page': page,
+        'path': file,
+        'x': x,
+        'y': y,
+        'width': ?width,
+        if (signature) 'as': 'signature',
+      }),
+      keepPicked: false,
+    );
+    if (_placing case PlacingPicture(
+      file: final waiting,
+    ) when waiting == file) {
+      _letGo();
+    }
+    final m = await model(page);
+    final index = r['drawing'] as int? ?? -1;
+    if (!_disposed && index >= 0 && index < m.drawings.length) {
+      if (by == you) _tool = Tool.move;
+      _picked = PickedDrawing(page, m.drawings[index]);
+    }
+    _changed();
+  }
+
+  /// New text on [page], all at once (what an assistant suggests): its top
+  /// left corner at ([x], [y]).
+  Future<void> addText(
+    int page,
+    String text, {
+    required double x,
+    required double y,
+    double? width,
+    String? font,
+    double? size,
+    bool bold = false,
+    bool italic = false,
+    String by = you,
   }) => _step(
-    StepNote(
-      drawings.isNotEmpty && lines.isEmpty ? 'Moved a picture' : 'Moved text',
-      by: by,
-      page: page,
-    ),
-    () => engine.call('move', {
+    StepNote('Added text', by: by, page: page),
+    () => engine.call('insertText', {
       'doc': doc,
       'page': page,
-      if (lines.isNotEmpty) 'lines': lines,
-      if (drawings.isNotEmpty) 'drawings': drawings,
-      'dx': dx,
-      'dy': dy,
+      'x': x,
+      'y': y,
+      'text': text,
+      'width': ?width,
+      'font': ?font,
+      'size': ?size,
+      if (bold) 'bold': true,
+      if (italic) 'italic': true,
     }),
   );
+
+  /// The paragraph [line] of [page] is in now reads [text].
+  Future<void> setParagraph(
+    int page,
+    int line,
+    String text, {
+    String by = you,
+  }) => _step<Json>(
+    StepNote('Changed text', by: by, page: page),
+    () => engine.call('type', {
+      'doc': doc,
+      'page': page,
+      'line': line,
+      'text': text,
+    }),
+    made: (r) => r['changed'] == true,
+  );
+
+  /// Sets the paragraph [line] of [page] is in, or the part of it between
+  /// [from] and [to], in another font.
+  Future<void> setFont(
+    int page,
+    int line, {
+    int? from,
+    int? to,
+    String? font,
+    double? size,
+    bool? bold,
+    bool? italic,
+    String by = you,
+  }) => _step(
+    StepNote('Changed the font', by: by, page: page),
+    () => engine.call('style', {
+      'doc': doc,
+      'page': page,
+      'line': line,
+      if (from != null && to != null && to > from) ...{'from': from, 'to': to},
+      'font': ?font,
+      'size': ?size,
+      'bold': ?bold,
+      'italic': ?italic,
+    }),
+  );
+
+  /// Gives drawing [drawing] of [page] a new place and size.
+  Future<void> resize(int page, int drawing, Box box, {String by = you}) =>
+      _step(
+        StepNote('Resized a picture', by: by, page: page),
+        () => engine.call('place', {
+          'doc': doc,
+          'page': page,
+          'drawing': drawing,
+          'box': box.toJson(),
+        }),
+      );
 
   /// Puts the picture in [file] where drawing [drawing] of [page] is.
   Future<void> replaceImage(
@@ -1018,7 +1467,72 @@ class DocSession extends ChangeNotifier {
 
     try {
       final m = await model(s.page);
+      double? number(String key) => (s.change[key] as num?)?.toDouble();
       switch (s.kind) {
+        case 'paragraph' || 'font' || 'move'
+            when s.change['target'] == 'paragraph':
+          final lines = _paraFor(m, s);
+          if (lines == null) {
+            return stale('The text there has changed since it was suggested.');
+          }
+          if (s.kind == 'paragraph') {
+            await setParagraph(
+              s.page,
+              lines.first.line,
+              s.after ?? '',
+              by: s.by,
+            );
+          } else if (s.kind == 'move') {
+            await move(
+              s.page,
+              lines: [for (final l in lines) l.line],
+              dx: number('dx')!,
+              dy: number('dy')!,
+              by: s.by,
+            );
+          } else {
+            int? from, to;
+            if (s.change['find'] case final String find) {
+              from = (s.before ?? '').indexOf(find);
+              if (from < 0) {
+                return stale('The text there has changed since.');
+              }
+              to = from + find.length;
+            }
+            await setFont(
+              s.page,
+              lines.first.line,
+              from: from,
+              to: to,
+              font: s.change['font'] as String?,
+              size: number('size'),
+              bold: s.change['bold'] as bool?,
+              italic: s.change['italic'] as bool?,
+              by: s.by,
+            );
+          }
+        case 'add':
+          await addText(
+            s.page,
+            s.change['text'] as String,
+            x: number('x')!,
+            y: number('y')!,
+            width: number('width'),
+            font: s.change['font'] as String?,
+            size: number('size'),
+            bold: s.change['bold'] == true,
+            italic: s.change['italic'] == true,
+            by: s.by,
+          );
+        case 'place':
+          await putPicture(
+            s.page,
+            s.change['path'] as String,
+            x: number('x')!,
+            y: number('y')!,
+            width: number('width'),
+            by: s.by,
+          );
         case 'text' || 'remove' || 'move' when s.change['target'] == 'line':
           final line = _lineFor(m, s);
           if (line == null) {
@@ -1043,12 +1557,19 @@ class DocSession extends ChangeNotifier {
               by: s.by,
             );
           }
-        case 'remove' || 'move' || 'picture':
+        case 'remove' || 'move' || 'picture' || 'resize':
           final drawing = _drawingFor(m, s);
           if (drawing == null) {
             return stale('The picture there has changed since.');
           }
-          if (s.kind == 'remove') {
+          if (s.kind == 'resize') {
+            await resize(
+              s.page,
+              drawing.drawing,
+              Box.fromJson(s.change['box']),
+              by: s.by,
+            );
+          } else if (s.kind == 'remove') {
             await remove(s.page, drawings: [drawing.drawing], by: s.by);
           } else if (s.kind == 'move') {
             await move(
@@ -1105,6 +1626,36 @@ class DocSession extends ChangeNotifier {
           : (box.left - s.where!.left).abs() + (box.top - s.where!.top).abs();
       if (d < bestDistance) {
         best = line;
+        bestDistance = d;
+      }
+    }
+    return best;
+  }
+
+  /// The paragraph [s] was about: the lines of the one that still reads as
+  /// it did, nearest to where it was.
+  List<PageLine>? _paraFor(PageModel m, Suggestion s) {
+    List<PageLine>? best;
+    var bestDistance = double.infinity;
+    for (final line in m.lines) {
+      final para = m.paraOf(line);
+      if (para != null &&
+          para.lines.isNotEmpty &&
+          para.lines.first != line.line) {
+        continue; // looked at with its first line
+      }
+      if ((para?.text ?? line.text) != s.before) continue;
+      final lines = [
+        if (para != null)
+          for (final i in para.lines)
+            if (i < m.lines.length) m.lines[i],
+      ];
+      final box = line.quad.bounds;
+      final d = s.where == null
+          ? 0.0
+          : (box.left - s.where!.left).abs() + (box.top - s.where!.top).abs();
+      if (d < bestDistance) {
+        best = lines.isEmpty ? [line] : lines;
         bestDistance = d;
       }
     }

@@ -21,6 +21,12 @@ import 'theme.dart';
 /// is typed goes onto the page itself: the keys are taken by a text field
 /// nobody sees, the engine sets the paragraph again after each of them, and
 /// the caret and the selection are drawn where the engine put the letters.
+///
+/// With the move tool, a click picks the paragraph or the picture under it
+/// and a drag takes it elsewhere; the arrow keys move it a point at a time.
+/// A picked picture has a handle at each corner to size it by. Whatever
+/// waits to be put on a page ([DocSession.placing]) goes where the next
+/// click is.
 class PageSheet extends StatefulWidget {
   final DocSession session;
   final PageImages images;
@@ -63,9 +69,15 @@ class _PageSheetState extends State<PageSheet> {
   bool _overAction = false;
   bool _overText = false;
 
-  // A drag: text being selected, or the picked thing being moved.
+  // A drag: text being selected, the picked thing being moved, a picture
+  // being sized by one of its corners, or the width of new text drawn out.
   Offset? _dragFrom, _dragTo;
   bool _moving = false;
+  int? _corner; // 0 upper left, 1 upper right, 2 lower right, 3 lower left
+  Box? _sized;
+  bool _drawingWidth = false;
+  bool _overPicked = false;
+  int? _overCorner;
 
   // The last click, to tell a double click.
   DateTime? _lastTapAt;
@@ -81,6 +93,7 @@ class _PageSheetState extends State<PageSheet> {
   int? _anchor;
   bool _ending = false;
   (Offset, Offset)? _lastCaret;
+  Typing? _adopted;
 
   /// The paragraph of this page being typed in, if one is.
   Typing? get _typing {
@@ -95,6 +108,7 @@ class _PageSheetState extends State<PageSheet> {
     widget.images.watch(page).addListener(_redraw);
     _typed.addListener(_typedChanged);
     _typeFocus.addListener(_focusChanged);
+    HardwareKeyboard.instance.addHandler(_arrowKey);
     _read();
   }
 
@@ -115,6 +129,7 @@ class _PageSheetState extends State<PageSheet> {
   void dispose() {
     _sharpen?.cancel();
     _blink?.cancel();
+    HardwareKeyboard.instance.removeHandler(_arrowKey);
     session.removeListener(_sessionChanged);
     widget.images.watch(page).removeListener(_redraw);
     // A page scrolled far away keeps what was typed on it.
@@ -133,13 +148,107 @@ class _PageSheetState extends State<PageSheet> {
     final t = _typing;
     if (t == null) return;
     if (_typed.text != t.want) session.type(_typed.text);
+    final selection = _typed.selection;
+    if (selection.isValid) {
+      t
+        ..from = selection.start
+        ..to = selection.end;
+    }
     _showCaret();
   }
 
   void _focusChanged() {
-    // Typing ends where the keys go elsewhere.
-    if (!_typeFocus.hasFocus && _typing != null) unawaited(_endTyping());
+    final t = _typing;
+    if (t == null) return;
+    if (_typeFocus.hasFocus) {
+      t.held = false;
+    } else if (!t.held) {
+      // Typing ends where the keys go elsewhere, unless they went to the
+      // font controls under the page.
+      unawaited(_endTyping());
+    }
   }
+
+  /// Typing the session began by itself (new text put on the page, or a
+  /// paragraph taken up again after its font changed) gets the keys.
+  void _adopt() {
+    final t = _typing;
+    if (identical(t, _adopted)) return;
+    _adopted = t;
+    if (t == null) return;
+    final end = t.want.length;
+    _typed.value = TextEditingValue(
+      text: t.want,
+      selection: TextSelection(
+        baseOffset: t.from.clamp(0, end),
+        extentOffset: t.to.clamp(0, end),
+      ),
+    );
+    _anchor = t.from.clamp(0, end);
+    if (!t.held) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && identical(_typing, t) && !t.held) {
+          _typeFocus.requestFocus();
+        }
+      });
+    }
+    _showCaret();
+  }
+
+  /// The arrow keys move what the move tool has picked on this page, a
+  /// point at a time (ten with Shift).
+  bool _arrowKey(KeyEvent event) {
+    if (!mounted || event is KeyUpEvent || session.tool != Tool.move) {
+      return false;
+    }
+    final picked = session.picked;
+    if (picked == null ||
+        picked.page != page ||
+        (picked is! PickedBlock && picked is! PickedDrawing)) {
+      return false;
+    }
+    final key = event.logicalKey;
+    final (dx, dy) = switch (key) {
+      LogicalKeyboardKey.arrowLeft => (-1.0, 0.0),
+      LogicalKeyboardKey.arrowRight => (1.0, 0.0),
+      LogicalKeyboardKey.arrowUp => (0.0, -1.0),
+      LogicalKeyboardKey.arrowDown => (0.0, 1.0),
+      _ => (0.0, 0.0),
+    };
+    if (dx == 0 && dy == 0) return false;
+    // Not while the keys belong to a text field or a dialog.
+    final focus = FocusManager.instance.primaryFocus?.context;
+    if (focus != null &&
+        (focus.widget is EditableText ||
+            focus.findAncestorWidgetOfExactType<EditableText>() != null)) {
+      return false;
+    }
+    if (!(ModalRoute.of(context)?.isCurrent ?? true)) return false;
+    final by = HardwareKeyboard.instance.isShiftPressed ? 10.0 : 1.0;
+    unawaited(_moveBy(picked, dx * by, dy * by));
+    return true;
+  }
+
+  Future<void> _moveBy(Picked picked, double dx, double dy) =>
+      attempt(context, () async {
+        if (picked is PickedBlock) {
+          await session.move(
+            page,
+            lines: [for (final l in picked.lines) l.line],
+            dx: dx,
+            dy: dy,
+          );
+        } else if (picked is PickedLine) {
+          await session.move(page, lines: [picked.line.line], dx: dx, dy: dy);
+        } else if (picked is PickedDrawing) {
+          await session.move(
+            page,
+            drawings: [picked.drawing.drawing],
+            dx: dx,
+            dy: dy,
+          );
+        }
+      });
 
   void _showCaret() {
     _blink?.cancel();
@@ -214,6 +323,7 @@ class _PageSheetState extends State<PageSheet> {
     if (!mounted) return;
     final t = await attempt(context, () => session.startTyping(page, line));
     if (t == null || !mounted) return;
+    _adopted = t;
     final at = _offsetAt(t, x, y, near: true) ?? t.original.length;
     _typed.value = TextEditingValue(
       text: t.original,
@@ -319,6 +429,7 @@ class _PageSheetState extends State<PageSheet> {
   void _sessionChanged() {
     if (!mounted) return;
     _read();
+    _adopt();
     if (_typing == null) _blink?.cancel();
     setState(() {});
   }
@@ -329,7 +440,8 @@ class _PageSheetState extends State<PageSheet> {
     if (session.locked || session.disposed) return;
     unawaited(session.extras(page).catchError((_) {}));
     if (session.modelNow(page) == null &&
-        (session.tool == Tool.edit ||
+        (session.tool != Tool.read ||
+            session.placing != null ||
             session.waiting.any((s) => s.page == page))) {
       unawaited(session.model(page).then((_) {}, onError: (_) {}));
     }
@@ -388,6 +500,27 @@ class _PageSheetState extends State<PageSheet> {
     _lastTapAt = now;
     _lastTapPoint = local;
 
+    // What waits to be put on a page goes where the click is.
+    final placing = session.placing;
+    if (placing is PlacingText) {
+      await attempt(context, () => session.putText(page, x, y));
+      return;
+    }
+    if (placing is PlacingPicture) {
+      await attempt(
+        context,
+        () => session.putPicture(
+          page,
+          placing.file,
+          x: x,
+          y: y,
+          width: placing.signature ? _signatureWidth : null,
+          signature: placing.signature,
+        ),
+      );
+      return;
+    }
+
     final suggested = _suggestionAt(x, y);
     if (suggested != null && widget.onSuggestion != null) {
       widget.onSuggestion!(suggested);
@@ -428,9 +561,25 @@ class _PageSheetState extends State<PageSheet> {
       return;
     }
 
-    // Editing: a caret in the text under the click, or else the picture.
     final model = session.modelNow(page) ?? await session.model(page);
     if (!mounted) return;
+    if (session.tool == Tool.move) {
+      // The paragraph or the picture under the click; a second click in a
+      // picked paragraph narrows it to the line.
+      final thing = _thingAt(model, x, y);
+      final picked = session.picked;
+      if (thing is PickedBlock &&
+          picked is PickedBlock &&
+          picked.page == page &&
+          picked.whole &&
+          picked.lines.any((l) => l.line == thing.at.line)) {
+        session.pick(PickedBlock(page, [thing.at], thing.at));
+      } else {
+        session.pick(thing);
+      }
+      return;
+    }
+    // Editing: a caret in the text under the click, or else the picture.
     final line = model.lineAt(x, y);
     final typing = _typing;
     if (typing != null) {
@@ -458,19 +607,105 @@ class _PageSheetState extends State<PageSheet> {
     session.pick(drawing == null ? null : PickedDrawing(page, drawing));
   }
 
+  /// How wide a signature is when it is first put on a page, in points.
+  static const _signatureWidth = 150.0;
+
+  /// What the move tool picks at a point: the paragraph the line there is
+  /// in, or else the picture.
+  Picked? _thingAt(PageModel model, double x, double y) {
+    final line = model.lineAt(x, y);
+    if (line != null) {
+      final para = model.paraOf(line);
+      final lines = [
+        if (para != null)
+          for (final i in para.lines)
+            if (i < model.lines.length) model.lines[i],
+      ];
+      return PickedBlock(page, lines.isEmpty ? [line] : lines, line);
+    }
+    final drawing = model.drawingAt(x, y);
+    return drawing == null ? null : PickedDrawing(page, drawing);
+  }
+
   /// The picked thing of this page, if the point is on it.
   bool _onPicked(double x, double y) => switch (session.picked) {
     PickedLine(page: final p, :final line) =>
       p == page && line.quad.contains(x, y),
+    PickedBlock(page: final p, :final box) => p == page && box.contains(x, y),
     PickedDrawing(page: final p, :final drawing) =>
       p == page && drawing.quad.contains(x, y),
     _ => false,
   };
 
+  /// The corner of the picked picture a point of this sheet is on, if any.
+  int? _cornerAt(Offset local) {
+    final picked = session.picked;
+    if (picked is! PickedDrawing ||
+        picked.page != page ||
+        session.tool == Tool.read) {
+      return null;
+    }
+    final box = picked.drawing.quad.bounds;
+    final z = widget.zoom;
+    final corners = [
+      Offset(box.left * z, box.top * z),
+      Offset(box.right * z, box.top * z),
+      Offset(box.right * z, box.bottom * z),
+      Offset(box.left * z, box.bottom * z),
+    ];
+    for (final (i, c) in corners.indexed) {
+      if ((c - local).distance <= 8) return i;
+    }
+    return null;
+  }
+
+  /// The picked picture's box with corner [corner] dragged to a point: the
+  /// corner across from it stays, and so does the picture's shape unless
+  /// Shift is held.
+  Box _sizedTo(Box from, int corner, double x, double y) {
+    final right = corner == 1 || corner == 2, low = corner >= 2;
+    final ox = right ? from.left : from.right,
+        oy = low ? from.top : from.bottom;
+    var w = right ? x - ox : ox - x, h = low ? y - oy : oy - y;
+    if (!HardwareKeyboard.instance.isShiftPressed &&
+        from.width > 0 &&
+        from.height > 0) {
+      final scale = w / from.width > h / from.height
+          ? w / from.width
+          : h / from.height;
+      w = from.width * scale;
+      h = from.height * scale;
+    }
+    if (w < 4) w = 4;
+    if (h < 4) h = 4;
+    return Box(
+      right ? ox : ox - w,
+      low ? oy : oy - h,
+      right ? ox + w : ox,
+      low ? oy + h : oy,
+    );
+  }
+
   void _dragStart(Offset local) {
     final (x, y) = _points(local);
     _dragFrom = local;
     _dragTo = local;
+    _corner = null;
+    _sized = null;
+    _drawingWidth = false;
+    if (session.placing != null) {
+      // New text takes the width that is drawn out for it.
+      _drawingWidth = session.placing is PlacingText;
+      _moving = false;
+      setState(() {});
+      return;
+    }
+    if (_cornerAt(local) case final corner?) {
+      _corner = corner;
+      _moving = false;
+      setState(() {});
+      return;
+    }
     final model = session.modelNow(page);
     final under = model?.lineAt(x, y);
     final typing = _typing;
@@ -493,8 +728,14 @@ class _PageSheetState extends State<PageSheet> {
       setState(() {});
       return;
     }
-    if (session.tool == Tool.edit) {
+    if (session.tool == Tool.move) {
       // A drag that starts on something picks it up, picked before or not.
+      if (!_onPicked(x, y) && model != null) {
+        final thing = _thingAt(model, x, y);
+        if (thing != null) session.pick(thing);
+      }
+      _moving = _onPicked(x, y);
+    } else if (session.tool == Tool.edit) {
       if (!_onPicked(x, y)) {
         final model = session.modelNow(page);
         final line = model?.lineAt(x, y);
@@ -526,6 +767,18 @@ class _PageSheetState extends State<PageSheet> {
       return;
     }
     _dragTo = local;
+    final picked = session.picked;
+    if (_corner != null && picked is PickedDrawing) {
+      final (x, y) = _points(local);
+      setState(
+        () => _sized = _sizedTo(picked.drawing.quad.bounds, _corner!, x, y),
+      );
+      return;
+    }
+    if (_drawingWidth) {
+      setState(() {});
+      return;
+    }
     if (session.tool == Tool.read && _dragFrom != null) {
       unawaited(
         session
@@ -544,26 +797,48 @@ class _PageSheetState extends State<PageSheet> {
     }
     final from = _dragFrom, to = _dragTo;
     final moving = _moving;
+    final sized = _sized, drewWidth = _drawingWidth;
     _dragFrom = _dragTo = null;
     _moving = false;
+    _corner = null;
+    _sized = null;
+    _drawingWidth = false;
     setState(() {});
+    final had = session.picked;
+    if (sized != null && had is PickedDrawing) {
+      final was = had.drawing.quad.bounds;
+      if ((sized.width - was.width).abs() < 0.5 &&
+          (sized.height - was.height).abs() < 0.5) {
+        return;
+      }
+      await attempt(
+        context,
+        () => session.resize(page, had.drawing.drawing, sized),
+      );
+      return;
+    }
+    if (drewWidth && from != null && to != null) {
+      final (ax, ay) = _points(from);
+      final (bx, by) = _points(to);
+      final width = (bx - ax).abs();
+      await attempt(
+        context,
+        () => session.putText(
+          page,
+          ax < bx ? ax : bx,
+          ay < by ? ay : by,
+          // A short drag is a click with a shaky hand: one line.
+          width: width < 24 ? null : width,
+        ),
+      );
+      return;
+    }
     if (!moving || from == null || to == null) return;
     final dx = (to.dx - from.dx) / widget.zoom,
         dy = (to.dy - from.dy) / widget.zoom;
     if (dx.abs() < 0.5 && dy.abs() < 0.5) return;
     final picked = session.picked;
-    await attempt(context, () async {
-      if (picked is PickedLine) {
-        await session.move(page, lines: [picked.line.line], dx: dx, dy: dy);
-      } else if (picked is PickedDrawing) {
-        await session.move(
-          page,
-          drawings: [picked.drawing.drawing],
-          dx: dx,
-          dy: dy,
-        );
-      }
-    });
+    if (picked != null) await _moveBy(picked, dx, dy);
   }
 
   void _pointerAt(Offset local) {
@@ -574,7 +849,14 @@ class _PageSheetState extends State<PageSheet> {
         (session.tool == Tool.read && _linkAt(x, y) != null) ||
         _suggestionAt(x, y) != null;
     var text = false;
-    if (session.tool == Tool.edit) {
+    final corner = _cornerAt(local);
+    final overPicked = session.tool != Tool.read && _onPicked(x, y);
+    if (session.placing != null) {
+      action = false;
+    } else if (session.tool == Tool.move) {
+      final model = session.modelNow(page);
+      hover = model?.lineAt(x, y) ?? model?.drawingAt(x, y);
+    } else if (session.tool == Tool.edit) {
       final model = session.modelNow(page);
       final line = model?.lineAt(x, y);
       // Text that can be typed in shows the text cursor and no frame.
@@ -584,11 +866,15 @@ class _PageSheetState extends State<PageSheet> {
     }
     if (!identical(hover, _hover) ||
         action != _overAction ||
-        text != _overText) {
+        text != _overText ||
+        corner != _overCorner ||
+        overPicked != _overPicked) {
       setState(() {
         _hover = hover;
         _overAction = action;
         _overText = text;
+        _overCorner = corner;
+        _overPicked = overPicked;
       });
     }
   }
@@ -603,6 +889,44 @@ class _PageSheetState extends State<PageSheet> {
     final drag = _moving && _dragFrom != null && _dragTo != null
         ? (_dragTo! - _dragFrom!) / widget.zoom
         : Offset.zero;
+    final model = session.modelNow(page);
+    // What the pointer is over: with the move tool, all of its paragraph.
+    final hoverQuads = <Quad>[
+      if (_hover case final PageDrawing drawing) drawing.quad,
+      if (_hover case final PageLine line)
+        if (session.tool == Tool.move && model != null)
+          ...switch (_thingAt(
+            model,
+            (line.quad.points[0] + line.quad.points[4]) / 2,
+            (line.quad.points[1] + line.quad.points[5]) / 2,
+          )) {
+            PickedBlock(:final lines) => [for (final l in lines) l.quad],
+            _ => [line.quad],
+          }
+        else
+          line.quad,
+    ];
+    final pickedQuads = switch (picked) {
+      PickedLine(page: final p, :final line) when p == page => [line.quad],
+      PickedBlock(page: final p, :final lines) when p == page => [
+        for (final l in lines) l.quad,
+      ],
+      PickedDrawing(page: final p, :final drawing) when p == page => [
+        drawing.quad,
+      ],
+      _ => const <Quad>[],
+    };
+    Box? widthBox;
+    if (_drawingWidth && _dragFrom != null && _dragTo != null) {
+      final (ax, ay) = _points(_dragFrom!);
+      final (bx, by) = _points(_dragTo!);
+      widthBox = Box(
+        ax < bx ? ax : bx,
+        ay < by ? ay : by,
+        ax < bx ? bx : ax,
+        ay < by ? by : ay,
+      );
+    }
     // The caret and what is selected of the paragraph being typed in.
     final typing = _typing;
     (Offset, Offset)? caret;
@@ -614,9 +938,20 @@ class _PageSheetState extends State<PageSheet> {
       final at = selection.isValid
           ? selection.extentOffset
           : _typed.text.length;
-      caret = _caretAt(typing, at) ?? _lastCaret;
+      caret = _caretAt(typing, at);
+      if (caret == null && typing.para.lines.isEmpty) {
+        if (typing.fresh case final fresh?) {
+          // New text with nothing typed yet: the caret stands where it
+          // will start.
+          final z = widget.zoom;
+          caret = (
+            Offset(fresh.x * z, (fresh.y + fresh.size * 1.2) * z),
+            Offset(fresh.x * z, fresh.y * z),
+          );
+        }
+      }
+      caret ??= _lastCaret;
       _lastCaret = caret;
-      final model = session.modelNow(page);
       if (selection.isValid && !selection.isCollapsed && model != null) {
         for (final (slot, li) in typing.para.lines.indexed) {
           if (li >= model.lines.length) continue;
@@ -660,17 +995,30 @@ class _PageSheetState extends State<PageSheet> {
           ],
         ),
         child: MouseRegion(
-          cursor: _overAction
+          cursor: session.placing != null
+              ? SystemMouseCursors.precise
+              : _overCorner != null
+              ? (_overCorner!.isEven
+                    ? SystemMouseCursors.resizeUpLeftDownRight
+                    : SystemMouseCursors.resizeUpRightDownLeft)
+              : session.tool == Tool.move && (_overPicked || _hover != null)
+              ? SystemMouseCursors.move
+              : _overAction
               ? SystemMouseCursors.click
               : session.tool == Tool.read || _overText
               ? SystemMouseCursors.text
               : SystemMouseCursors.basic,
           onHover: (e) => _pointerAt(e.localPosition),
           onExit: (_) {
-            if (_hover != null || _overAction) {
+            if (_hover != null ||
+                _overAction ||
+                _overPicked ||
+                _overCorner != null) {
               setState(() {
                 _hover = null;
                 _overAction = false;
+                _overPicked = false;
+                _overCorner = null;
               });
             }
           },
@@ -701,23 +1049,22 @@ class _PageSheetState extends State<PageSheet> {
                     selection: picked is PickedText && picked.page == page
                         ? picked.quads
                         : const [],
-                    picked: switch (picked) {
-                      PickedLine(page: final p, :final line) when p == page =>
-                        line.quad,
-                      PickedDrawing(page: final p, :final drawing)
-                          when p == page =>
-                        drawing.quad,
-                      _ => null,
-                    },
+                    picked: pickedQuads,
+                    // A picture's corners can be dragged to size it.
+                    corners:
+                        picked is PickedDrawing &&
+                            picked.page == page &&
+                            session.tool != Tool.read &&
+                            !_moving
+                        ? (_sized ?? picked.drawing.quad.bounds)
+                        : null,
+                    sized: _sized,
+                    widthBox: widthBox,
                     pickedField: picked is PickedField && picked.page == page
                         ? picked.field.box
                         : null,
                     drag: drag,
-                    hover: switch (_hover) {
-                      final PageLine line => line.quad,
-                      final PageDrawing drawing => drawing.quad,
-                      _ => null,
-                    },
+                    hover: hoverQuads,
                     fields: [
                       for (final f in session.fieldsNow(page))
                         if (f.fillable) f.box,
@@ -797,7 +1144,11 @@ class _Marks extends CustomPainter {
   final double zoom;
   final List<(SearchHit, bool)> hits;
   final List<Quad> selection;
-  final Quad? picked, hover;
+  final List<Quad> picked, hover;
+
+  /// The box whose corners show handles; the box a picture is being sized
+  /// to; the width being drawn out for new text.
+  final Box? corners, sized, widthBox;
   final Box? pickedField;
   final Offset drag;
   final List<Box> fields, suggested;
@@ -820,6 +1171,9 @@ class _Marks extends CustomPainter {
     required this.hits,
     required this.selection,
     required this.picked,
+    required this.corners,
+    required this.sized,
+    required this.widthBox,
     required this.pickedField,
     required this.drag,
     required this.hover,
@@ -903,23 +1257,53 @@ class _Marks extends CustomPainter {
       );
     }
     fill.blendMode = BlendMode.srcOver;
-    if (hover != null && !identical(hover, picked)) {
+    for (final q in hover) {
+      if (picked.any((p) => identical(p, q))) continue;
       canvas.drawPath(
-        _path(hover!),
+        _path(q),
         line
           ..color = accent.withValues(alpha: .45)
           ..strokeWidth = 1,
       );
     }
-    if (picked != null) {
-      final path = _path(picked!, drag);
-      canvas.drawPath(path, fill..color = accentSoft);
-      canvas.drawPath(
-        path,
+    if (sized == null) {
+      for (final q in picked) {
+        final path = _path(q, drag);
+        canvas.drawPath(path, fill..color = accentSoft);
+        canvas.drawPath(
+          path,
+          line
+            ..color = accent
+            ..strokeWidth = 1.5,
+        );
+      }
+    }
+    for (final b in [sized, widthBox]) {
+      if (b == null) continue;
+      canvas.drawRect(_rect(b), fill..color = accentSoft);
+      canvas.drawRect(
+        _rect(b),
         line
           ..color = accent
           ..strokeWidth = 1.5,
       );
+    }
+    if (corners case final box?) {
+      for (final c in [
+        Offset(box.left, box.top),
+        Offset(box.right, box.top),
+        Offset(box.right, box.bottom),
+        Offset(box.left, box.bottom),
+      ]) {
+        final r = Rect.fromCenter(center: c * zoom, width: 8, height: 8);
+        canvas.drawRect(r, fill..color = accent);
+        canvas.drawRect(
+          r,
+          line
+            ..color = accentSoft
+            ..strokeWidth = 1,
+        );
+      }
     }
     if (pickedField != null) {
       canvas.drawRect(

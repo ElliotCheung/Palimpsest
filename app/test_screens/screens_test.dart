@@ -13,12 +13,14 @@ import 'dart:io';
 import 'dart:ui' as ui;
 
 import 'package:fluent_ui/fluent_ui.dart';
+import 'package:flutter/gestures.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:palimpsest/agent/bridge.dart';
 import 'package:palimpsest/app_settings.dart';
 import 'package:palimpsest/engine.dart';
+import 'package:palimpsest/session.dart';
 import 'package:palimpsest/ui/shell.dart';
 import 'package:palimpsest/ui/theme.dart';
 import 'package:path/path.dart' as p;
@@ -225,6 +227,79 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('typing-done')));
     await tester.pumpAndSettle();
     await shot('4-changed');
+
+    // Moving: a click picks the paragraph up, whole.
+    await tester.tap(find.byKey(const ValueKey('tool-Tool.move')));
+    await tester.pumpAndSettle();
+    final moving = (await session.model(
+      0,
+    )).lines.firstWhere((l) => l.text.contains('nearest boundary'));
+    await tester.tapAt(
+      await onPage(
+        0,
+        (moving.quad.bounds.left + moving.quad.bounds.right) / 2,
+        (moving.quad.bounds.top + moving.quad.bounds.bottom) / 2,
+      ),
+    );
+    await tester.pumpAndSettle();
+    await shot('4b-a-paragraph-picked-up');
+
+    // A picture put on the page waits to be dragged and sized.
+    session.placing = PlacingPicture(data('blue.png'));
+    await tester.pumpAndSettle();
+    await shot('4c-a-picture-waits-for-its-place');
+    await tester.tapAt(await onPage(0, 400, 180));
+    await tester.pumpAndSettle();
+    await shot('4d-the-picture-on-the-page');
+
+    // New text, typed where the click was, with the font controls under it.
+    await tester.tap(find.byKey(const ValueKey('bar-insert')));
+    await tester.pumpAndSettle();
+    await shot('4e-the-add-menu');
+    await tester.tap(find.byKey(const ValueKey('insert-text')));
+    await tester.pumpAndSettle();
+    await tester.tapAt(await onPage(0, 118, 236));
+    await tester.pumpAndSettle();
+    await tester.enterText(
+      find.byKey(const ValueKey('page-typing')),
+      'Reviewed on 4 May 2026',
+    );
+    await tester.pumpAndSettle();
+    await shot('4f-new-text');
+    await tester.tap(find.byKey(const ValueKey('typing-done')));
+    await tester.pumpAndSettle();
+
+    // The signature: drawn here, then put on a page like a picture.
+    await tester.tap(find.byKey(const ValueKey('bar-insert')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('insert-signature')));
+    await tester.pumpAndSettle();
+    final pad = tester.getTopLeft(find.byKey(const ValueKey('signature-pad')));
+    final pen = await tester.startGesture(
+      pad + const Offset(60, 110),
+      kind: PointerDeviceKind.mouse,
+    );
+    for (final by in const [
+      Offset(30, -60),
+      Offset(20, 70),
+      Offset(30, -50),
+      Offset(25, 40),
+      Offset(40, -30),
+      Offset(60, 20),
+      Offset(90, -10),
+    ]) {
+      await pen.moveBy(by);
+    }
+    await pen.up();
+    await tester.pump();
+    await shot('4g-signature');
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
+    // The page as it was, for what follows.
+    await session.undo();
+    await session.undo();
+    session.tool = Tool.edit;
+    await tester.pumpAndSettle();
 
     // An assistant asks to connect.
     Future<Map<String, dynamic>> agent(String tool, Map<String, dynamic> a) =>

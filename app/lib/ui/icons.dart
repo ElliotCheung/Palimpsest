@@ -19,6 +19,9 @@ abstract final class AppIcons {
   /// arrow-left
   static const back = IconData(0xe058, fontFamily: _font);
 
+  /// text-b
+  static const bold = IconData(0xe5be, fontFamily: _font);
+
   /// x
   static const cancel = IconData(0xe4f6, fontFamily: _font);
 
@@ -76,6 +79,9 @@ abstract final class AppIcons {
   /// info
   static const info = IconData(0xe2ce, fontFamily: _font);
 
+  /// text-italic
+  static const italic = IconData(0xe5c0, fontFamily: _font);
+
   /// key
   static const key = IconData(0xe2d6, fontFamily: _font);
 
@@ -124,8 +130,14 @@ abstract final class AppIcons {
   /// gear-six
   static const settings = IconData(0xe272, fontFamily: _font);
 
+  /// signature
+  static const signature = IconData(0xebac, fontFamily: _font);
+
   /// swap
   static const swap = IconData(0xe83c, fontFamily: _font);
+
+  /// text-t
+  static const text = IconData(0xe48a, fontFamily: _font);
 
   /// arrow-u-up-left
   static const undo = IconData(0xe08a, fontFamily: _font);

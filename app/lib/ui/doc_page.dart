@@ -23,6 +23,7 @@ class DocActions {
       close,
       undo,
       redo;
+  final Future<void> Function() insertPicture, insertSignature;
   final VoidCallback facts, ownerPassword, copy;
   final Future<void> Function(Picked picked) removePicked;
   final Future<void> Function(PickedDrawing picked) replacePicture;
@@ -35,6 +36,8 @@ class DocActions {
     required this.close,
     required this.undo,
     required this.redo,
+    required this.insertPicture,
+    required this.insertSignature,
     required this.facts,
     required this.ownerPassword,
     required this.copy,
@@ -79,7 +82,7 @@ class DocPage extends StatelessWidget {
         children: [
           _Bar(session: session, view: view, actions: actions),
           if (view.findOpen) _FindBar(session: session, view: view),
-          if (session.tool == Tool.edit && !info.mayChange)
+          if (session.tool != Tool.read && !info.mayChange)
             Padding(
               padding: const EdgeInsets.fromLTRB(12, 8, 12, 0),
               child: Notice(
@@ -116,6 +119,11 @@ class DocPage extends StatelessWidget {
   );
 }
 
+/// Runs what a menu item opens once the menu itself has closed, so that a
+/// dialog is not opened under it.
+void _afterMenu(Future<void> Function() action) =>
+    unawaited(Future<void>.delayed(Duration.zero, action));
+
 /// The bar over the pages: the tool in hand, undo and redo, how large the
 /// pages are, and what to do with the file.
 class _Bar extends StatelessWidget {
@@ -145,15 +153,47 @@ class _Bar extends StatelessWidget {
             const SizedBox(width: 4),
           ],
           SizedBox(
-            width: 168,
+            width: 232,
             child: Segmented<Tool>(
               keyPrefix: 'tool',
-              items: const [(Tool.read, 'Read'), (Tool.edit, 'Edit')],
+              items: const [
+                (Tool.read, 'Read'),
+                (Tool.edit, 'Edit'),
+                (Tool.move, 'Move'),
+              ],
               selected: session.tool,
               onChanged: locked ? null : (tool) => session.tool = tool,
             ),
           ),
           const SizedBox(width: 8),
+          if (!locked) ...[
+            DropDownButton(
+              key: const ValueKey('bar-insert'),
+              disabled: !session.info.mayChange,
+              title: iconLabel(AppIcons.add, 'Add'),
+              items: [
+                MenuFlyoutItem(
+                  key: const ValueKey('insert-text'),
+                  leading: const Icon(AppIcons.text, size: 16),
+                  text: const Text('Text'),
+                  onPressed: () => session.placing = const PlacingText(),
+                ),
+                MenuFlyoutItem(
+                  key: const ValueKey('insert-picture'),
+                  leading: const Icon(AppIcons.image, size: 16),
+                  text: const Text('Picture…'),
+                  onPressed: () => _afterMenu(actions.insertPicture),
+                ),
+                MenuFlyoutItem(
+                  key: const ValueKey('insert-signature'),
+                  leading: const Icon(AppIcons.signature, size: 16),
+                  text: const Text('Signature…'),
+                  onPressed: () => _afterMenu(actions.insertSignature),
+                ),
+              ],
+            ),
+            const SizedBox(width: 8),
+          ],
           Tooltip(
             message: last == null
                 ? 'Nothing to undo'
@@ -526,7 +566,10 @@ class _PickedPanel extends StatelessWidget {
   Widget build(BuildContext context) {
     final picked = session.picked;
     final typing = session.typing;
-    if (picked == null && typing == null) return const SizedBox.shrink();
+    final placing = session.placing;
+    if (picked == null && typing == null && placing == null) {
+      return const SizedBox.shrink();
+    }
     return Container(
       key: const ValueKey('picked-panel'),
       padding: const EdgeInsets.fromLTRB(16, 12, 16, 14),
@@ -538,7 +581,21 @@ class _PickedPanel extends StatelessWidget {
         ],
       ),
       child: switch (picked) {
-        null => _TypingBar(session: session, typing: typing!),
+        null when placing != null => _PlacingBar(
+          session: session,
+          placing: placing,
+        ),
+        null => _TypingBar(
+          // Another paragraph, or new text, has its own font to show.
+          key: ObjectKey(typing),
+          session: session,
+          typing: typing!,
+        ),
+        PickedBlock() => _BlockPanel(
+          session: session,
+          picked: picked,
+          actions: actions,
+        ),
         PickedLine() => _LineEditor(
           // A line that changed under it is a new line to edit.
           key: ValueKey(
@@ -570,15 +627,114 @@ class _PickedPanel extends StatelessWidget {
   }
 }
 
-/// Shown under the pages while a paragraph is typed in: what it is set in,
-/// anything the person should know, and the two ways out.
-class _TypingBar extends StatelessWidget {
+/// Shown while something waits for the click that puts it on a page.
+class _PlacingBar extends StatelessWidget {
   final DocSession session;
-  final Typing typing;
-  const _TypingBar({required this.session, required this.typing});
+  final Placing placing;
+  const _PlacingBar({required this.session, required this.placing});
 
   @override
   Widget build(BuildContext context) {
+    final (icon, title, how) = switch (placing) {
+      PlacingText() => (
+        AppIcons.text,
+        'New text',
+        'Click on a page where it should start, then type. Drag across instead to give it a width: its words then stay inside it.',
+      ),
+      PlacingPicture(signature: true) => (
+        AppIcons.signature,
+        'Your signature',
+        'Click on a page where its top left corner should be. You can drag it and size it afterwards.',
+      ),
+      PlacingPicture() => (
+        AppIcons.image,
+        'A picture',
+        'Click on a page where its top left corner should be. You can drag it and size it afterwards.',
+      ),
+    };
+    return Row(
+      key: const ValueKey('placing-bar'),
+      children: [
+        Icon(icon, size: 18, color: context.text2),
+        const SizedBox(width: 10),
+        Expanded(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(title, style: context.bodyStrong),
+              Text(how, style: context.caption),
+            ],
+          ),
+        ),
+        const SizedBox(width: 12),
+        Button(
+          key: const ValueKey('placing-cancel'),
+          onPressed: () => session.placing = null,
+          child: const Text('Leave it'),
+        ),
+      ],
+    );
+  }
+}
+
+/// The sizes offered for text, in points.
+const _sizes = <double>[
+  6, 7, 8, 9, 10, 10.5, 11, 12, 14, 16, 18, 20, 24, 28, 36, 48, 72, //
+];
+
+String _points(double size) =>
+    size.toStringAsFixed(size == size.roundToDouble() ? 0 : 1);
+
+/// Shown under the pages while text is typed on one: what it is set in and
+/// the way to set it otherwise, anything the person should know, and the
+/// two ways out.
+class _TypingBar extends StatefulWidget {
+  final DocSession session;
+  final Typing typing;
+  const _TypingBar({super.key, required this.session, required this.typing});
+
+  @override
+  State<_TypingBar> createState() => _TypingBarState();
+}
+
+class _TypingBarState extends State<_TypingBar> {
+  List<String> _families = const [];
+  bool _working = false;
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(
+      widget.session.fontFamilies().then((families) {
+        if (mounted) setState(() => _families = families);
+      }, onError: (_) {}),
+    );
+  }
+
+  Future<void> _set({
+    String? font,
+    double? size,
+    bool? bold,
+    bool? italic,
+  }) async {
+    if (_working) return;
+    setState(() => _working = true);
+    await attempt(
+      context,
+      () => widget.session.restyle(
+        font: font,
+        size: size,
+        bold: bold,
+        italic: italic,
+      ),
+    );
+    if (mounted) setState(() => _working = false);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final session = widget.session, typing = widget.typing;
     final model = session.modelNow(typing.page);
     final line =
         model != null &&
@@ -586,13 +742,25 @@ class _TypingBar extends StatelessWidget {
             typing.para.lines.first < model.lines.length
         ? model.lines[typing.para.lines.first]
         : null;
-    final about = [
-      'Page ${typing.page + 1}',
-      if (line != null && line.font.isNotEmpty) line.font,
-      if (line != null && line.size > 0)
-        '${line.size.toStringAsFixed(line.size == line.size.roundToDouble() ? 0 : 1)} pt',
-    ].join('  ·  ');
+    final fresh = typing.fresh;
+    final name = line?.font ?? '';
+    final size = fresh?.size ?? line?.size ?? 0;
+    // What the font's own name says of it, where nothing else does.
+    final bold =
+        fresh?.bold ??
+        RegExp(
+          r'bold|black|heavy|semibold|cmbx',
+          caseSensitive: false,
+        ).hasMatch(name);
+    final italic =
+        fresh?.italic ??
+        RegExp(
+          r'italic|oblique|cmti|cmsl',
+          caseSensitive: false,
+        ).hasMatch(name);
+    final selected = typing.from != typing.to;
     final trouble = typing.trouble, note = typing.note;
+    final can = !_working && session.info.mayChange;
     return Row(
       children: [
         Expanded(
@@ -600,13 +768,22 @@ class _TypingBar extends StatelessWidget {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text(about, style: context.caption),
+              Text(
+                [
+                  'Page ${typing.page + 1}',
+                  if (fresh != null) 'New text',
+                  if (name.isNotEmpty) name,
+                ].join('  ·  '),
+                style: context.caption,
+              ),
               const SizedBox(height: 2),
               Text(
                 trouble != null
                     ? 'The page does not show this yet. $trouble'
                     : note ??
-                          (typing.para.wraps
+                          (fresh != null
+                              ? 'Type on the page. The font and the size here are for all of it.'
+                              : typing.para.wraps
                               ? 'Type on the page. The paragraph sets itself again as you go; the rest of the page stays.'
                               : 'Type on the page. This line stands alone, so it grows and shrinks at its end.'),
                 key: const ValueKey('typing-note'),
@@ -615,6 +792,86 @@ class _TypingBar extends StatelessWidget {
                 ),
               ),
             ],
+          ),
+        ),
+        const SizedBox(width: 12),
+        // The keys may go to these for a moment: the typing waits.
+        Listener(
+          onPointerDown: (_) => typing.held = true,
+          child: Tooltip(
+            message: fresh != null || !selected
+                ? 'The font, for all of this text'
+                : 'The font, for what is selected',
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                SizedBox(
+                  width: 176,
+                  child: ComboBox<String>(
+                    key: const ValueKey('typing-font'),
+                    isExpanded: true,
+                    value: _families.contains(fresh?.font) ? fresh?.font : null,
+                    placeholder: Text(
+                      name.isEmpty ? 'Font' : name,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                    items: [
+                      for (final family in _families)
+                        ComboBoxItem(value: family, child: Text(family)),
+                    ],
+                    onChanged: can && _families.isNotEmpty
+                        ? (family) {
+                            if (family != null) unawaited(_set(font: family));
+                          }
+                        : null,
+                  ),
+                ),
+                const SizedBox(width: 6),
+                SizedBox(
+                  width: 100,
+                  child: ComboBox<double>(
+                    key: const ValueKey('typing-size'),
+                    isExpanded: true,
+                    value: _sizes.contains(size) ? size : null,
+                    placeholder: Text(
+                      size > 0 ? '${_points(size)} pt' : 'Size',
+                      maxLines: 1,
+                      softWrap: false,
+                    ),
+                    items: [
+                      for (final s in _sizes)
+                        ComboBoxItem(value: s, child: Text('${_points(s)} pt')),
+                    ],
+                    onChanged: can
+                        ? (s) {
+                            if (s != null) unawaited(_set(size: s));
+                          }
+                        : null,
+                  ),
+                ),
+                const SizedBox(width: 6),
+                Tooltip(
+                  message: bold ? 'Not bold' : 'Bold',
+                  child: ToggleButton(
+                    key: const ValueKey('typing-bold'),
+                    checked: bold,
+                    onChanged: can ? (on) => unawaited(_set(bold: on)) : null,
+                    child: const Icon(AppIcons.bold, size: 14),
+                  ),
+                ),
+                const SizedBox(width: 4),
+                Tooltip(
+                  message: italic ? 'Upright' : 'Italic',
+                  child: ToggleButton(
+                    key: const ValueKey('typing-italic'),
+                    checked: italic,
+                    onChanged: can ? (on) => unawaited(_set(italic: on)) : null,
+                    child: const Icon(AppIcons.italic, size: 14),
+                  ),
+                ),
+              ],
+            ),
           ),
         ),
         const SizedBox(width: 12),
@@ -628,6 +885,63 @@ class _TypingBar extends StatelessWidget {
           key: const ValueKey('typing-done'),
           onPressed: () => session.endTyping(),
           child: const Text('Done'),
+        ),
+      ],
+    );
+  }
+}
+
+/// The paragraph or the line the move tool has picked.
+class _BlockPanel extends StatelessWidget {
+  final DocSession session;
+  final PickedBlock picked;
+  final DocActions actions;
+  const _BlockPanel({
+    required this.session,
+    required this.picked,
+    required this.actions,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final lines = picked.lines.length;
+    return Row(
+      key: const ValueKey('block-panel'),
+      children: [
+        Icon(AppIcons.move, size: 18, color: context.text2),
+        const SizedBox(width: 10),
+        Expanded(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                picked.whole
+                    ? 'Paragraph on page ${picked.page + 1}'
+                    : 'Line on page ${picked.page + 1}',
+                style: context.bodyStrong,
+              ),
+              Text(
+                [
+                  if (picked.whole) plural(lines, 'line'),
+                  'Drag it to move it, or use the arrow keys',
+                  if (picked.whole)
+                    'Click a line of it to pick that line alone',
+                ].join('  ·  '),
+                style: context.caption,
+              ),
+            ],
+          ),
+        ),
+        Button(
+          key: const ValueKey('block-remove'),
+          onPressed: () => actions.removePicked(picked),
+          child: iconLabel(AppIcons.delete, 'Remove'),
+        ),
+        const SizedBox(width: 8),
+        Button(
+          onPressed: () => session.pick(null),
+          child: const Text('Let go'),
         ),
       ],
     );
@@ -860,7 +1174,7 @@ class _DrawingPanel extends StatelessWidget {
                   if (drawing.isImage && drawing.width > 0)
                     '${drawing.width} × ${drawing.height} pixels',
                   '${box.width.toStringAsFixed(0)} × ${box.height.toStringAsFixed(0)} pt on the page',
-                  'Drag it to move it',
+                  'Drag it to move it, or a corner to size it',
                 ].join('  ·  '),
                 style: context.caption,
               ),
