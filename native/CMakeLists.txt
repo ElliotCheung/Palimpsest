@@ -36,7 +36,9 @@ if(WIN32)
   # this DLL has to use the same runtime.
   set_property(TARGET palimpsest_native PROPERTY MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>DLL")
   target_link_libraries(palimpsest_native PRIVATE advapi32 shell32 ole32)
-  target_compile_definitions(palimpsest_native PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN _CRT_SECURE_NO_WARNINGS)
+  # FZ_DLL_CLIENT: MuPDF's constants (fz_identity and the like) live in its
+  # DLL, and the Visual C++ linker only finds them when they are imported.
+  target_compile_definitions(palimpsest_native PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN _CRT_SECURE_NO_WARNINGS FZ_DLL_CLIENT)
 endif()
 if(MSVC)
   # /Zc:preprocessor: the standard preprocessor, which knows __VA_OPT__.
