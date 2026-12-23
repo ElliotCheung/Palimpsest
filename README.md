@@ -10,8 +10,9 @@ waits for you.
 A palimpsest is a page that was written on again while the first writing still
 shows. The icon is that: a slip of clay and its outline in pen, a step apart.
 
-Status: **0.1.0. It builds, passes its tests and starts on Windows, Linux and
-macOS on GitHub's build machines; nobody has used it on Windows or macOS yet.**
+Status: **0.2.0. It builds, passes its tests and starts on Windows, Linux and
+macOS on GitHub's build machines. Its author has tried it by hand on Windows;
+nobody has used it on macOS yet.**
 See "What is tested" below. The design is in [docs/design.md](docs/design.md).
 
 ## What it does
@@ -186,10 +187,10 @@ widths, a made-up journal page and a double-spaced page):
   and their saving to a file, forms, undo, save and protection);
 - the window through `app/test` (open, password, find, select and copy, type
   into a paragraph on the page, a paragraph that grows, typing across two
-  columns, set words in another
-  size, add text, a picture and a signature, move a paragraph, move, size and
-  remove a picture, save a picture to a file, fill a form, save, close with changes, accept and dismiss
-  an assistant's suggestions);
+  columns, set words in another size, add text, a picture and a signature,
+  move a paragraph, move, size and remove a picture, save a picture to a
+  file, fill a form, save, close with changes, accept and dismiss an
+  assistant's suggestions);
 - the assistant link through `app/test/agent*` (permission, every tool, the MCP
   protocol itself), and on Linux and macOS the socket itself
   (`core/test/agent_socket_test.dart`);
@@ -199,13 +200,15 @@ widths, a made-up journal page and a double-spaced page):
 - on Windows, the installer: installed, started, installed over while a helper
   runs, uninstalled, nothing left behind.
 
-By hand, on Linux only: opening a file and typing into a paragraph with real
-key presses.
+By hand: on Linux, opening a file and typing into a paragraph with real key
+presses; on Windows, the author tried what is new in 0.2.0 with an installer
+that the Windows check built.
 
 Not tested yet:
 
-- **Use by a person on Windows or macOS.** The checks start the app there and
-  talk to it; nobody has looked at the window or worked in it.
+- **Use by a person on macOS, and more than a first try on Windows.** The
+  checks start the app there and talk to it; on macOS nobody has looked at
+  the window or worked in it.
 - The open and save dialogs, on every system (no test opens one), and fonts
   found on Windows and macOS.
 - Files made by Microsoft Word itself (the Word-like sample is from
