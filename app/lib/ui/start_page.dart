@@ -21,12 +21,16 @@ class StartPage extends StatefulWidget {
   /// Why the last file did not open, when it did not.
   final ({String title, String? help, String? details})? problem;
 
+  /// Starts setting up an assistant; offered until one is.
+  final VoidCallback? onAssistant;
+
   const StartPage({
     super.key,
     required this.settings,
     required this.onOpen,
     required this.onChoose,
     this.problem,
+    this.onAssistant,
   });
 
   @override
@@ -126,6 +130,28 @@ class _StartPageState extends State<StartPage> {
                         textAlign: TextAlign.center,
                         style: context.caption.copyWith(color: context.text3),
                       ),
+                      if (widget.onAssistant case final setUp?
+                          when widget.settings.hosts.isEmpty) ...[
+                        const SizedBox(height: 10),
+                        Wrap(
+                          alignment: WrapAlignment.center,
+                          crossAxisAlignment: WrapCrossAlignment.center,
+                          children: [
+                            Text(
+                              'An assistant such as Claude Code can read a file with you and '
+                              'suggest changes.',
+                              style: context.caption.copyWith(
+                                color: context.text3,
+                              ),
+                            ),
+                            HyperlinkButton(
+                              key: const ValueKey('start-assistant'),
+                              onPressed: setUp,
+                              child: const Text('Set one up'),
+                            ),
+                          ],
+                        ),
+                      ],
                       const SizedBox(height: 44),
                       if (recent.isEmpty)
                         Text(

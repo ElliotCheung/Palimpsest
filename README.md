@@ -51,6 +51,7 @@ See "What is tested" below. The design is in [docs/design.md](docs/design.md).
 - **Assistants**: Palimpsest serves 12 tools over MCP (`palimpsest.exe --mcp`
   on Windows, the helper `palimpsest-mcp` beside the app elsewhere). Changes arrive
   as suggestions you accept or dismiss, and an assistant can only save a copy.
+  [How to set one up](docs/assistants.md).
 
 Not in it: making PDFs from other formats, annotations, page reorder or
 merge, signing with a certificate, OCR.
@@ -148,16 +149,12 @@ unseen helper runs, and uninstalls it, and fails if anything is left behind.
 
 ## Connect an assistant
 
-Settings > Assistant shows the command with your own path and key. It has this
-shape:
+**Settings › Assistants › Set up…** goes through it step by step for Claude Code,
+Claude Desktop, Codex, Pi or another, and says when the assistant is there.
+**[docs/assistants.md](docs/assistants.md)** has the same steps in full, what to ask first,
+and what to do when it does not connect.
 
-```
-claude mcp add palimpsest -- "C:\path\to\palimpsest.exe" --mcp --key <key>     (Windows)
-claude mcp add palimpsest -- "/path/to/palimpsest-mcp" --mcp --key <key>        (Linux, macOS)
-```
-
-Open a PDF in Palimpsest, then ask the assistant to work on it. The first time,
-the window asks whether to allow it. The helper and the window find each other
+An assistant that was not set up can ask too: the window then asks whether to allow it.The helper and the window find each other
 through a named pipe on Windows and a socket in your own runtime folder
 elsewhere; nothing listens on the network.
 

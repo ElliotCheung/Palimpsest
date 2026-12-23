@@ -643,6 +643,9 @@ class AppShellState extends State<AppShell> {
     initial: initial,
   );
 
+  void _setUpAssistant() =>
+      unawaited(setUpAssistant(context, widget.settings, widget.bridge));
+
   void _shortcuts() => showDialog<void>(
     context: context,
     barrierColor: dialogScrim,
@@ -813,6 +816,13 @@ class AppShellState extends State<AppShell> {
       ),
       PaletteItem(
         group: 'Actions',
+        icon: AppIcons.robot,
+        label: 'Set up an assistant',
+        keywords: 'mcp claude code desktop codex connect',
+        onRun: _setUpAssistant,
+      ),
+      PaletteItem(
+        group: 'Actions',
         icon: AppIcons.info,
         label: 'Keyboard shortcuts',
         detail: 'F1',
@@ -899,6 +909,7 @@ class AppShellState extends State<AppShell> {
             onOpen: _open,
             onChoose: _choose,
             problem: _problem,
+            onAssistant: _setUpAssistant,
           )
         : KeyedSubtree(
             key: ObjectKey(session),

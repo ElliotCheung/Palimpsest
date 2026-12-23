@@ -1,16 +1,13 @@
-import 'dart:convert';
-
 import 'package:fluent_ui/fluent_ui.dart';
-import 'package:flutter/services.dart';
 import 'package:paper_clay/agent.dart';
 import 'package:paper_clay/agent_now.dart';
+import 'package:paper_clay/agent_setup.dart';
 import 'package:paper_clay/agent_task.dart';
 
 import '../agent/bridge.dart';
 import '../app_settings.dart';
 import '../host.dart';
 import '../session.dart';
-import 'dialogs.dart';
 import 'theme.dart';
 import 'widgets/common.dart';
 import 'widgets/kit.dart';
@@ -202,103 +199,50 @@ class _Activity extends StatelessWidget {
   }
 }
 
-/// The command an assistant host runs to reach this Palimpsest. [exe] is
-/// the program to start, when it is not this one's own (see
-/// [assistantProgram]).
-String assistantCommand(String key, {String? exe}) {
-  final path = exe ?? assistantProgram();
-  return 'claude mcp add palimpsest -- "$path" --mcp --key $key';
-}
+/// What an assistant's host starts to reach this Palimpsest. [exe] is the
+/// program to start, when it is not this one's own (see [assistantProgram]).
+AgentServer assistantServer(String key, {String? exe}) => AgentServer(
+  'palimpsest',
+  program: exe ?? assistantProgram(),
+  arguments: ['--mcp', '--key', key],
+);
 
-String assistantConfig(String key, {String? exe}) =>
-    const JsonEncoder.withIndent('  ').convert({
-      'mcpServers': {
-        'palimpsest': {
-          'command': exe ?? assistantProgram(),
-          'args': ['--mcp', '--key', key],
-        },
-      },
-    });
-
-/// Sets up a host: asks its name, then shows the command once.
-Future<void> setUpAssistant(BuildContext context, AppSettings settings) async {
-  final name = await showTextPrompt(
+/// Goes with the person from choosing their assistant to seeing it connected.
+/// Assistants are let in again if that was switched off: asking to set one up
+/// is asking for that.
+Future<void> setUpAssistant(
+  BuildContext context,
+  AppSettings settings, [
+  AgentBridge? bridge,
+]) {
+  if (!settings.assistants) {
+    settings.assistants = true;
+    bridge?.start();
+  }
+  final key = newPairingKey();
+  final hash = pairingKeyHash(key);
+  return showAgentSetup(
     context,
-    title: 'Set up an assistant',
-    label: 'Its name in Palimpsest',
-    initial: 'Claude Code',
-    help:
-        'Palimpsest makes a pairing key for it. With the key it connects without asking; '
-        'you can forget it here at any time.',
-  );
-  final clean = name?.trim() ?? '';
-  if (clean.isEmpty || !context.mounted) return;
-  final key = settings.addHost(clean);
-  await showDialog<void>(
-    context: context,
-    builder: (context) => PaperDialog(
-      constraints: const BoxConstraints(maxWidth: 680),
-      title: Text('Connect $clean'),
-      content: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          const Text('For Claude Code, run this once in a terminal:'),
-          const SizedBox(height: 8),
-          _CopyBox(assistantCommand(key)),
-          const SizedBox(height: 16),
-          const Text(
-            'Other MCP hosts: add this server to their configuration:',
-          ),
-          const SizedBox(height: 8),
-          _CopyBox(assistantConfig(key)),
-          const SizedBox(height: 12),
-          Text(
-            'The key is shown only now. Palimpsest must be open for the assistant to connect, '
-            'and it works on the file open in the window.',
-            style: context.caption,
-          ),
-        ],
-      ),
-      actions: [
-        FilledButton(
-          onPressed: () => Navigator.of(context).pop(),
-          child: const Text('Done'),
-        ),
-      ],
-    ),
-    barrierColor: dialogScrim,
-  );
-}
-
-class _CopyBox extends StatelessWidget {
-  final String text;
-  const _CopyBox(this.text);
-
-  @override
-  Widget build(BuildContext context) => Container(
-    padding: const EdgeInsets.fromLTRB(12, 8, 4, 8),
-    decoration: BoxDecoration(
-      color: context.subtle,
-      border: Border.all(color: context.stroke),
-      borderRadius: Metrics.controlRadius,
-    ),
-    child: Row(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Expanded(child: SelectableText(text, style: context.mono)),
-        Tooltip(
-          message: 'Copy',
-          child: IconButton(
-            icon: const Icon(AppIcons.copy, size: 14),
-            onPressed: () async {
-              await Clipboard.setData(ClipboardData(text: text));
-              if (context.mounted) notify(context, 'Copied');
-            },
-          ),
-        ),
-      ],
-    ),
+    app: 'Palimpsest',
+    server: assistantServer(key),
+    onSave: (name) {
+      final taken = {
+        for (final h in settings.hosts)
+          if (h.keyHash != hash) h.name,
+      };
+      var free = name;
+      for (var n = 2; taken.contains(free); n++) {
+        free = '$name $n';
+      }
+      settings.rememberHost(free, key);
+    },
+    onDiscard: () => settings.forgetHost(hash),
+    changes: bridge ?? settings,
+    connected: () => bridge?.connectedKeyHash == hash,
+    ask: 'Connect to Palimpsest and tell me which file is open.',
+    note:
+        'It reads the open file and suggests changes. Each one waits for you to '
+        'accept or dismiss, and nothing in the file changes before that.',
   );
 }
 
@@ -374,16 +318,26 @@ class AssistantSettings extends StatelessWidget {
           SettingRow(
             title: 'Set up an assistant',
             description:
-                'Gives it a pairing key, so it connects without asking each time.',
-            control: Button(
-              onPressed: () => setUpAssistant(context, settings),
-              child: const Text('Set up…'),
-            ),
+                'Claude Code, Claude Desktop, Codex or another. It shows what to '
+                'do, step by step, and says when the assistant is there.',
+            control: settings.hosts.isEmpty
+                ? FilledButton(
+                    key: const ValueKey('assistant-setup'),
+                    onPressed: () => setUpAssistant(context, settings, b),
+                    child: const Text('Set up…'),
+                  )
+                : Button(
+                    key: const ValueKey('assistant-setup'),
+                    onPressed: () => setUpAssistant(context, settings, b),
+                    child: const Text('Set up…'),
+                  ),
           ),
           for (final h in settings.hosts)
             SettingRow(
               title: h.name,
-              description: 'Connects without asking.',
+              description: b?.connectedKeyHash == h.keyHash
+                  ? 'Connected now.'
+                  : 'Connects without asking whenever Palimpsest is open.',
               control: HyperlinkButton(
                 onPressed: () => settings.forgetHost(h.keyHash),
                 child: const Text('Forget'),

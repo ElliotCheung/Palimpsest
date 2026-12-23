@@ -156,6 +156,9 @@ class AgentBridge extends ChangeNotifier {
   int? _client, _candidate, _pid;
   String? _candidateKey;
   bool remembered = false;
+
+  /// The hash of the connected host's pairing key, when it was set up.
+  String? connectedKeyHash;
   final _declined = <int>{};
 
   /// Helper processes the person allowed (or declined) since connections
@@ -476,6 +479,7 @@ class AgentBridge extends ChangeNotifier {
     _client = null;
     _pid = null;
     remembered = false;
+    connectedKeyHash = null;
   }
 
   /// Lets the asking assistant work on the file; [remember] sets it up so
@@ -486,6 +490,7 @@ class AgentBridge extends ChangeNotifier {
     final key = _candidateKey;
     if (remember && key != null) settings.rememberHost(clientName, key);
     _attach(candidate, remembered: remember && key != null);
+    if (remember && key != null) connectedKeyHash = pairingKeyHash(key);
     notifyListeners();
   }
 
@@ -731,6 +736,7 @@ class AgentBridge extends ChangeNotifier {
       _pid = pid;
       if (known != null) {
         _attach(client, remembered: true, again: again != null);
+        connectedKeyHash = known.keyHash;
       } else if (again != null) {
         // The same helper process the person allowed earlier, back after
         // letting go of an idle connection or losing it.
