@@ -164,3 +164,25 @@ jobs:
           name: palimpsest-windows-x64
           path: app/build/windows/x64/runner/Release/
           retention-days: 14
+
+  # A v* tag's build puts its installer on that tag's release, which stays a
+  # draft until someone publishes it. Only this job may write to the repo.
+  release:
+    name: Put the installer on this tag's release
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: validate
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      actions: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - run: |
+          tag="$GITHUB_REF_NAME"
+          gh run download "$GITHUB_RUN_ID" --name Palimpsest-setup --dir out
+          gh release view "$tag" > /dev/null 2>&1 ||
+            gh release create "$tag" --draft --verify-tag --title "Palimpsest ${tag#v}" --notes 'Notes to come.'
+          gh release upload "$tag" out/* --clobber
