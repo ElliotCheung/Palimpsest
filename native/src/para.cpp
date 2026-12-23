@@ -24,12 +24,29 @@ struct Piece {
   bool brk = false;     // where a line ended; nothing is drawn
   uint8_t join = 0;     // for brk: how the two lines read together
   bool soft = false;    // the hyphen of a broken word
+  bool tied = false;    // room that is no place for a line to end: a thin space, the white under a rule
+  bool stretch = false; // a kern next to a space: what a justified line added to that space
+  int rule = -1;        // the rule drawn over or under it (a root's bar, an underline), if one is
+  float at = 0;         // where it stood along its line, for a piece of the page
   float w = 0;          // page points
   float extra = 0;      // more room after it
   std::string fontRes;  // a font resource other than its run's
   std::string bytes;    // the character code, when fresh
   bool blank = false;   // a space glyph
   std::u32string text;
+  // How a glyph is set, wherever it is moved to: the font resource it is in,
+  // its size on the page, how far it stands above its line's baseline (an
+  // exponent does, an index stands below), and its advance in ems.
+  int src = -1;         // the run it was read from, or whose font state it shares
+  std::string face;
+  float em = 0;
+  float lift = 0;
+  float unit = 0;
+  bool spaceCode = false;  // the one-byte code 32, which takes word spacing
+  // In the run that writes it now: a size and a rise other than that run's.
+  float size = 0;
+  bool lifted = false;
+  float rise = 0;
 };
 
 struct Token {
@@ -61,7 +78,7 @@ std::u32string tidy(const std::string& text) {
 }
 
 bool glue(const Piece& p) {
-  return !p.brk && (p.kind == LineAtom::Gap || p.kind == LineAtom::XGap || p.blank ||
+  return !p.brk && !p.tied && (p.kind == LineAtom::Gap || p.kind == LineAtom::XGap || p.blank ||
                     (p.kind == LineAtom::G && p.text == U" "));
 }
 
@@ -73,6 +90,11 @@ int units16(const std::u32string& text, size_t upTo) {
 
 float startOf(const Line& line) { return dot(line.origin, line.dir); }
 
+// How far a run's baseline stands above its line's.
+float liftOf(const Run& run, const Line& line) {
+  return dot(fz_make_point(run.origin.x - line.origin.x, run.origin.y - line.origin.y), line.up);
+}
+
 // What each run of a changed line now holds and where it starts.
 struct Layout {
   std::vector<float> newStart, newWidth;
@@ -83,10 +105,11 @@ struct Layout {
 
 void segmentsOf(const Run& run, const PageModel& m, const std::vector<const Piece*>& mine,
                 std::vector<Segment>& segments) {
-  const float unit = run.size * run.scale * run.sx;  // page points per em of kern
   // A space is a number of its own, so that two spaces read back as two.
   bool spaceBefore = false;
   auto kern = [&](Segment& seg, float w, bool space = false) {
+    // Page points per em of kern: a kern counts in the size in force.
+    const float unit = (seg.size != 0 ? seg.size : run.size) * run.scale * run.sx;
     if (std::fabs(unit) < 1e-6f || std::fabs(w) < 1e-5f) return;
     const float number = -w * 1000.0f / unit;
     const bool apart = space && spaceBefore;
@@ -112,10 +135,19 @@ void segmentsOf(const Run& run, const PageModel& m, const std::vector<const Piec
   for (const Piece* p : mine) {
     const Piece& piece = *p;
     const bool inked = piece.kind == LineAtom::G;
-    const std::string res = inked ? piece.fontRes : (segments.empty() ? piece.fontRes : segments.back().fontRes);
-    if (segments.empty() || segments.back().fontRes != res) {
+    // Room between letters is set in whatever is in force.
+    const bool follow = !inked && !segments.empty();
+    const std::string res = follow ? segments.back().fontRes : piece.fontRes;
+    const float size = follow ? segments.back().size : (inked ? piece.size : 0);
+    const bool lifted = follow ? segments.back().lifted : (inked && piece.lifted);
+    const float rise = follow ? segments.back().rise : (inked ? piece.rise : 0);
+    if (segments.empty() || segments.back().fontRes != res || segments.back().size != size ||
+        segments.back().lifted != lifted || (lifted && segments.back().rise != rise)) {
       segments.emplace_back();
       segments.back().fontRes = res;
+      segments.back().size = size;
+      segments.back().lifted = lifted;
+      segments.back().rise = rise;
     }
     Segment& seg = segments.back();
     if (inked) {
@@ -225,8 +257,12 @@ void shiftBelow(const PageModel& m, const Para& para, float by, Mods& mods) {
   std::set<int> own(para.lines.begin(), para.lines.end());
   for (size_t i = 0; i < m.lines.size(); i++) {
     if (own.count(static_cast<int>(i))) continue;
-    const fz_rect box = fz_rect_from_quad(m.lines[i].quad);
-    if (below(box)) items.push_back({box.y0, box.y1, 't', static_cast<int>(i)});
+    // A line of text is below when its baseline is: the box of a formula's
+    // tall signs says little about where it stands.
+    const Line& line = m.lines[i];
+    const fz_rect box = fz_rect_from_quad(line.quad);
+    if (line.origin.y > baseline + 0.3f * last.em && std::min(xr, box.x1) - std::max(xl, box.x0) > 1.0f)
+      items.push_back({std::max(box.y0, baseline + 0.15f * last.em), box.y1, 't', static_cast<int>(i)});
   }
   for (size_t i = 0; i < m.drawings.size(); i++) {
     const fz_rect box = fz_rect_from_quad(m.drawings[i].quad);
@@ -254,6 +290,29 @@ void shiftBelow(const PageModel& m, const Para& para, float by, Mods& mods) {
     }
     if (needed > 0.01f && m.bounds.y1 - cursor < needed + 30.0f)
       throw Error("no-room", "There is no room left under this paragraph for another line.");
+    // The page's running text ends somewhere, and under it may stand a page
+    // number or a footer. What moves may go lower than the text did, but
+    // not into that.
+    float textEnd = lastBox.y1, lowest = lastBox.y1 + by;
+    std::vector<char> moved(m.lines.size(), 0);
+    for (size_t i = 0; i < items.size(); i++) {
+      if (moves[i] < 0.01f) continue;
+      lowest = std::max(lowest, items[i].bottom + moves[i]);
+      if (items[i].kind == 't') moved[static_cast<size_t>(items[i].index)] = 1;
+    }
+    for (const Line& line : m.lines)
+      if (line.para >= 0 && m.paras[static_cast<size_t>(line.para)].lines.size() >= 2)
+        textEnd = std::max(textEnd, fz_rect_from_quad(line.quad).y1);
+    if (lowest > textEnd + 0.5f) {
+      float under = 1e9f;  // the top of what stands under the text
+      for (size_t i = 0; i < m.lines.size(); i++) {
+        if (moved[i] || own.count(static_cast<int>(i))) continue;
+        const fz_rect box = fz_rect_from_quad(m.lines[i].quad);
+        if (box.y0 >= textEnd - 1.0f) under = std::min(under, box.y0);
+      }
+      if (lowest + 0.6f * para.leading > under)
+        throw Error("no-room", "There is no room left on the page under this paragraph for another line.");
+    }
   } else {
     // What follows closely comes up with it, as far as the first stretch of
     // white that sets things apart.
@@ -376,13 +435,43 @@ json typeText(Doc& doc, const json& request) {
   std::vector<int> charPiece;
   bool spaceGlyphs = false;
   std::vector<float> lastGaps, allGaps;
+  // Rules drawn with a line of the paragraph: the bar of a root or of a
+  // fraction, an underline. Each goes where the text it was drawn for goes.
+  struct Rule {
+    int path;
+    int slot;
+    float from, to;       // along its line
+    int first = -1;       // the first piece under it
+    int glues = 0;
+  };
+  std::vector<Rule> rules;
+  for (int k = 0; k < slots; k++) {
+    const Line& line = m.lines[para.lines[k]];
+    if (std::fabs(line.dir.y) > 0.02f || line.dir.x <= 0) continue;  // upright text only
+    for (size_t pi = 0; pi < m.paths.size(); pi++) {
+      const fz_rect& box = m.paths[pi].box;
+      if (box.y1 - box.y0 > std::max(1.2f, 0.12f * line.em) || box.x1 - box.x0 < 0.25f * line.em) continue;
+      const float height = line.origin.y - (box.y0 + box.y1) / 2;  // above the baseline
+      const float from = box.x0 - line.origin.x, to = box.x1 - line.origin.x;
+      if (height < -0.35f * line.em || height > 1.3f * line.em) continue;
+      if (from < -0.15f * line.em || to > line.x1 + 0.15f * line.em) continue;
+      rules.push_back({static_cast<int>(pi), k, from, to});
+    }
+  }
   for (int k = 0; k < slots; k++) {
     const int li = para.lines[k];
     const Line& line = m.lines[li];
     const int softAt = para.join[k] == 2 ? static_cast<int>(line.atoms.size()) - 1 : -1;
+    float along = 0;
     for (size_t i = 0; i < line.atoms.size(); i++) {
       const LineAtom& atom = line.atoms[i];
       Piece piece;
+      piece.at = along;
+      for (size_t r = 0; r < rules.size(); r++) {
+        const float mid = along + atom.w / 2;
+        if (rules[r].slot == k && mid >= rules[r].from && mid <= rules[r].to) piece.rule = static_cast<int>(r);
+      }
+      along += atom.w;
       piece.kind = atom.kind;
       piece.run = atom.run;
       piece.atom = atom.atom;
@@ -392,6 +481,13 @@ json typeText(Doc& doc, const json& request) {
       piece.text = atom.text;
       piece.blank = atom.kind == LineAtom::G && atom.text == U" ";
       piece.soft = static_cast<int>(i) == softAt;
+      if (atom.kind == LineAtom::G && atom.atom >= 0) {
+        const Run& from = m.runs[atom.run];
+        piece.src = atom.run;
+        piece.face = from.fontRes;
+        piece.em = from.em;
+        piece.lift = liftOf(from, line);
+      }
       spaceGlyphs = spaceGlyphs || piece.blank;
       if ((atom.kind == LineAtom::Gap || atom.kind == LineAtom::XGap) && atom.w < 1.2f * line.em) {
         allGaps.push_back(atom.w);
@@ -412,6 +508,40 @@ json typeText(Doc& doc, const json& request) {
     }
   }
   if (charPiece.size() != now.size()) return inLine();
+  // Room much narrower than a space between words is spacing inside
+  // something (the dots of an ellipsis): no line ends there and it does not
+  // stretch. Neither does the room under a short rule.
+  {
+    // A space between words is a quarter to a third of an em, and a fifth
+    // at its tightest; a thin space is a sixth.
+    const float lineEm = m.lines[para.lines.front()].em;
+    auto thin = [&](float w) { return w < 0.195f * lineEm; };
+    lastGaps.erase(std::remove_if(lastGaps.begin(), lastGaps.end(), thin), lastGaps.end());
+    allGaps.erase(std::remove_if(allGaps.begin(), allGaps.end(), thin), allGaps.end());
+    for (size_t i = 0; i < pieces.size(); i++) {
+      Piece& piece = pieces[i];
+      if (piece.brk) continue;
+      const bool room = piece.kind == LineAtom::Gap || piece.kind == LineAtom::XGap || piece.blank;
+      if (piece.rule >= 0) {
+        Rule& rule = rules[static_cast<size_t>(piece.rule)];
+        if (rule.first < 0) rule.first = static_cast<int>(i);
+        if (room) rule.glues++;
+      }
+      if ((piece.kind == LineAtom::Gap || piece.kind == LineAtom::XGap) && thin(piece.w)) piece.tied = true;
+    }
+    for (Piece& piece : pieces) {
+      const bool room = piece.kind == LineAtom::Gap || piece.kind == LineAtom::XGap || piece.blank;
+      if (!piece.brk && room && piece.rule >= 0 && rules[static_cast<size_t>(piece.rule)].glues <= 3) piece.tied = true;
+    }
+    // Some programs widen a space with a kern after its glyph.
+    for (size_t i = 0; i < pieces.size(); i++) {
+      Piece& piece = pieces[i];
+      if (piece.brk || piece.kind != LineAtom::K || piece.atom < 0) continue;
+      const bool after = i > 0 && !pieces[i - 1].brk && pieces[i - 1].blank && !pieces[i - 1].tied;
+      const bool before = i + 1 < pieces.size() && !pieces[i + 1].brk && pieces[i + 1].blank && !pieces[i + 1].tied;
+      piece.stretch = after || before;
+    }
+  }
 
   // The same span in pieces. A glyph that stands for several characters (fi)
   // is replaced whole.
@@ -461,15 +591,32 @@ json typeText(Doc& doc, const json& request) {
   // The run the new text joins: the one it replaces text in, else the one
   // before it, else the one after.
   int host = -1;
+  auto letter = [&](int i) { return !pieces[i].brk && pieces[i].kind == LineAtom::G && pieces[i].atom >= 0; };
+  // A letter of the line's own text: on its baseline, at its size, with a reading.
+  auto plain = [&](int i) {
+    if (!letter(i) || pieces[i].home < 0 || pieces[i].text.find(char32_t(0xFFFD)) != std::u32string::npos) return false;
+    const Line& line = m.lines[pieces[i].home];
+    return std::fabs(pieces[i].lift) < 0.05f * line.em && pieces[i].em > 0.9f * line.em;
+  };
   for (int i = first; i < last && host < 0; i++)
-    if (!pieces[i].brk && pieces[i].atom >= 0) host = pieces[i].run;
+    if (letter(i)) host = pieces[i].run;
+  if (host < 0 && first > 0 && letter(first - 1) && !pieces[first - 1].blank) {
+    // Typed onto the end of a word: in that word's own setting, be it an index.
+    host = pieces[first - 1].run;
+  }
+  // A new word: set as the text around it, not as the exponent or the root's sign next to it.
   for (int i = first - 1; i >= 0 && host < 0; i--)
-    if (!pieces[i].brk && pieces[i].run >= 0) host = pieces[i].run;
+    if (plain(i)) host = pieces[i].run;
   for (int i = last; i < count && host < 0; i++)
-    if (!pieces[i].brk && pieces[i].run >= 0) host = pieces[i].run;
+    if (plain(i)) host = pieces[i].run;
+  for (int i = first - 1; i >= 0 && host < 0; i--)
+    if (letter(i)) host = pieces[i].run;
+  for (int i = last; i < count && host < 0; i++)
+    if (letter(i)) host = pieces[i].run;
   if (host < 0) return inLine();
   const Run& hostRun = m.runs[host];
   FontInfo& font = *hostRun.font;
+  const float hostLift = hostRun.line >= 0 ? liftOf(hostRun, m.lines[hostRun.line]) : 0;
 
   uint32_t spaceCode = 0;
   int spaceBytes = 0;
@@ -606,9 +753,14 @@ json typeText(Doc& doc, const json& request) {
         uint32_t code = 0;
         int nbytes = 0;
         piece.kind = LineAtom::G;
+        piece.src = host;
+        piece.em = hostRun.em;
+        piece.lift = hostLift;
         if (!donor && font.encode(ch, &code, &nbytes)) {
           piece.bytes = codeBytes(code, nbytes);
-          piece.w = advance(hostRun, font.width(code), false);
+          piece.unit = font.width(code) * 0.001f;
+          piece.spaceCode = nbytes == 1 && code == 32;
+          piece.face = hostRun.fontRes;
         } else {
           int gid = 0;
           float adv = 0;
@@ -616,10 +768,11 @@ json typeText(Doc& doc, const json& request) {
             gid = fz_encode_character(c, donor->font, static_cast<int>(ch));
             adv = fz_advance_glyph(c, donor->font, gid, 0);
           });
-          piece.fontRes = donor->resName;
+          piece.face = donor->resName;
           piece.bytes = codeBytes(static_cast<uint32_t>(gid), 2);
-          piece.w = (adv * hostRun.size + hostRun.charSpace) * hostRun.scale * hostRun.sx;
+          piece.unit = adv;
         }
+        piece.w = (piece.unit * hostRun.size + hostRun.charSpace) * hostRun.scale * hostRun.sx;
         seq.push_back(std::move(piece));
       }
       const int editEnd = static_cast<int>(seq.size());  // what follows is as it was
@@ -647,6 +800,7 @@ json typeText(Doc& doc, const json& request) {
             tokens.back().kind = Token::Word;
             for (Piece& k : kerns) {
               tokens.back().w += k.w;
+              tokens.back().chars += static_cast<int>(k.text.size());
               tokens.back().pieces.push_back(std::move(k));
             }
             kerns.clear();
@@ -715,9 +869,17 @@ json typeText(Doc& doc, const json& request) {
             t.pieces.push_back(p);
             continue;
           }
-          if (p.kind != LineAtom::G) {  // a kern
-            if (open) {
+          if (p.kind != LineAtom::G) {  // a kern, or room no line ends in
+            if (p.stretch && !tokens.empty() && tokens.back().kind == Token::Glue && tokens.back().oldBreak < 0) {
+              // It is part of the space before it, and goes where that goes.
+              tokens.back().last = i;
+              tokens.back().pieces.push_back(p);
+              continue;
+            }
+            if (open || !p.text.empty()) {
+              word();
               tokens.back().w += p.w;
+              tokens.back().chars += static_cast<int>(p.text.size());
               tokens.back().last = i;
               tokens.back().pieces.push_back(p);
             } else {
@@ -912,11 +1074,18 @@ json typeText(Doc& doc, const json& request) {
         slot++;
       }
 
-      // The pieces of each planned line, and their runs.
+      // The pieces of each planned line, and their runs. A piece keeps its
+      // own font, size and height wherever it goes; the run that writes it
+      // gives its place, and the spacing and stretch every run sets for
+      // itself.
+      auto stretch = [](const Run& run) {
+        const float sy = std::fabs(run.size) > 1e-6f ? run.em / std::fabs(run.size) : 0;
+        return sy > 1e-6f ? run.scale * run.sx / sy : 0.0f;
+      };
       auto compatible = [&](const Run& from, const Run& to) {
-        const float a0 = from.size * from.scale * from.sx, b0 = to.size * to.scale * to.sx;
-        return std::fabs(a0 - b0) <= 0.01f * std::fabs(b0) + 1e-4f && std::fabs(from.rise - to.rise) < 1e-3f &&
-               from.render == to.render && from.font && to.font && !from.font->vertical;
+        const float a0 = stretch(from), b0 = stretch(to);
+        return b0 > 0 && std::fabs(a0 - b0) <= 0.01f * b0 && from.render == to.render && from.font && to.font &&
+               !from.font->vertical && !to.font->vertical && to.size > 0;
       };
       auto spacePiece = [&](const Run& run, int ri) {
         Piece piece;
@@ -937,8 +1106,9 @@ json typeText(Doc& doc, const json& request) {
         }
         return piece;
       };
-      // Sets a piece that is not written by a run of the line in run `ri`.
-      auto adopt = [&](Piece& piece, const Run& run, int ri) {
+      // Sets a piece that is not written by a run of the line in run `ri`,
+      // whose baseline stands `runLift` above the line's.
+      auto adopt = [&](Piece& piece, const Run& run, int ri, float runLift) {
         if (glue(piece)) {
           piece = spacePiece(run, ri);
           return;
@@ -950,16 +1120,27 @@ json typeText(Doc& doc, const json& request) {
           piece.run = ri;
           return;
         }
-        const Run& from = m.runs[piece.run];
+        const Run& from = m.runs[piece.src >= 0 ? piece.src : piece.run];
         if (!compatible(from, run)) throw NoWrap{};
         if (!piece.fresh) {
           const Atom& atom = from.atoms[piece.atom];
           piece.bytes = codeBytes(atom.code, atom.nbytes);
-          piece.w = advance(run, from.font->width(atom.code), atom.space);
+          piece.unit = from.font->width(atom.code) * 0.001f;
+          piece.spaceCode = atom.space;
           piece.fresh = true;
           piece.atom = -1;
         }
-        if (piece.fontRes.empty() && from.fontRes != run.fontRes) piece.fontRes = from.fontRes;
+        // The size and the rise that put it, in this run, where it was.
+        const float sy = run.em / std::fabs(run.size);
+        const float size = piece.em > 0 ? piece.em / sy : run.size;
+        piece.size = std::fabs(size - run.size) > 0.002f * std::fabs(run.size) ? size : 0;
+        const float rise = run.rise + (piece.lift - runLift) / sy;
+        piece.lifted = std::fabs(rise - run.rise) * sy > 0.01f;
+        piece.rise = piece.lifted ? rise : 0;
+        piece.w = (piece.unit * (piece.size != 0 ? piece.size : run.size) + run.charSpace +
+                   (piece.spaceCode ? run.wordSpace : 0)) *
+                  run.scale * run.sx;
+        piece.fontRes = piece.face.empty() || piece.face == run.fontRes ? std::string() : piece.face;
         piece.run = ri;
       };
       auto assemble = [&](const Plan& plan, int li) {
@@ -998,6 +1179,7 @@ json typeText(Doc& doc, const json& request) {
         if (plan.reset || (wasFlush && !full)) {
           // Its spaces at their natural width first.
           for (Piece& p : out) {
+            if (p.stretch) p.w = 0, p.extra = 0;
             if (!glue(p)) continue;
             if (p.kind == LineAtom::G)
               p.extra = natural - p.w;
@@ -1017,7 +1199,7 @@ json typeText(Doc& doc, const json& request) {
         }
         if (n == 0) return;
         const float each = (M - have) / static_cast<float>(n);
-        if (each > 1.5f * natural || each < -0.5f * natural) return;  // left as it falls
+        if (each > 2.2f * natural || each < -0.5f * natural) return;  // left as it falls
         for (size_t i = 0; i < inked; i++) {
           Piece& p = out[i];
           if (!glue(p)) continue;
@@ -1025,6 +1207,25 @@ json typeText(Doc& doc, const json& request) {
             p.extra += each;
           else
             p.w += each;
+        }
+      };
+
+      // A rule goes with the first piece it was drawn for.
+      std::vector<char> ruleSet(rules.size(), 0);
+      auto placeRules = [&](const std::vector<Piece>& out, fz_point origin, fz_point dir) {
+        float x = 0;
+        for (const Piece& p : out) {
+          if (p.rule >= 0 && p.home >= 0 && !ruleSet[static_cast<size_t>(p.rule)]) {
+            ruleSet[static_cast<size_t>(p.rule)] = 1;
+            const Line& was = m.lines[p.home];
+            const fz_point old = fz_make_point(was.origin.x + was.dir.x * p.at, was.origin.y + was.dir.y * p.at);
+            const fz_point now = fz_make_point(origin.x + dir.x * x, origin.y + dir.y * x);
+            const fz_point by = fz_make_point(now.x - old.x, now.y - old.y);
+            if (len(by) > 0.02f)
+              mods.paths[m.paths[static_cast<size_t>(rules[static_cast<size_t>(p.rule)].path)].op] =
+                  fz_transform_vector(by, fz_invert_matrix(m.pageCtm));
+          }
+          x += p.w + p.extra;
         }
       };
 
@@ -1059,9 +1260,10 @@ json typeText(Doc& doc, const json& request) {
                 hostOf = p.run;
                 continue;
               }
-              adopt(p, m.runs[hostOf], hostOf);
+              adopt(p, m.runs[hostOf], hostOf, liftOf(m.runs[hostOf], line));
             }
             justify(out, plan, measure(plan.slot), line.flushRight);
+            placeRules(out, line.origin, line.dir);
             setLine(m, li, out, layout, mods);
           }
           outLines.push_back(li);
@@ -1074,7 +1276,8 @@ json typeText(Doc& doc, const json& request) {
           const int ri = tailLine.runs.back();
           const Run& run = m.runs[ri];
           std::vector<Piece> out = assemble(plan, -1);
-          for (Piece& p : out) adopt(p, run, ri);
+          // Its baseline is the new line's own.
+          for (Piece& p : out) adopt(p, run, ri, 0);
           justify(out, plan, measure(plan.slot), false);
           const float along = para.left - startOf(tailLine);
           const float down = para.leading * static_cast<float>(grew);
@@ -1088,6 +1291,7 @@ json typeText(Doc& doc, const json& request) {
           full.e = full.f = 0;
           const fz_point move = fz_transform_vector(
               fz_make_point(origin.x - run.origin.x, origin.y - run.origin.y), fz_invert_matrix(full));
+          placeRules(out, origin, tailLine.dir);
           ShowMod::Tail tail;
           tail.tm = fz_pre_translate(run.tm, move.x, move.y);
           std::vector<const Piece*> all;
@@ -1100,12 +1304,13 @@ json typeText(Doc& doc, const json& request) {
         outAt.push_back(plan.at);
         outLen.push_back(plan.len);
       }
-      if (mods.empty()) return;
       int gone = 0;
       for (const Plan& plan : plans)
         if (plan.empty && plan.slot < slots) gone++;
-      if (grew != gone) shiftBelow(m, para, static_cast<float>(grew - gone) * para.leading, mods);
+      // Also clears the runs of a line nothing is left of.
       setPens(m, layout, mods);
+      if (mods.empty()) return;
+      if (grew != gone) shiftBelow(m, para, static_cast<float>(grew - gone) * para.leading, mods);
       rewritePage(doc, page, mods);
 
       // Lines before the change and after it stand as they did.

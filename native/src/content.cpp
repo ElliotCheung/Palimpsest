@@ -137,13 +137,23 @@ void emitKern(fz_context* c, pdf_processor* p, Doc* doc, float number) {
 
 void emitSegments(fz_context* c, pdf_processor* p, Doc* doc, const Run& run,
                   const std::vector<Segment>& segments) {
-  std::string current;  // empty: the run's own font
+  // What is in force: empty and 0 are the run's own font and size.
+  std::string font;
+  float size = 0;
+  bool lifted = false;
+  float rise = 0;
   for (const Segment& seg : segments) {
     if (seg.items.empty()) continue;
-    if (seg.fontRes != current) {
+    if (seg.fontRes != font || seg.size != size) {
       const std::string& name = seg.fontRes.empty() ? run.fontRes : seg.fontRes;
-      PASS(p, op_Tf, name.c_str(), run.font ? run.font->desc : nullptr, run.size);
-      current = seg.fontRes;
+      PASS(p, op_Tf, name.c_str(), run.font ? run.font->desc : nullptr, seg.size != 0 ? seg.size : run.size);
+      font = seg.fontRes;
+      size = seg.size;
+    }
+    if (seg.lifted != lifted || (seg.lifted && seg.rise != rise)) {
+      PASS(p, op_Ts, seg.lifted ? seg.rise : run.rise);
+      lifted = seg.lifted;
+      rise = seg.rise;
     }
     pdf_obj* array = pdf_new_array(c, doc->pdf, static_cast<int>(seg.items.size()));
     fz_try(c) {
@@ -158,8 +168,9 @@ void emitSegments(fz_context* c, pdf_processor* p, Doc* doc, const Run& run,
     fz_always(c) pdf_drop_obj(c, array);
     fz_catch(c) fz_rethrow(c);
   }
-  if (!current.empty())
+  if (!font.empty() || size != 0)
     PASS(p, op_Tf, run.fontRes.c_str(), run.font ? run.font->desc : nullptr, run.size);
+  if (lifted) PASS(p, op_Ts, run.rise);
 }
 
 // A translation of the page (PDF user space at its top level) as a matrix to
@@ -658,6 +669,227 @@ bool isSpace(const std::u32string& text) {
 // Kerns this wide (in ems) read as a space between words.
 const float kGapEm = 0.12f;
 
+// Whether the white from `from` to `to`, along a baseline that starts at
+// `origin`, is the white between two columns, of a page or of a table: the
+// nearest line above or below that comes near it ends or starts at it too,
+// leaving a strip of it clear. (The white after a heading's number has no
+// such neighbour; a wide space in a loosely set line has text over and under
+// it; a title over two columns runs through, but the column's own next line
+// does not.)
+bool gutter(const PageModel& model, fz_point origin, fz_point dir, fz_point up, float em, float from, float to) {
+  struct Span {
+    float start, end;
+  };
+  std::map<long, std::vector<Span>> rows;  // by height over the baseline, in quarter points
+  for (const Run& run : model.runs) {
+    if (run.glyphs == 0 || run.sx == 0 || run.em == 0 || dot(run.dir, dir) < 0.9995f) continue;
+    const fz_point d = fz_make_point(run.origin.x - origin.x, run.origin.y - origin.y);
+    const float off = dot(d, up);
+    if (std::fabs(off) < 0.3f * em || std::fabs(off) > 6.0f * em) continue;
+    if (run.em < 0.7f * em) continue;  // an index or an exponent says nothing of columns
+    const float start = dot(d, dir);
+    rows[std::lround(off * 4)].push_back({start, start + run.width * run.sx});
+  }
+  // 0: it does not come near, 1: it ends or starts at a clear strip, 2: it stands in the white.
+  auto verdict = [&](std::vector<Span>& spans) {
+    std::sort(spans.begin(), spans.end(), [](const Span& a, const Span& b) { return a.start < b.start; });
+    float clearFrom = from, bestFrom = from, bestTo = from;
+    for (const Span& span : spans) {
+      if (span.end <= from || span.start >= to) continue;
+      if (span.start - clearFrom > bestTo - bestFrom) bestFrom = clearFrom, bestTo = span.start;
+      clearFrom = std::max(clearFrom, span.end);
+    }
+    if (to - clearFrom > bestTo - bestFrom) bestFrom = clearFrom, bestTo = to;
+    if (bestTo - bestFrom < std::min(0.45f * em, 0.8f * (to - from))) return 2;
+    for (const Span& span : spans)
+      if (std::fabs(span.end - bestFrom) < 0.35f * em || std::fabs(span.start - bestTo) < 0.35f * em) return 1;
+    return 0;
+  };
+  int edges = 0, through = 0;
+  // The nearest row that has something to say, on each side.
+  for (auto it = rows.lower_bound(0); it != rows.end(); ++it) {
+    const int v = verdict(it->second);
+    if (v == 0) continue;
+    (v == 1 ? edges : through)++;
+    break;
+  }
+  for (auto it = std::make_reverse_iterator(rows.lower_bound(0)); it != rows.rend(); ++it) {
+    const int v = verdict(it->second);
+    if (v == 0) continue;
+    (v == 1 ? edges : through)++;
+    break;
+  }
+  return edges >= 1 && edges >= through;
+}
+
+// Whether the white from `from` to `to` along line `li` (from its start) has
+// text over or under it in a line close by. The wide spaces of a loosely set
+// line of prose have; the white between two columns, of a page or of a
+// table, has not.
+bool covered(const PageModel& model, size_t li, float from, float to) {
+  const Line& line = model.lines[li];
+  const float mid = (from + to) / 2;
+  int over = 0;
+  for (size_t oi = 0; oi < model.lines.size(); oi++) {
+    if (oi == li) continue;
+    const Line& other = model.lines[oi];
+    if (other.runs.empty() || dot(other.dir, line.dir) < 0.9995f) continue;
+    const fz_point d = fz_make_point(other.origin.x - line.origin.x, other.origin.y - line.origin.y);
+    const float off = std::fabs(dot(d, line.up));
+    if (off < 0.3f * line.em || off > 2.7f * std::max(line.em, other.em)) continue;
+    if (other.em < 0.8f * line.em || other.em > 1.25f * line.em) continue;
+    bool inked = false;
+    for (int ri : other.runs) {
+      const Run& run = model.runs[ri];
+      const float start = dot(fz_make_point(run.origin.x - line.origin.x, run.origin.y - line.origin.y), line.dir);
+      // Ink, not the run's own white: a glyph of it has to stand there.
+      float pen = start;
+      for (const Atom& atom : run.atoms) {
+        const float w = atom.adv * run.sx;
+        // Somewhere in its middle half.
+        const float reach = std::max(0.15f * line.em, 0.25f * (to - from));
+        if (atom.kind == Atom::Glyph && !atom.space && pen - reach <= mid && pen + w + reach >= mid) inked = true;
+        pen += w;
+      }
+    }
+    // Two lines of it: one alone may be a caption over a table's first row.
+    if (inked && ++over >= 2) return true;
+  }
+  return false;
+}
+
+// Raised and lowered text (an index, an exponent, a footnote's number, a
+// tall sign of a formula) is written on a baseline of its own, so the pass
+// above made a line of it. It belongs to the line it stands in: put its runs
+// there, in reading order, so that it is read, moved and set with its word.
+void attachScripts(PageModel& model) {
+  struct Span {
+    float from, to;
+  };
+  auto spanOf = [&](const Line& host, const Run& run) {
+    const fz_point d = fz_make_point(run.origin.x - host.origin.x, run.origin.y - host.origin.y);
+    const float start = dot(d, host.dir);
+    return Span{start, start + run.width * run.sx};
+  };
+  auto widthOf = [&](const Line& line) {
+    float w = 0;
+    for (int ri : line.runs) w += std::fabs(model.runs[ri].width * model.runs[ri].sx);
+    return w;
+  };
+  auto lockedOf = [&](const Line& line) { return model.runs[line.runs.front()].locked != nullptr; };
+  std::vector<int> into(model.lines.size(), -1);
+  for (int pass = 0; pass < 4; pass++) {
+    bool any = false;
+    for (size_t si = 0; si < model.lines.size(); si++) {
+      if (into[si] >= 0) continue;
+      const Line& small = model.lines[si];
+      if (small.runs.empty()) continue;
+      int glyphs = 0;
+      bool unread = true;  // only signs the font gives no reading for
+      for (int ri : small.runs) {
+        glyphs += model.runs[ri].glyphs;
+        for (const Atom& atom : model.runs[ri].atoms)
+          if (atom.kind == Atom::Glyph && !atom.text.empty()) unread = false;
+      }
+      const float smallWidth = widthOf(small);
+      int best = -1, bestHost = -1;
+      float bestOff = 1e9f;
+      // A line that now ends just before this one, on its baseline, goes on in it.
+      for (size_t hi = 0; hi < model.lines.size(); hi++) {
+        if (hi == si || into[hi] >= 0) continue;
+        const Line& host = model.lines[hi];
+        if (host.runs.empty() || dot(host.dir, small.dir) < 0.9995f) continue;
+        if (lockedOf(host) != lockedOf(small)) continue;
+        const float em = std::max(host.em, small.em);
+        const fz_point d = fz_make_point(small.origin.x - host.origin.x, small.origin.y - host.origin.y);
+        const float gap = dot(d, host.dir) - host.x1;
+        if (std::fabs(dot(d, host.up)) >= 0.12f * em + 0.05f || gap <= -0.35f * em) continue;
+        // Wider white than between two words: a loosely set line, when the
+        // lines around it have text there.
+        if (gap > 0.5f * em && gutter(model, host.origin, host.dir, host.up, em, host.x1, host.x1 + gap)) continue;
+        if (gap < 1.1f * em || (gap < 4.0f * em && covered(model, hi, host.x1, host.x1 + gap))) {
+          best = static_cast<int>(hi);
+          break;
+        }
+      }
+      for (size_t hi = 0; hi < model.lines.size() && best < 0 && glyphs <= 40; hi++) {
+        if (hi == si || into[hi] >= 0) continue;
+        const Line& host = model.lines[hi];
+        if (host.runs.empty() || dot(host.dir, small.dir) < 0.9995f) continue;
+        if (small.em > 1.05f * host.em) continue;
+        const bool smaller = small.em < 0.9f * host.em;
+        if (!smaller && smallWidth >= 0.6f * widthOf(host)) continue;
+        if (lockedOf(host) != lockedOf(small)) continue;
+        const fz_point d = fz_make_point(small.origin.x - host.origin.x, small.origin.y - host.origin.y);
+        const float off = std::fabs(dot(d, host.up));
+        // A tall sign (a root, a bracket) hangs from a baseline far above the text's.
+        const float reach = unread ? 1.15f : smaller ? 0.75f : 0.6f;
+        if (off > reach * host.em || off >= bestOff) continue;
+        // It has to stand in a gap of the host's text, next to a letter of it.
+        const float s0 = dot(d, host.dir), s1 = s0 + small.x1;
+        bool overlaps = false, touches = false;
+        const float em = host.em;
+        for (int ri : host.runs) {
+          const Run& run = model.runs[ri];
+          const Span span = spanOf(host, run);
+          const float both = std::min(s1, span.to) - std::max(s0, span.from);
+          // Another raised or lowered run may share its place (an index under an exponent).
+          const float runOff = std::fabs(dot(fz_make_point(run.origin.x - host.origin.x, run.origin.y - host.origin.y), host.up));
+          if (both > 0.2f * em && runOff < 0.05f * em) overlaps = true;
+          const float after = s0 - span.to, before = span.from - s1;
+          if ((after > -0.35f * em && after < 0.6f * em) || (before > -0.35f * em && before < 0.6f * em)) touches = true;
+        }
+        if (overlaps || !touches) continue;
+        bestHost = static_cast<int>(hi);
+        bestOff = off;
+      }
+      if (best < 0) best = bestHost;
+      if (best < 0) continue;
+      Line& host = model.lines[best];
+      float first = 0;
+      for (int ri : small.runs) {
+        host.runs.push_back(ri);
+        const Run& run = model.runs[ri];
+        const Span span = spanOf(host, run);
+        host.x1 = std::max(host.x1, span.to);
+        first = std::min(first, span.from);
+      }
+      if (first < 0) {
+        // It starts the line: the line's own start moves there, along its baseline.
+        host.origin = fz_make_point(host.origin.x + host.dir.x * first, host.origin.y + host.dir.y * first);
+        host.x1 -= first;
+      }
+      model.lines[si].runs.clear();
+      into[si] = best;
+      any = true;
+    }
+    if (!any) break;
+  }
+  bool merged = false;
+  for (int v : into) merged = merged || v >= 0;
+  if (!merged) return;
+  std::vector<Line> kept;
+  kept.reserve(model.lines.size());
+  for (Line& line : model.lines) {
+    if (line.runs.empty()) continue;
+    // Reading order: along the line; of two at one place, the lower first.
+    std::stable_sort(line.runs.begin(), line.runs.end(), [&](int a, int b) {
+      const Run& ra = model.runs[a];
+      const Run& rb = model.runs[b];
+      const float sa = dot(fz_make_point(ra.origin.x - line.origin.x, ra.origin.y - line.origin.y), line.dir);
+      const float sb = dot(fz_make_point(rb.origin.x - line.origin.x, rb.origin.y - line.origin.y), line.dir);
+      if (std::fabs(sa - sb) > 0.01f) return sa < sb;
+      const float ua = dot(fz_make_point(ra.origin.x - line.origin.x, ra.origin.y - line.origin.y), line.up);
+      const float ub = dot(fz_make_point(rb.origin.x - line.origin.x, rb.origin.y - line.origin.y), line.up);
+      return ua < ub;
+    });
+    kept.push_back(std::move(line));
+  }
+  model.lines.swap(kept);
+  for (size_t i = 0; i < model.lines.size(); i++)
+    for (int ri : model.lines[i].runs) model.runs[ri].line = static_cast<int>(i);
+}
+
 void buildLines(PageModel& model) {
   struct Key {
     int index;
@@ -715,6 +947,9 @@ void buildLines(PageModel& model) {
       const float gap = start - line->x1;
       joins = sameWay && off < 0.12f * em + 0.05f && gap > -0.35f * em && gap < 1.1f * em &&
               (last.locked == nullptr) == (run.locked == nullptr);
+      // The white between two columns can be as narrow as a wide space.
+      if (joins && gap > 0.5f * em && gutter(model, line->origin, line->dir, line->up, em, line->x1, start))
+        joins = false;
     }
     if (!joins) {
       model.lines.emplace_back();
@@ -737,6 +972,8 @@ void buildLines(PageModel& model) {
     }
   }
 
+  attachScripts(model);
+
   for (Line& line : model.lines) {
     float ascent = 0, descent = 0;
     float pen = 0;
@@ -749,9 +986,12 @@ void buildLines(PageModel& model) {
         LineAtom gap;
         gap.run = ri;
         gap.w = start - pen;
-        const bool wide = gap.w > kGapEm * line.em;
+        bool wide = gap.w > kGapEm * line.em;
         const bool spaced = !line.atoms.empty() && line.atoms.back().kind == LineAtom::G &&
                             isSpace(line.atoms.back().text);
+        // An exponent or an index stands off its letter a little; that is no space.
+        const float lift = std::fabs(dot(d, line.up));
+        if (run.em < 0.85f * line.em && lift > 0.08f * line.em && gap.w < 0.4f * line.em) wide = false;
         gap.kind = (wide && !spaced) ? LineAtom::XGap : LineAtom::K;
         if (gap.kind == LineAtom::XGap) gap.text = U" ";
         line.atoms.push_back(std::move(gap));
@@ -776,9 +1016,10 @@ void buildLines(PageModel& model) {
         line.atoms.push_back(std::move(la));
       }
       pen = start + run.width * run.sx;
-      // Tallest and deepest of the runs.
-      const float a = dot(fz_make_point(run.quad.ul.x - run.origin.x, run.quad.ul.y - run.origin.y), line.up);
-      const float b = dot(fz_make_point(run.quad.ll.x - run.origin.x, run.quad.ll.y - run.origin.y), line.up);
+      // Tallest and deepest of the runs, from the line's own baseline: a
+      // raised or lowered run counts from where it stands.
+      const float a = dot(fz_make_point(run.quad.ul.x - line.origin.x, run.quad.ul.y - line.origin.y), line.up);
+      const float b = dot(fz_make_point(run.quad.ll.x - line.origin.x, run.quad.ll.y - line.origin.y), line.up);
       ascent = std::max(ascent, a);
       descent = std::min(descent, b);
     }
@@ -787,6 +1028,18 @@ void buildLines(PageModel& model) {
       LineAtom& a = line.atoms[i];
       if (a.kind == LineAtom::Gap && line.atoms[i - 1].kind == LineAtom::G &&
           isSpace(line.atoms[i - 1].text)) {
+        a.kind = LineAtom::K;
+        a.text.clear();
+      }
+    }
+    // An exponent or an index stands off its letter a little; that is no space.
+    for (size_t i = 0; i + 1 < line.atoms.size(); i++) {
+      LineAtom& a = line.atoms[i];
+      const LineAtom& next = line.atoms[i + 1];
+      if ((a.kind != LineAtom::Gap && a.kind != LineAtom::XGap) || next.kind != LineAtom::G || next.run < 0) continue;
+      const Run& run = model.runs[next.run];
+      const float lift = std::fabs(dot(fz_make_point(run.origin.x - line.origin.x, run.origin.y - line.origin.y), line.up));
+      if (run.em < 0.85f * line.em && lift > 0.08f * line.em && a.w < 0.4f * line.em) {
         a.kind = LineAtom::K;
         a.text.clear();
       }
@@ -922,9 +1175,20 @@ void buildParas(PageModel& model) {
     for (int li : block.lines) blockJustified = blockJustified || model.lines[li].flushRight;
     auto wrappable = [&](const Line& line) {
       if (!line.editable || line.text.empty()) return false;
-      if (line.text.find(char32_t(0xFFFD)) != std::u32string::npos) return false;  // signs with no reading
-      for (const LineAtom& atom : line.atoms)
-        if (isGlue(atom) && atom.w > 1.0f * line.em) return false;  // columns of a table
+      // Signs with no reading (a root, a tall bracket) move with their words;
+      // a line of little else is a formula, and stands as it is.
+      size_t unread = 0;
+      for (char32_t ch : line.text) unread += ch == char32_t(0xFFFD) ? 1 : 0;
+      if (unread * 4 > line.text.size()) return false;
+      // White wider than a space, with none of the lines around it having
+      // text there: the columns of a table.
+      float at = 0;
+      for (const LineAtom& atom : line.atoms) {
+        if (isGlue(atom) && atom.w > 1.0f * line.em &&
+            !covered(model, static_cast<size_t>(&line - model.lines.data()), at, at + atom.w))
+          return false;
+        at += atom.w;
+      }
       return true;
     };
     auto glues = [](const Line& line) {
@@ -932,6 +1196,24 @@ void buildParas(PageModel& model) {
       for (const LineAtom& atom : line.atoms)
         if (isGlue(atom)) n++;
       return n;
+    };
+    // "1." "(a)" "•" and the like, before the text of an item of a list.
+    auto labelled = [](const Line& line) {
+      const std::u32string& t = line.text;
+      size_t i = 0;
+      if (t.empty()) return false;
+      if (t[0] == 0x2022 || t[0] == 0x2013 || t[0] == 0x2014 || t[0] == U'-' || t[0] == U'*' || t[0] == 0x25E6 ||
+          t[0] == 0x25AA || t[0] == 0xB7)
+        return t.size() > 1 && t[1] == U' ';
+      if (t[0] == U'(' || t[0] == U'[') i = 1;
+      size_t n = 0;
+      while (i + n < t.size() && n < 4 &&
+             ((t[i + n] >= U'0' && t[i + n] <= U'9') || (t[i + n] >= U'a' && t[i + n] <= U'z') ||
+              (t[i + n] >= U'A' && t[i + n] <= U'Z')))
+        n++;
+      if (n == 0 || i + n + 1 >= t.size()) return false;
+      const char32_t close = t[i + n];
+      return (close == U'.' || close == U')' || close == U']') && t[i + n + 1] == U' ';
     };
     size_t k = 0;
     while (k < block.lines.size()) {
@@ -954,13 +1236,26 @@ void buildParas(PageModel& model) {
         if (std::fabs(a.em - b.em) > 0.03f * a.em) break;
         // A line set to the margin carries on. So does a ragged one that is
         // plainly prose and could not have taken the next word.
+        // A first line may be set out with a number or a mark before it,
+        // the lines after it starting further in.
+        const bool hangs = j == k && glues(a) >= 4 && startOf(b) <= startOf(a) + 4.0f * a.em;
         const bool prose = (glues(a) >= 4 || cjkJoin) && a.x1 >= 0.5f * (right - left) &&
-                           startOf(b) <= startOf(a) + 0.5f * a.em;
-        const bool full = a.flushRight ||
+                           (startOf(b) <= startOf(a) + 0.5f * a.em || hangs);
+        // A line set to the margin has words, starts where the next does (or
+        // is a first line of several words, set out or in), and fills its
+        // block: the cells of a column of figures, set to their right edge,
+        // do not.
+        const bool aligned = startOf(b) <= startOf(a) + 0.5f * a.em ||
+                             (j == k && glues(a) >= 3 && startOf(b) <= startOf(a) + 4.0f * a.em);
+        const bool flush = a.flushRight && (glues(a) >= 1 || isCjk(a.text.back())) && aligned &&
+                           a.x1 >= 0.5f * (right - left);
+        const bool full = flush ||
                           (prose && startOf(a) + a.x1 + space + firstWord(b) > right + 0.02f * a.em);
         if (!full) break;
-        // A first line set in from the lines around it starts a paragraph.
-        if (j + 2 < block.lines.size()) {
+        // A first line set in from the lines around it starts a paragraph,
+        // unless the line before begins with an item's number or mark and
+        // this one hangs under its text.
+        if (j + 2 < block.lines.size() && !(hangs && labelled(a))) {
           const Line& c = model.lines[block.lines[j + 2]];
           if (startOf(b) > startOf(a) + 0.5f * b.em && startOf(b) > startOf(c) + 0.5f * b.em) break;
         }
@@ -998,6 +1293,10 @@ void buildParas(PageModel& model) {
           const char32_t last = line.text.back(), first = next.text.front();
           join = 1;
           if (last == U' ' || first == U' ' || (isCjk(last) && isCjk(first))) {
+            join = 3;
+          } else if (hyphen(last) && line.text.size() > 2 && letter(line.text[line.text.size() - 2]) &&
+                     !(first >= U'a' && first <= U'z') && letter(first)) {
+            // "no-" / "U-turn": the hyphen is the word's own.
             join = 3;
           } else if (hyphen(last) && line.text.size() > 2 && letter(line.text[line.text.size() - 2]) &&
                      first >= U'a' && first <= U'z' && line.atoms.back().kind == LineAtom::G &&

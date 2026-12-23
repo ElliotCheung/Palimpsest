@@ -223,7 +223,9 @@ struct PageModel {
 
 struct Segment {
   std::string fontRes;                 // empty: the run's own font
-  std::vector<std::pair<bool, std::string>> strings;  // unused
+  float size = 0;                      // text-space font size; 0: the run's own
+  bool lifted = false;                 // set at `rise` and not at the run's own
+  float rise = 0;
   struct Item {
     bool kern = false;
     float number = 0;   // TJ number
