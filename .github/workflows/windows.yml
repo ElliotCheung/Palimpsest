@@ -9,6 +9,11 @@ on:
     tags: ['v*']
   pull_request:
   workflow_dispatch:
+    inputs:
+      release:
+        description: Put the built files on the draft release with this tag (for example v0.1.0)
+        required: false
+        type: string
 
 permissions:
   contents: read
@@ -165,11 +170,11 @@ jobs:
           path: app/build/windows/x64/runner/Release/
           retention-days: 14
 
-  # A v* tag's build puts its installer on that tag's release, which stays a
+  # A v* tag's build, or a run started by hand with a tag named, puts its installer on that tag's release, which stays a
   # draft until someone publishes it. Only this job may write to the repo.
   release:
     name: Put the installer on this tag's release
-    if: startsWith(github.ref, 'refs/tags/v')
+    if: startsWith(github.ref, 'refs/tags/v') || inputs.release != ''
     needs: validate
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -179,10 +184,11 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
+      RELEASE_TAG: ${{ inputs.release || github.ref_name }}
     steps:
       - run: |
-          tag="$GITHUB_REF_NAME"
+          tag="$RELEASE_TAG"
           gh run download "$GITHUB_RUN_ID" --name Palimpsest-setup --dir out
           gh release view "$tag" > /dev/null 2>&1 ||
-            gh release create "$tag" --draft --verify-tag --title "Palimpsest ${tag#v}" --notes 'Notes to come.'
+            gh release create "$tag" --draft --target "$GITHUB_SHA" --title "Palimpsest ${tag#v}" --notes 'Notes to come.'
           gh release upload "$tag" out/* --clobber
