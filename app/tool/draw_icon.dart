@@ -1,11 +1,11 @@
-// Galley icon: a sheet and the pen that is writing on it. Two other designs
-// are kept beside it (see [_designs]): a page with a text cursor, and a
-// proofreader's insertion mark.
-// Drawn the way a marker would put it on a clay tile: plain shapes and a
-// few lines, steady but not ruled, that swell a little and start and end
-// lightly. The hand is seeded, so every run draws the same icon. Each size
-// is drawn from the same 256-unit geometry, with a heavier line and less
-// detail when small.
+// Galley icon: one clay shape and one pen line on a pale tile. The chosen
+// design is a slip of clay with a g written over it; three others are kept
+// beside it (see [_designs]).
+// Drawn the way a hand would cut the clay and run a felt pen over it: plain
+// shapes and a line, steady but not ruled, that swells a little and starts
+// and ends lightly. The hand is seeded, so every run draws the same icon.
+// Each size is drawn from the same 256-unit geometry, with a heavier line
+// when small.
 //
 // Usage, from app/ (it draws with Flutter's own canvas, so it runs
 // through the test runner and needs nothing else installed):
@@ -22,9 +22,9 @@ import 'dart:ui';
 
 import 'package:flutter_test/flutter_test.dart';
 
-const _ground = Color(0xFFC96A4B);
-const _paper = Color(0xFFFFFDFA);
-const _ochre = Color(0xFFE3B657);
+const _tileColor = Color(0xFFF4F2EC);
+const _clay = Color(0xFFD98466);
+const _ink = Color(0xFF1F1E1B);
 
 /// Every size Windows asks for at 100–200% scale.
 const _sizes = [16, 20, 24, 30, 32, 36, 40, 48, 60, 64, 72, 80, 96, 128, 256];
@@ -139,172 +139,146 @@ Path _through(List<Offset> points) {
   return path;
 }
 
-/// The tile every stroke sits on.
-void _tile(Canvas canvas, _Hand hand, double s) {
+/// The tile every stroke sits on: pale, so the clay shape and the pen line
+/// are the whole picture.
+void _tile(Canvas canvas, _Hand hand) {
   final tile = Path()
     ..addRRect(RRect.fromLTRBR(10, 10, 246, 246, const Radius.circular(60)));
-  final cut = hand.shape(tile);
-  canvas.drawPath(cut, _fill(_ground));
+  canvas.drawPath(hand.shape(tile), _fill(_tileColor));
 }
 
-/// The designs this file can draw. [_chosen] is the app's icon; the others
-/// are kept to be looked at side by side (`build/icon/<name>_<size>.png`).
-const _designs = ['nib', 'cursor', 'insert'];
-const _chosen = 'nib';
+/// The designs this file can draw, each one clay shape and one pen line.
+/// [_chosen] is the app's icon; the others are kept to be looked at side by
+/// side (`build/icon/<name>_<size>.png`).
+const _designs = ['register', 'upright', 'gee', 'tray'];
+const _chosen = 'gee';
+
+/// A turn about a point, as the 4x4 matrix [Path.transform] takes.
+Float64List _turn(Offset about, double angle) {
+  final c = math.cos(angle), s = math.sin(angle);
+  return Float64List.fromList([
+    c, s, 0, 0, //
+    -s, c, 0, 0, //
+    0, 0, 1, 0, //
+    about.dx - c * about.dx + s * about.dy,
+    about.dy - s * about.dx - c * about.dy,
+    0,
+    1,
+  ]);
+}
+
+/// A slab of clay, cut by hand and turned a little.
+Path _slab(_Hand hand, Rect box, double turn, [double corner = 22]) {
+  final exact = Path()
+    ..addRRect(RRect.fromRectAndRadius(box, Radius.circular(corner)));
+  return hand.shape(exact).transform(_turn(box.center, turn));
+}
 
 void _draw(Canvas canvas, int size, [String design = _chosen]) {
   final s = size / 256.0;
   canvas.scale(s);
   final hand = _Hand(7, 1.6);
-  // The marker never thins below a pixel and a half.
-  final pen = math.max(10.0, 1.4 / s);
-  _tile(canvas, hand, s);
-  final small = size <= 24;
-  final paper = _fill(_paper), ochre = _fill(_ochre);
+  // The pen never thins below a pixel and a half.
+  final pen = math.max(11.0, 1.5 / s);
+  _tile(canvas, hand);
+  final clay = _fill(_clay), ink = _fill(_ink);
   switch (design) {
-    case 'insert':
-      // How a proof says "add this": lines of type, a caret under the place,
-      // and the new word written above it.
-      final heavy = pen * (small ? 1.9 : 1.5);
-      Path stroke(double x0, double y0, double x1, double y1, [double? w]) =>
-          hand.line(_through([Offset(x0, y0), Offset(x1, y1)]), w ?? heavy);
-      canvas.drawPath(stroke(52, 136, 204, 133), paper);
-      if (!small) canvas.drawPath(stroke(52, 196, 150, 194), paper);
+    case 'upright':
+      // What is picked, and the cursor standing at its end.
       canvas.drawPath(
-        stroke(112, small ? 78 : 84, 186, small ? 76 : 82),
-        ochre,
+        _slab(hand, const Rect.fromLTRB(50, 84, 172, 176), -0.05, 26),
+        clay,
       );
       canvas.drawPath(
         hand.line(
-          _through([
-            Offset(128, small ? 200 : 178),
-            Offset(149, small ? 158 : 150),
-            Offset(170, small ? 200 : 178),
+          _through(const [
+            Offset(170, 48),
+            Offset(175, 92),
+            Offset(172, 130),
+            Offset(177, 170),
+            Offset(174, 210),
           ]),
-          heavy * 0.9,
+          pen * 1.1,
           taper: 0.2,
         ),
-        ochre,
+        ink,
       );
-    case 'nib':
-      // A sheet, and the pen that is writing on it.
-      canvas.translate(128, 128);
-      canvas.save();
-      canvas.rotate(-0.06);
-      final sheet = Path()
-        ..addRRect(
-          RRect.fromLTRBR(-66, -88, 50, 84, const Radius.circular(10)),
-        );
-      canvas.drawPath(hand.shape(sheet), paper);
-      final clay = _fill(_ground);
+    case 'gee':
+      // A slip of clay and a g written over it in one go, its tail
+      // running on as the line it starts.
       canvas.drawPath(
-        hand.line(_through(const [Offset(-44, -52), Offset(26, -54)]), pen),
+        _slab(hand, const Rect.fromLTRB(58, 38, 178, 174), -0.06, 30),
         clay,
       );
       canvas.drawPath(
         hand.line(
-          _through([const Offset(-44, -16), Offset(small ? -20 : -8, -17)]),
+          _through(const [
+            Offset(152, 92),
+            Offset(128, 72),
+            Offset(98, 84),
+            Offset(92, 114),
+            Offset(114, 134),
+            Offset(144, 122),
+            Offset(156, 92),
+            Offset(158, 78),
+            Offset(158, 140),
+            Offset(150, 190),
+            Offset(126, 212),
+            Offset(100, 200),
+            Offset(104, 176),
+            Offset(140, 162),
+            Offset(180, 156),
+            Offset(220, 146),
+          ]),
           pen,
+          taper: 0.25,
         ),
+        ink,
+      );
+    case 'tray':
+      // A galley is a tray with three sides: the clay stands in it.
+      canvas.drawPath(
+        _slab(hand, const Rect.fromLTRB(88, 44, 170, 180), 0.07),
         clay,
       );
-      canvas.restore();
-      // The nib: a point, two shoulders and the start of its barrel.
-      const tip = Offset(2, -8);
-      const d = Offset(0.7071, 0.7071), n = Offset(0.7071, -0.7071);
-      Offset at(double t, double w) => tip + d * t + n * w;
-      final nib = Path()
-        ..moveTo(tip.dx, tip.dy)
-        ..quadraticBezierTo(
-          at(16, 22).dx,
-          at(16, 22).dy,
-          at(46, 30).dx,
-          at(46, 30).dy,
-        )
-        ..quadraticBezierTo(
-          at(66, 30).dx,
-          at(66, 30).dy,
-          at(76, 21).dx,
-          at(76, 21).dy,
-        )
-        ..lineTo(at(122, 21).dx, at(122, 21).dy)
-        ..lineTo(at(122, -21).dx, at(122, -21).dy)
-        ..lineTo(at(76, -21).dx, at(76, -21).dy)
-        ..quadraticBezierTo(
-          at(66, -30).dx,
-          at(66, -30).dy,
-          at(46, -30).dx,
-          at(46, -30).dy,
-        )
-        ..quadraticBezierTo(at(16, -22).dx, at(16, -22).dy, tip.dx, tip.dy)
-        ..close();
-      canvas.drawPath(hand.shape(nib), ochre);
-      if (!small) {
-        canvas.drawPath(
-          hand.line(_through([at(10, 0), at(44, 0)]), pen * 0.55, taper: 0.1),
-          clay,
-        );
-        canvas.drawCircle(at(50, 0), pen * 0.62, clay);
-      }
-    default:
-      // A page with a turned corner and a text cursor standing in its lines.
-      canvas.translate(128, 128);
-      canvas.rotate(-0.05);
-      final sheet = Path()
-        ..moveTo(-62, -76)
-        ..quadraticBezierTo(-62, -88, -50, -88)
-        ..lineTo(26, -88)
-        ..lineTo(62, -52)
-        ..lineTo(62, 76)
-        ..quadraticBezierTo(62, 88, 50, 88)
-        ..lineTo(-50, 88)
-        ..quadraticBezierTo(-62, 88, -62, 76)
-        ..close();
-      canvas.drawPath(hand.shape(sheet), paper);
-      final clay = _fill(_ground);
-      if (!small) {
-        canvas.drawPath(
-          hand.line(
-            _through(const [Offset(24, -84), Offset(26, -54), Offset(58, -52)]),
-            pen * 0.8,
-          ),
-          clay,
-        );
-      }
-      final rows = small
-          ? const [(-30.0, -40.0, -6.0), (30.0, -40.0, 30.0)]
-          : const [
-              (-36.0, -40.0, -8.0),
-              (0.0, -40.0, 4.0),
-              (36.0, -40.0, 34.0),
-            ];
-      for (final (y, x0, x1) in rows) {
-        canvas.drawPath(
-          hand.line(_through([Offset(x0, y), Offset(x1, y - 1)]), pen),
-          clay,
-        );
-      }
-      // The cursor, in ochre, with its two small bars.
-      final x = small ? 22.0 : 26.0;
       canvas.drawPath(
         hand.line(
-          _through([Offset(x, -26), Offset(x + 1, 62)]),
-          pen * 1.2,
-          taper: 0.1,
+          _through(const [
+            Offset(56, 104),
+            Offset(58, 160),
+            Offset(64, 194),
+            Offset(88, 206),
+            Offset(128, 206),
+            Offset(168, 205),
+            Offset(192, 194),
+            Offset(198, 160),
+            Offset(200, 100),
+          ]),
+          pen,
+          taper: 0.25,
         ),
-        ochre,
+        ink,
       );
-      if (!small) {
-        for (final y in const [-28.0, 64.0]) {
-          canvas.drawPath(
-            hand.line(
-              _through([Offset(x - 12, y), Offset(x + 13, y)]),
-              pen * 0.9,
-            ),
-            ochre,
-          );
-        }
-      }
+    default:
+      // A proof a little off register: the clay, and its outline in pen,
+      // pulled a step to one side.
+      canvas.drawPath(
+        _slab(hand, const Rect.fromLTRB(64, 62, 168, 206), -0.06),
+        clay,
+      );
+      final outline = Path()
+        ..addRRect(
+          RRect.fromRectAndRadius(
+            const Rect.fromLTRB(92, 46, 196, 190),
+            const Radius.circular(22),
+          ),
+        );
+      canvas.drawPath(
+        hand
+            .line(outline, pen, from: 0.62, taper: 0.25)
+            .transform(_turn(const Offset(144, 118), 0.04)),
+        ink,
+      );
   }
 }
 
