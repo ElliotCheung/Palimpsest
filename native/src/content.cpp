@@ -9,6 +9,7 @@
 #include "engine.h"
 
 #include <algorithm>
+#include <cstdio>
 #include <cstring>
 
 namespace palimpsest {
@@ -977,6 +978,31 @@ void buildLines(PageModel& model) {
   }
 
   attachScripts(model);
+
+  // A line is as large as most of it: a few words set larger (or a larger
+  // sign in it) leave it a line of its paragraph.
+  for (Line& line : model.lines) {
+    std::map<long, float> share;
+    float all = 0;
+    for (int ri : line.runs) {
+      const Run& run = model.runs[ri];
+      const float w = std::fabs(run.width * run.sx);
+      share[std::lround(run.em * 20)] += w;
+      all += w;
+    }
+    float most = 0, em = line.em;
+    for (const auto& entry : share)
+      if (entry.second > most) most = entry.second, em = static_cast<float>(entry.first) / 20;
+    if (all > 0 && most > 0.6f * all && em > 0 && em < line.em) {
+      // The exact size of one of the runs that make that share.
+      for (int ri : line.runs)
+        if (std::lround(model.runs[ri].em * 20) == std::lround(em * 20)) {
+          em = model.runs[ri].em;
+          break;
+        }
+      line.em = em;
+    }
+  }
 
   for (Line& line : model.lines) {
     float ascent = 0, descent = 0;

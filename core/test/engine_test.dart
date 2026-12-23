@@ -628,4 +628,387 @@ void main() {
       expect(after.lines.length, m.lines.length);
     });
   });
+
+  group('formulas, columns and widths', () {
+    PageModel read(int doc) => PageModel.fromJson(
+      native.call('model', {'doc': doc, 'page': 0, 'carets': true}),
+    );
+    Json type(int doc, PagePara para, String text) => native.call('type', {
+      'doc': doc,
+      'page': 0,
+      'line': para.lines.first,
+      'text': text,
+    });
+
+    test('an index belongs to the line it is set in', () {
+      final info = open('latex.pdf');
+      final m = read(info.doc);
+      // "σ" with its small "i" below the line is one line of text, not two.
+      final line = m.lines.singleWhere(
+        (l) => l.text.contains('declared noise'),
+      );
+      expect(line.text, startsWith('where F is the forward operator and σi'));
+      expect(line.editable, isTrue);
+    });
+
+    test('a paragraph with a formula in it is set again whole', () {
+      final info = open('latex.pdf');
+      final m = read(info.doc);
+      // "N = 2000" is set in the formula fonts, in the middle of the words.
+      final para = m.paras.firstWhere((p) => p.text.contains('The sampler'));
+      expect(para.lines.length, 2);
+      expect(para.wraps, isTrue);
+      expect(para.text, contains('N = 2000'));
+      final want = para.text.replaceFirst(
+        'Each model',
+        'Each model, drawn after a warm-up of five hundred steps that are '
+            'thrown away before anything is counted or kept for the figures,',
+      );
+      expect(type(info.doc, para, want)['changed'], isTrue);
+      final after = read(info.doc);
+      final now = after.paras.firstWhere((p) => p.text.contains('The sampler'));
+      expect(now.lines.length, 3);
+      expect(now.text.replaceAll(' ', ''), want.replaceAll(' ', ''));
+      // The display formula under it was moved down, not broken up.
+      expect(pageText(info.doc, 0), contains('(1)'));
+      expect(after.lines.length, m.lines.length + 1);
+      native.call('undo', {'doc': info.doc});
+      final back = read(info.doc);
+      expect(
+        [for (final l in back.lines) l.text],
+        [for (final l in m.lines) l.text],
+      );
+    });
+
+    test('two columns are read apart, and a change stays in its own', () {
+      final info = open('two-columns.pdf');
+      final m = read(info.doc);
+      final (width, _) = info.sizes[0];
+      // No line runs across the white between the columns.
+      for (final l in m.lines) {
+        final box = l.quad.bounds;
+        expect(
+          box.left > width / 2 || box.right < width / 2 + 8,
+          isTrue,
+          reason: l.text,
+        );
+      }
+      bool left(PageLine l) => l.quad.bounds.right < width / 2 + 8;
+      final para = m.paras.firstWhere(
+        (p) => p.wraps && p.lines.length >= 4 && left(m.lines[p.lines.first]),
+      );
+      final right = [
+        for (final l in m.lines)
+          if (!left(l)) (l.text, l.quad.bounds.left, l.quad.bounds.top),
+      ];
+      final cut = para.text.indexOf(' ', para.text.length ~/ 2);
+      final want =
+          '${para.text.substring(0, cut)} and so the walls are read twice${para.text.substring(cut)}';
+      expect(type(info.doc, para, want)['changed'], isTrue);
+      final after = read(info.doc);
+      expect(
+        after.paras.any(
+          (p) => p.text.replaceAll(' ', '') == want.replaceAll(' ', ''),
+        ),
+        isTrue,
+      );
+      // The other column stands as it stood.
+      expect([
+        for (final l in after.lines)
+          if (!left(l)) (l.text, l.quad.bounds.left, l.quad.bounds.top),
+      ], right);
+    });
+
+    test(
+      'a letter the file never measured is as wide as its font draws it',
+      () {
+        // The file lists widths only for the letters it used: x, q and k are
+        // in its font, but not in its list.
+        final info = open('widths.pdf');
+        final m = read(info.doc);
+        final para = m.paras.firstWhere(
+          (p) => p.text.contains('depth of the bed'),
+        );
+        final want = para.text.replaceFirst('told with', 'told exactly with');
+        final r = type(info.doc, para, want);
+        expect(r['changed'], isTrue);
+        // Set in the file's own font, which has the letters.
+        expect(r['font'], isNull);
+        final after = read(info.doc);
+        final line = after.lines.firstWhere((l) => l.text.contains('exactly'));
+        // Read back as one word: a letter given the wrong width leaves a gap
+        // that reads as a space ("ex a c tly").
+        expect(line.text, contains(' exactly with '));
+        // And the same in the saved file, which carries the widths now.
+        final copy = p.join(tmp.path, 'widths-typed.pdf');
+        native.call('save', {'doc': info.doc, 'path': copy, 'copy': true});
+        final again = DocInfo.fromJson(native.call('open', {'path': copy}));
+        opened.add(again.doc);
+        expect(pageText(again.doc, 0), contains('told exactly with'));
+      },
+    );
+
+    test('undo still takes a change back after a copy was saved', () {
+      final info = open('latex.pdf');
+      final m = read(info.doc);
+      final line = m.lines.firstWhere((l) => l.text.contains('tools measure'));
+      native.call('editLine', {
+        'doc': info.doc,
+        'page': 0,
+        'line': line.line,
+        'text': line.text.replaceFirst('tools', 'sondes'),
+      });
+      native.call('save', {
+        'doc': info.doc,
+        'path': p.join(tmp.path, 'copy-then-undo.pdf'),
+        'copy': true,
+      });
+      expect(native.call('undo', {'doc': info.doc})['done'], isTrue);
+      expect(read(info.doc).lines[line.line].text, line.text);
+      expect(native.call('history', {'doc': info.doc})['steps'], ['Edit text']);
+    });
+  });
+
+  group('fonts, new text and pictures', () {
+    PageModel read(int doc) => PageModel.fromJson(
+      native.call('model', {'doc': doc, 'page': 0, 'carets': true}),
+    );
+
+    test('a paragraph is set in another size, and undone', () {
+      final info = open('latex.pdf');
+      final m = read(info.doc);
+      final para = m.paras.firstWhere((p) => p.text.contains('Logging-while'));
+      final r = native.call('style', {
+        'doc': info.doc,
+        'page': 0,
+        'line': para.lines.first,
+        'size': 9,
+      });
+      expect(r['changed'], isTrue);
+      final after = read(info.doc);
+      final now = after.paras.firstWhere(
+        (p) => p.text.contains('Logging-while'),
+      );
+      // The same words, smaller, in fewer lines; what was under it came up.
+      expect(now.text.replaceAll(' ', ''), para.text.replaceAll(' ', ''));
+      expect(after.lines[now.lines.first].size, closeTo(9, 0.05));
+      expect(now.lines.length, lessThan(para.lines.length));
+      expect(native.call('history', {'doc': info.doc})['steps'], [
+        'Change font',
+      ]);
+      native.call('undo', {'doc': info.doc});
+      final back = read(info.doc);
+      expect(
+        [for (final l in back.lines) (l.text, l.size)],
+        [for (final l in m.lines) (l.text, l.size)],
+      );
+    });
+
+    test('a few words set larger stay in their paragraph', () {
+      final info = open('latex.pdf');
+      final m = read(info.doc);
+      final para = m.paras.firstWhere((p) => p.text.contains('Logging-while'));
+      final from = para.text.indexOf('tools'), to = from + 'tools'.length;
+      native.call('style', {
+        'doc': info.doc,
+        'page': 0,
+        'line': para.lines.first,
+        'from': from,
+        'to': to,
+        'size': 14,
+      });
+      final after = read(info.doc);
+      final now = after.paras.firstWhere(
+        (p) => p.text.contains('Logging-while'),
+      );
+      expect(now.text.replaceAll(' ', ''), para.text.replaceAll(' ', ''));
+      expect(now.wraps, isTrue);
+      // Its lines are still as large as most of their words.
+      expect(
+        after.lines[now.lines.first].size,
+        closeTo(m.lines[para.lines.first].size, 0.05),
+      );
+    });
+
+    test('words are set bold in a family of this computer', () {
+      final families = [
+        for (final f in native.call('fontList')['families'] as List) f as Json,
+      ];
+      expect(families, isNotEmpty);
+      bool has(Json f, bool Function(String face) test) =>
+          (f['faces'] as List).cast<String>().any(test);
+      bool bold(String face) => face == 'bold';
+      bool upright(String face) => face == 'upright';
+      final family = families
+          .where((f) => has(f, bold) && has(f, upright))
+          .map((f) => f['family'] as String)
+          .firstWhere(
+            (name) => const {
+              'Liberation Serif',
+              'Times New Roman',
+              'Arial',
+              'DejaVu Sans',
+              'Helvetica',
+            }.contains(name),
+            orElse: () => '',
+          );
+      if (family.isEmpty) {
+        markTestSkipped('No well-known family with a bold face is here.');
+        return;
+      }
+      final info = open('writer.pdf');
+      final m = read(info.doc);
+      final para = m.paras.firstWhere((p) => p.text.contains('We recommend'));
+      final from = para.text.indexOf('recommend');
+      final r = native.call('style', {
+        'doc': info.doc,
+        'page': 0,
+        'line': para.lines.first,
+        'from': from,
+        'to': from + 'recommend'.length,
+        'font': family,
+        'bold': true,
+      });
+      expect(r['changed'], isTrue);
+      expect((r['font'] as Json)['name'], contains('Bold'));
+      final now = read(
+        info.doc,
+      ).paras.firstWhere((p) => p.text.contains('We recommend'));
+      expect(now.text.replaceAll(' ', ''), para.text.replaceAll(' ', ''));
+      // A family that is not here is said to be none.
+      expect(
+        () => native.call('style', {
+          'doc': info.doc,
+          'page': 0,
+          'line': para.lines.first,
+          'font': 'No Such Family At All',
+        }),
+        refuses('no-font'),
+      );
+    });
+
+    test('new text, a picture and a signature go on a page and come off', () {
+      final info = open('writer.pdf');
+      final m = read(info.doc);
+      final text = native.call('insertText', {
+        'doc': info.doc,
+        'page': 0,
+        'x': 300,
+        'y': 420,
+        'width': 160,
+        'text': 'Read again on the fourth of May, and the two figures agree.',
+      });
+      expect(text['changed'], isTrue);
+      var now = read(info.doc);
+      final added = [
+        for (final l in now.lines)
+          if (l.quad.bounds.left > 299 &&
+              l.quad.bounds.top > 415 &&
+              l.quad.bounds.top < 520)
+            l,
+      ];
+      expect(added.length, greaterThan(1));
+      expect(
+        added.map((l) => l.text).join(' '),
+        'Read again on the fourth of May, and the two figures agree.',
+      );
+      for (final l in added) {
+        expect(l.quad.bounds.right, lessThan(461.5));
+        expect(l.editable, isTrue);
+      }
+      // It is a paragraph like any other: more words wrap inside its width.
+      final para = now.paraOf(added.first)!;
+      expect(para.lines.length, added.length);
+
+      final picture = native.call('insertImage', {
+        'doc': info.doc,
+        'page': 0,
+        'path': data('red.png'),
+        'x': 320,
+        'y': 540,
+        'width': 60,
+      });
+      final signature = native.call('insertImage', {
+        'doc': info.doc,
+        'page': 0,
+        'path': data('blue.png'),
+        'x': 100,
+        'y': 720,
+        'width': 150,
+        'as': 'signature',
+      });
+      now = read(info.doc);
+      expect(now.drawings.length, m.drawings.length + 2);
+      final placed = now.drawings[picture['drawing'] as int].quad.bounds;
+      expect(placed.left, closeTo(320, 0.1));
+      expect(placed.top, closeTo(540, 0.1));
+      expect(placed.width, closeTo(60, 0.1));
+      expect(
+        now.drawings[signature['drawing'] as int].quad.bounds.width,
+        closeTo(150, 0.1),
+      );
+
+      native.call('place', {
+        'doc': info.doc,
+        'page': 0,
+        'drawing': picture['drawing'],
+        'box': [330, 550, 430, 600],
+      });
+      final sized = read(
+        info.doc,
+      ).drawings[picture['drawing'] as int].quad.bounds;
+      expect(sized.toJson(), [
+        closeTo(330, 0.1),
+        closeTo(550, 0.1),
+        closeTo(430, 0.1),
+        closeTo(600, 0.1),
+      ]);
+      expect(native.call('history', {'doc': info.doc})['steps'], [
+        'Insert text',
+        'Insert picture',
+        'Add signature',
+        'Resize',
+      ]);
+      // All of it is in a saved copy.
+      final copy = p.join(tmp.path, 'added.pdf');
+      native.call('save', {'doc': info.doc, 'path': copy, 'copy': true});
+      final again = DocInfo.fromJson(native.call('open', {'path': copy}));
+      opened.add(again.doc);
+      expect(pageText(again.doc, 0), contains('Read again on the'));
+      expect(read(again.doc).drawings.length, m.drawings.length + 2);
+      // And each step comes off again, down to the page as it was.
+      for (var i = 0; i < 4; i++) {
+        native.call('undo', {'doc': info.doc});
+      }
+      final back = read(info.doc);
+      expect(
+        [for (final l in back.lines) l.text],
+        [for (final l in m.lines) l.text],
+      );
+      expect(back.drawings.length, m.drawings.length);
+    });
+
+    test('new text takes letters its font lacks from another', () {
+      final info = open('latex.pdf');
+      final r = native.call('insertText', {
+        'doc': info.doc,
+        'page': 0,
+        'x': 118,
+        'y': 236,
+        'text': 'Reviewed 审阅',
+      });
+      expect(r['changed'], isTrue);
+      expect(pageText(info.doc, 0), contains('Reviewed 审阅'));
+      expect(
+        () => native.call('insertText', {
+          'doc': info.doc,
+          'page': 0,
+          'x': 118,
+          'y': 236,
+          'text': '   ',
+        }),
+        refuses('bad-request'),
+      );
+    }, skip: Platform.isMacOS ? 'depends on the fonts of the machine' : null);
+  });
 }
