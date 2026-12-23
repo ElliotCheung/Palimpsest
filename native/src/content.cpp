@@ -327,9 +327,13 @@ void drawThing(fz_context* c, pdf_processor* p, char kind, const char* name, fz_
   const auto found = w->mods->draws.find(index);
   const DrawMod* mod = found == w->mods->draws.end() ? nullptr : &found->second;
   if (mod && mod->remove) return;
-  const bool wrap = mod && (mod->move || mod->fit);
+  const bool wrap = mod && (mod->move || mod->fit || mod->placed);
   if (wrap) {
     PASS(p, op_q);
+    if (mod->placed) {
+      const fz_matrix m = fz_concat(fz_concat(ctm, mod->place), fz_invert_matrix(ctm));
+      PASS(p, op_cm, m.a, m.b, m.c, m.d, m.e, m.f);
+    }
     if (mod->move) {
       const fz_matrix m = shiftedBy(ctm, mod->delta);
       PASS(p, op_cm, m.a, m.b, m.c, m.d, m.e, m.f);
@@ -1348,7 +1352,10 @@ json rectJson(const fz_rect& b) {
   return json::array({r(b.x0), r(b.y0), r(b.x1), r(b.y1)});
 }
 
-static void walkPage(Doc& doc, int page, PageModel* model, const Mods* mods, fz_buffer* out) {
+// `depth` and `top` answer how the stream leaves the graphics state: how
+// many q it never closed, and the matrix in force under them.
+static void walkPage(Doc& doc, int page, PageModel* model, const Mods* mods, fz_buffer* out, int* depth = nullptr,
+                     fz_matrix* top = nullptr) {
   Walk walk;
   walk.doc = &doc;
   walk.model = model;
@@ -1390,6 +1397,8 @@ static void walkPage(Doc& doc, int page, PageModel* model, const Mods* mods, fz_
   }
   if (walk.thrown) std::rethrow_exception(walk.thrown);
   if (failed) throw Error("pdf", message);
+  if (depth) *depth = static_cast<int>(walk.stack.size()) - 1;
+  if (top) *top = walk.stack.front().ctm;
 }
 
 std::shared_ptr<PageModel> modelOf(Doc& doc, int page) {
@@ -1424,7 +1433,26 @@ void rewritePage(Doc& doc, int page, const Mods& mods) {
   fz_buffer* out = nullptr;
   guard([&] { out = fz_new_buffer(ctx(), 4096); });
   try {
-    walkPage(doc, page, nullptr, &mods, out);
+    int depth = 0;
+    fz_matrix top = fz_identity;
+    walkPage(doc, page, nullptr, &mods, out, &depth, &top);
+    if (!mods.append.empty()) {
+      // After all the page draws, in a state of its own: close what the
+      // stream left open and take back a matrix it left in force.
+      std::string tail = "\n";
+      for (int i = 0; i < depth; i++) tail += "Q\n";
+      tail += "q\n";
+      if (std::fabs(top.a - 1) > 1e-6f || std::fabs(top.b) > 1e-6f || std::fabs(top.c) > 1e-6f ||
+          std::fabs(top.d - 1) > 1e-6f || std::fabs(top.e) > 1e-6f || std::fabs(top.f) > 1e-6f) {
+        const fz_matrix back = fz_invert_matrix(top);
+        char buffer[160];
+        std::snprintf(buffer, sizeof buffer, "%g %g %g %g %g %g cm\n", back.a, back.b, back.c, back.d, back.e, back.f);
+        tail += buffer;
+      }
+      tail += mods.append;
+      tail += "\nQ\n";
+      guard([&] { fz_append_data(ctx(), out, tail.data(), tail.size()); });
+    }
     guard([&] {
       fz_context* c = ctx();
       pdf_page* pg = nullptr;

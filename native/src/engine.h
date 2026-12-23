@@ -264,13 +264,18 @@ struct DrawMod {
   std::string newName;        // another XObject in its place
   bool fit = false;
   fz_matrix fitMatrix = fz_identity;  // in the image's unit square
+  bool placed = false;        // moved and sized: `place` in PDF user space at the page's top level
+  fz_matrix place = fz_identity;
 };
 
 struct Mods {
   std::map<int, ShowMod> shows;
   std::map<int, DrawMod> draws;
   std::map<int, fz_point> paths;  // shapes moved, in PDF user space at the page's top level
-  bool empty() const { return shows.empty() && draws.empty() && paths.empty(); }
+  // Content to draw after everything the page has, written in PDF user
+  // space at the page's top level (a new text block, a new picture).
+  std::string append;
+  bool empty() const { return shows.empty() && draws.empty() && paths.empty() && append.empty(); }
 };
 
 // ---------------------------------------------------------------- doc -----
@@ -318,6 +323,9 @@ json replaceText(Doc& doc, const json& request);
 json removeItems(Doc& doc, const json& request);
 json moveItems(Doc& doc, const json& request);
 json replaceImage(Doc& doc, const json& request);
+json insertText(Doc& doc, const json& request);
+json insertImage(Doc& doc, const json& request);
+json placeDrawing(Doc& doc, const json& request);
 int lineAt(const PageModel& model, fz_point origin);
 
 // para.cpp
@@ -329,6 +337,11 @@ json paraJson(const PageModel& model, const Para& para);
 std::shared_ptr<FontInfo> fontInfo(Doc& doc, pdf_font_desc* desc, pdf_obj* obj);
 Donor* donorFor(Doc& doc, pdf_page* page, const FontInfo& font,
                 const std::u32string& needed, std::string* missing);
+// A font for text that stands in for none of the file's: one named like
+// `like` (a font's or a family's name), else one of its kind, that has
+// `needed`.
+Donor* donorLike(Doc& doc, pdf_page* page, const std::string& like, const std::u32string& needed,
+                 std::string* missing);
 json fontReport(Doc& doc, const json& request);
 // A font of this computer by its family's name, bold or italic as asked,
 // that has every character of `needed`; put in the file for `page` to use.

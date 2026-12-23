@@ -542,9 +542,92 @@ json moveItems(Doc& doc, const json& request) {
     mod.move = true;
     mod.delta = delta;
   }
+  // A rule drawn with a line that moves whole (an underline, the bar of a
+  // root or of a fraction) goes with it.
+  for (size_t li = 0; li < model->lines.size(); li++) {
+    const Line& line = model->lines[li];
+    bool whole = !line.runs.empty();
+    for (int ri : line.runs) whole = whole && runs.count(ri) > 0;
+    if (!whole || std::fabs(line.dir.y) > 0.02f || line.dir.x <= 0) continue;
+    for (const PathInfo& path : model->paths) {
+      const fz_rect& box = path.box;
+      if (box.y1 - box.y0 > std::max(1.2f, 0.12f * line.em) || box.x1 - box.x0 < 0.25f * line.em) continue;
+      const float height = line.origin.y - (box.y0 + box.y1) / 2;
+      const float from = box.x0 - line.origin.x, to = box.x1 - line.origin.x;
+      if (height < -0.35f * line.em || height > 1.3f * line.em) continue;
+      if (from < -0.15f * line.em || to > line.x1 + 0.15f * line.em) continue;
+      mods.paths[path.op] = delta;
+    }
+  }
   operation(doc, "Move", [&] { rewritePage(doc, page, mods); });
   return {{"changed", true}, {"revision", doc.pageRev(page)}, {"moved", runs.size() + drawings.size()}};
 }
+
+namespace {
+
+// Puts the picture in `path` into the file and gives `page` a name for it.
+std::string addPicture(Doc& doc, int page, const std::string& path, int* w, int* h, float* xres, float* yres) {
+  fz_context* c = ctx();
+  std::string name;
+  guard([&] {
+    fz_image* image = nullptr;
+    pdf_obj* ref = nullptr;
+    pdf_page* pg = nullptr;
+    fz_var(image);
+    fz_var(ref);
+    fz_var(pg);
+    fz_try(c) {
+      image = fz_new_image_from_file(c, path.c_str());
+      *w = image->w;
+      *h = image->h;
+      int rx = 0, ry = 0;
+      fz_image_resolution(image, &rx, &ry);
+      if (xres) *xres = static_cast<float>(rx);
+      if (yres) *yres = static_cast<float>(ry);
+      ref = pdf_add_image(c, doc.pdf, image);
+      pg = pdf_load_page(c, doc.pdf, page);
+      ensureOwnResources(doc, pg);
+      pdf_obj* resources = pdf_dict_get(c, pg->obj, PDF_NAME(Resources));
+      pdf_obj* xobjects = pdf_dict_get(c, resources, PDF_NAME(XObject));
+      if (!xobjects) xobjects = pdf_dict_put_dict(c, resources, PDF_NAME(XObject), 4);
+      char buffer[32];
+      for (int n = 1;; n++) {
+        std::snprintf(buffer, sizeof buffer, "GaI%d", n);
+        if (!pdf_dict_gets(c, xobjects, buffer)) break;
+      }
+      pdf_dict_puts(c, xobjects, buffer, ref);
+      name = buffer;
+    }
+    fz_always(c) {
+      fz_drop_image(c, image);
+      pdf_drop_obj(c, ref);
+      if (pg) fz_drop_page(c, &pg->super);
+    }
+    fz_catch(c) fz_rethrow(c);
+  });
+  return name;
+}
+
+std::string numbers(std::initializer_list<float> values) {
+  std::string out;
+  char buffer[40];
+  for (float v : values) {
+    std::snprintf(buffer, sizeof buffer, "%.4f", static_cast<double>(v));
+    std::string text = buffer;
+    while (text.size() > 1 && text.back() == '0') text.pop_back();
+    if (!text.empty() && text.back() == '.') text.pop_back();
+    if (text == "-0") text = "0";
+    out += text;
+    out += ' ';
+  }
+  return out;
+}
+
+float number(const json& request, const char* key, float otherwise) {
+  return request.contains(key) && request[key].is_number() ? request[key].get<float>() : otherwise;
+}
+
+}  // namespace
 
 json replaceImage(Doc& doc, const json& request) {
   const int page = pageOf(doc, request);
@@ -556,43 +639,10 @@ json replaceImage(Doc& doc, const json& request) {
   if (drawing.kind != 'i') throw Error("locked", "Only a picture can be replaced, not a drawing made of lines.");
   const std::string path = request.value("path", "");
   if (path.empty()) throw Error("bad-request", "path is needed.");
-  fz_context* c = ctx();
   Mods mods;
   operation(doc, "Replace picture", [&] {
     int w = 0, h = 0;
-    std::string name;
-    guard([&] {
-      fz_image* image = nullptr;
-      pdf_obj* ref = nullptr;
-      pdf_page* pg = nullptr;
-      fz_var(image);
-      fz_var(ref);
-      fz_var(pg);
-      fz_try(c) {
-        image = fz_new_image_from_file(c, path.c_str());
-        w = image->w;
-        h = image->h;
-        ref = pdf_add_image(c, doc.pdf, image);
-        pg = pdf_load_page(c, doc.pdf, page);
-        ensureOwnResources(doc, pg);
-        pdf_obj* resources = pdf_dict_get(c, pg->obj, PDF_NAME(Resources));
-        pdf_obj* xobjects = pdf_dict_get(c, resources, PDF_NAME(XObject));
-        if (!xobjects) xobjects = pdf_dict_put_dict(c, resources, PDF_NAME(XObject), 4);
-        char buffer[32];
-        for (int n = 1;; n++) {
-          std::snprintf(buffer, sizeof buffer, "GaI%d", n);
-          if (!pdf_dict_gets(c, xobjects, buffer)) break;
-        }
-        pdf_dict_puts(c, xobjects, buffer, ref);
-        name = buffer;
-      }
-      fz_always(c) {
-        fz_drop_image(c, image);
-        pdf_drop_obj(c, ref);
-        if (pg) fz_drop_page(c, &pg->super);
-      }
-      fz_catch(c) fz_rethrow(c);
-    });
+    const std::string name = addPicture(doc, page, path, &w, &h, nullptr, nullptr);
     DrawMod& mod = mods.draws[drawing.op];
     mod.newName = name;
     // Inside the old picture's frame, whole and centred.
@@ -614,6 +664,278 @@ json replaceImage(Doc& doc, const json& request) {
     rewritePage(doc, page, mods);
   });
   return {{"changed", true}, {"revision", doc.pageRev(page)}};
+}
+
+// A picture put on the page where there was none: {path, x?, y?, width?,
+// height?}, the place being its top left corner as the page is seen. Left
+// out, it is set in the middle of the page at its own size, no wider than
+// half the page. `as: "signature"` only names the step.
+json insertImage(Doc& doc, const json& request) {
+  const int page = pageOf(doc, request);
+  checkRevision(doc, page, request);
+  auto model = modelOf(doc, page);
+  const std::string path = request.value("path", "");
+  if (path.empty()) throw Error("bad-request", "path is needed.");
+  const bool signature = request.value("as", "") == "signature";
+  const fz_rect bounds = model->bounds;
+  fz_rect placed = fz_empty_rect;
+  operation(doc, signature ? "Add signature" : "Insert picture", [&] {
+    int w = 0, h = 0;
+    float xres = 0, yres = 0;
+    const std::string name = addPicture(doc, page, path, &w, &h, &xres, &yres);
+    if (w <= 0 || h <= 0) throw Error("bad-request", "That picture has no size.");
+    if (xres < 36) xres = 96;
+    if (yres < 36) yres = 96;
+    float width = number(request, "width", 0), height = number(request, "height", 0);
+    const float ownW = static_cast<float>(w) * 72.0f / xres, ownH = static_cast<float>(h) * 72.0f / yres;
+    if (width <= 0 && height <= 0) {
+      width = std::min(ownW, 0.5f * (bounds.x1 - bounds.x0));
+      height = width * ownH / ownW;
+    } else if (width <= 0) {
+      width = height * ownW / ownH;
+    } else if (height <= 0) {
+      height = width * ownH / ownW;
+    }
+    if (width < 1 || height < 1 || width > 20000 || height > 20000) throw Error("bad-request", "That size cannot be.");
+    const float x = number(request, "x", (bounds.x0 + bounds.x1 - width) / 2);
+    const float y = number(request, "y", (bounds.y0 + bounds.y1 - height) / 2);
+    // The unit square, y up, onto its place on the page as it is seen, y down.
+    const fz_matrix seen = fz_make_matrix(width, 0, 0, -height, x, y + height);
+    const fz_matrix m = fz_concat(seen, fz_invert_matrix(model->pageCtm));
+    Mods mods;
+    mods.append = numbers({m.a, m.b, m.c, m.d, m.e, m.f}) + "cm /" + name + " Do";
+    rewritePage(doc, page, mods);
+    placed = fz_make_rect(x, y, x + width, y + height);
+  });
+  auto fresh = modelOf(doc, page);
+  return {{"changed", true},
+          {"revision", fresh->revision},
+          {"drawing", static_cast<int>(fresh->drawings.size()) - 1},
+          {"box", rectJson(placed)}};
+}
+
+// Moves and sizes a picture or figure into `box` (left, top, right, bottom,
+// as the page is seen).
+json placeDrawing(Doc& doc, const json& request) {
+  const int page = pageOf(doc, request);
+  checkRevision(doc, page, request);
+  auto model = modelOf(doc, page);
+  const int index = request.value("drawing", -1);
+  if (index < 0 || index >= static_cast<int>(model->drawings.size())) throw Error("no-item", "There is no such picture.");
+  if (!request.contains("box") || !request["box"].is_array() || request["box"].size() != 4)
+    throw Error("bad-request", "box is needed: left, top, right, bottom.");
+  const float l = request["box"][0].get<float>(), t = request["box"][1].get<float>();
+  const float r = request["box"][2].get<float>(), b = request["box"][3].get<float>();
+  if (r - l < 2 || b - t < 2) throw Error("bad-request", "That is too small to see.");
+  const Drawing& drawing = model->drawings[index];
+  const fz_rect old = fz_rect_from_quad(drawing.quad);
+  if (old.x1 - old.x0 < 0.01f || old.y1 - old.y0 < 0.01f) throw Error("locked", "This drawing has no size to change.");
+  fz_matrix seen = fz_translate(-old.x0, -old.y0);
+  seen = fz_concat(seen, fz_scale((r - l) / (old.x1 - old.x0), (b - t) / (old.y1 - old.y0)));
+  seen = fz_concat(seen, fz_translate(l, t));
+  Mods mods;
+  DrawMod& mod = mods.draws[drawing.op];
+  mod.placed = true;
+  mod.place = fz_concat(fz_concat(model->pageCtm, seen), fz_invert_matrix(model->pageCtm));
+  operation(doc, "Resize", [&] { rewritePage(doc, page, mods); });
+  return {{"changed", true}, {"revision", doc.pageRev(page)}};
+}
+
+// New text on the page, where there was none: {x, y, text, font?, bold?,
+// italic?, size?, color?: [r, g, b], width?}. The place is the block's top
+// left corner as the page is seen; a line break in the text starts a line,
+// and with a width the words are set to it. Without a font it is set like
+// the page's own text, in a font of this computer.
+json insertText(Doc& doc, const json& request) {
+  const int page = pageOf(doc, request);
+  checkRevision(doc, page, request);
+  auto model = modelOf(doc, page);
+  const PageModel& m = *model;
+  if (!request.contains("text") || !request["text"].is_string()) throw Error("bad-request", "text is needed.");
+  std::u32string text = utf32(request["text"].get<std::string>());
+  {
+    std::u32string clean;
+    for (char32_t ch : text) {
+      if (ch == U'\r') continue;
+      clean += (ch == U'\t' || ch == 0xA0) ? U' ' : ch;
+    }
+    while (!clean.empty() && (clean.back() == U'\n' || clean.back() == U' ')) clean.pop_back();
+    text = clean;
+  }
+  if (text.find_first_not_of(U" \n") == std::u32string::npos) throw Error("bad-request", "There is nothing to put there.");
+  if (!request.contains("x") || !request.contains("y")) throw Error("bad-request", "x and y are needed.");
+  const float x = number(request, "x", 0), y = number(request, "y", 0);
+  const float wrapAt = number(request, "width", 0);
+
+  // Like the page's own text: its commonest font and size.
+  std::map<std::string, float> byFont;
+  std::map<long, float> bySize;
+  for (const Line& line : m.lines) {
+    if (!line.editable || line.runs.empty()) continue;
+    const Run& first = m.runs[line.runs.front()];
+    if (first.font) byFont[first.font->baseName] += static_cast<float>(line.text.size());
+    bySize[std::lround(line.em * 2)] += static_cast<float>(line.text.size());
+  }
+  std::string like = "Times New Roman";
+  float most = 0;
+  for (const auto& entry : byFont)
+    if (entry.second > most) like = entry.first, most = entry.second;
+  float size = 11;
+  most = 0;
+  for (const auto& entry : bySize)
+    if (entry.second > most) size = static_cast<float>(entry.first) / 2, most = entry.second;
+  size = number(request, "size", size);
+  if (size < 2 || size > 400) throw Error("bad-request", "size is from 2 to 400 points.");
+  float rgb[3] = {0, 0, 0};
+  if (request.contains("color") && request["color"].is_array() && request["color"].size() == 3)
+    for (int i = 0; i < 3; i++) rgb[i] = std::min(1.0f, std::max(0.0f, request["color"][i].get<float>()));
+  const std::string family = request.value("font", "");
+  const bool bold = request.value("bold", false), italic = request.value("italic", false);
+
+  json result = {{"changed", true}};
+  std::vector<fz_point> origins;
+  operation(doc, "Insert text", [&] {
+    fz_context* c = ctx();
+    pdf_page* pg = nullptr;
+    guard([&] { pg = pdf_load_page(c, doc.pdf, page); });
+    std::string content;
+    try {
+      std::u32string needed;
+      for (char32_t ch : text)
+        if (ch != U' ' && ch != U'\n' && needed.find(ch) == std::u32string::npos) needed += ch;
+      // One font for all of it when one has every character; else each
+      // character it lacks comes from a font that has it.
+      std::string missing;
+      Donor* main = nullptr;
+      if (!family.empty()) {
+        main = donorNamed(doc, pg, family, bold, italic, U"");
+      } else {
+        // Its Latin letters in a font like the page's; what that font lacks
+        // (Chinese beside English, say) is found below, letter by letter.
+        std::u32string plain;
+        for (char32_t ch : needed)
+          if (ch < 0x250) plain += ch;
+        main = donorLike(doc, pg, like, plain.empty() ? needed : plain, &missing);
+        if (!main) main = donorLike(doc, pg, like, U"", &missing);
+      }
+      if (!main) throw Error("no-glyph", "No font on this computer can set this text.");
+      std::map<char32_t, Donor*> others;
+      struct Glyph {
+        Donor* font;
+        int gid;
+        float adv;  // points
+        char32_t ch;
+      };
+      auto glyphOf = [&](char32_t ch) {
+        Glyph g{main, 0, 0, ch};
+        guard([&] { g.gid = fz_encode_character(c, main->font, static_cast<int>(ch)); });
+        if (g.gid <= 0 && ch != U' ') {
+          auto have = others.find(ch);
+          if (have == others.end()) {
+            std::string lacks;
+            Donor* other = donorLike(doc, pg, like, std::u32string(1, ch), &lacks);
+            if (!other) throw Error("no-glyph", "No font on this computer has " + utf8(std::u32string(1, ch)) + ".");
+            have = others.emplace(ch, other).first;
+          }
+          g.font = have->second;
+          guard([&] { g.gid = fz_encode_character(c, g.font->font, static_cast<int>(ch)); });
+        }
+        guard([&] { g.adv = fz_advance_glyph(c, g.font->font, g.gid, 0) * size; });
+        if (ch == U' ' && g.adv <= 0) g.adv = 0.28f * size;
+        return g;
+      };
+      // Lines: as the text breaks them, and to the width when one is given.
+      std::vector<std::vector<Glyph>> lines(1);
+      float used = 0;
+      size_t lastBreak = std::string::npos;  // a place in the line a word starts at
+      for (char32_t ch : text) {
+        if (ch == U'\n') {
+          lines.emplace_back();
+          used = 0;
+          lastBreak = std::string::npos;
+          continue;
+        }
+        Glyph g = glyphOf(ch);
+        std::vector<Glyph>& line = lines.back();
+        if (wrapAt > 0 && ch != U' ' && used + g.adv > wrapAt && !line.empty()) {
+          // The word goes to a new line; an ideograph may start one anywhere.
+          std::vector<Glyph> carried;
+          if (!isCjk(ch) && lastBreak != std::string::npos && lastBreak > 0) {
+            carried.assign(line.begin() + static_cast<long>(lastBreak), line.end());
+            line.resize(lastBreak);
+          }
+          while (!line.empty() && line.back().ch == U' ') line.pop_back();
+          lines.push_back(std::move(carried));
+          used = 0;
+          for (const Glyph& k : lines.back()) used += k.adv;
+          lastBreak = std::string::npos;
+        }
+        std::vector<Glyph>& now = lines.back();
+        if (ch == U' ' && now.empty() && wrapAt > 0 && lines.size() > 1) continue;  // no space starts a wrapped line
+        now.push_back(g);
+        used += g.adv;
+        if (ch == U' ' || isCjk(ch)) lastBreak = now.size();
+      }
+      float ascent = 0.8f;
+      guard([&] { ascent = fz_font_ascender(c, main->font); });
+      if (ascent < 0.5f || ascent > 1.3f) ascent = 0.8f;
+      const float leading = 1.2f * size;
+      const fz_matrix back = fz_invert_matrix(m.pageCtm);
+      content = "BT\n0 Tc 0 Tw 100 Tz 0 Tr 0 Ts\n" + numbers({rgb[0], rgb[1], rgb[2]}) + "rg\n";
+      float widest = 0;
+      for (size_t k = 0; k < lines.size(); k++) {
+        if (lines[k].empty()) continue;
+        const fz_point origin = fz_make_point(x, y + ascent * size + static_cast<float>(k) * leading);
+        if (!fz_is_point_inside_rect(origin, m.bounds)) throw Error("no-room", "That is off the page.");
+        origins.push_back(origin);
+        // Text space upright on the page as it is seen, whatever way the page is turned.
+        const fz_matrix tm = fz_concat(fz_make_matrix(1, 0, 0, -1, origin.x, origin.y), back);
+        content += numbers({tm.a, tm.b, tm.c, tm.d, tm.e, tm.f}) + "Tm\n";
+        Donor* current = nullptr;
+        std::string hex;
+        float width = 0;
+        auto flush = [&] {
+          if (hex.empty()) return;
+          content += "<" + hex + "> Tj\n";
+          hex.clear();
+        };
+        for (const Glyph& g : lines[k]) {
+          if (g.font != current) {
+            flush();
+            content += "/" + g.font->resName + " " + numbers({size}) + "Tf\n";
+            current = g.font;
+          }
+          char buffer[8];
+          std::snprintf(buffer, sizeof buffer, "%04X", g.gid & 0xFFFF);
+          hex += buffer;
+          width += g.adv;
+        }
+        flush();
+        widest = std::max(widest, width);
+      }
+      content += "ET";
+      if (origins.empty()) throw Error("bad-request", "There is nothing to put there.");
+      result["font"] = {{"name", main->label}, {"same", true}};
+      result["box"] = rectJson(fz_make_rect(x, y, x + widest, y + static_cast<float>(lines.size()) * leading));
+    } catch (...) {
+      fz_drop_page(c, &pg->super);
+      throw;
+    }
+    fz_drop_page(c, &pg->super);
+    Mods mods;
+    mods.append = content;
+    rewritePage(doc, page, mods);
+  });
+  auto fresh = modelOf(doc, page);
+  result["revision"] = fresh->revision;
+  json found = json::array();
+  for (const fz_point& origin : origins) {
+    const int at = lineAt(*fresh, origin);
+    if (at >= 0) found.push_back(at);
+  }
+  result["lines"] = found;
+  if (!found.empty()) result["line"] = found.front();
+  return result;
 }
 
 }  // namespace palimpsest

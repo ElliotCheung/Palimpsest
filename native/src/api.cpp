@@ -24,6 +24,14 @@
 //   remove {doc, page, lines?, blocks?, drawings?, revision?}
 //   move {doc, page, lines?, blocks?, drawings?, dx, dy, revision?}
 //   replaceImage {doc, page, drawing, path, revision?}
+//   type {doc, page, line, text, revision?}       the line's paragraph now reads text
+//   style {doc, page, line, from?, to?, font?, size?, bold?, italic?, revision?}
+//        a stretch of the line's paragraph (all of it without from and to)
+//        in a font of this computer, at a size, bold or italic
+//   insertText {doc, page, x, y, text, font?, bold?, italic?, size?, color?, width?}
+//   insertImage {doc, page, path, x?, y?, width?, height?, as?: signature}
+//   place {doc, page, drawing, box: [left, top, right, bottom]}   move and size
+//   fontList {}                   the font families of this computer
 //   undo {doc}   redo {doc}   history {doc}
 //   save {doc, path?, protect?: keep|none|password, userPassword?, ownerPassword?}
 //        copy?: true writes a copy and leaves the document on its own file
@@ -100,7 +108,7 @@ json dispatch(const json& request) {
     return setField(doc, request);
   }
   if (op == "editLine" || op == "type" || op == "style" || op == "replace" || op == "remove" || op == "move" ||
-      op == "replaceImage") {
+      op == "replaceImage" || op == "insertText" || op == "insertImage" || op == "place") {
     requirePermission(doc, PDF_PERM_MODIFY,
                       "This file's owner does not allow changes. With the owner password they can "
                       "be made.");
@@ -110,6 +118,9 @@ json dispatch(const json& request) {
     if (op == "replace") return replaceText(doc, request);
     if (op == "remove") return removeItems(doc, request);
     if (op == "move") return moveItems(doc, request);
+    if (op == "insertText") return insertText(doc, request);
+    if (op == "insertImage") return insertImage(doc, request);
+    if (op == "place") return placeDrawing(doc, request);
     return replaceImage(doc, request);
   }
   if (op == "undo") return undoRedo(doc, false);

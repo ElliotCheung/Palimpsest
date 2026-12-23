@@ -768,6 +768,13 @@ Donor* donorNamed(Doc& doc, pdf_page* page, const std::string& family, bool bold
   return donor;
 }
 
+Donor* donorLike(Doc& doc, pdf_page* page, const std::string& like, const std::u32string& needed,
+                 std::string* missing) {
+  FontInfo stand;  // only its name is asked for
+  stand.baseName = stand.rawName = like;
+  return donorFor(doc, page, stand, needed, missing);
+}
+
 json fontFamilies() {
   FontIndex& index = fontIndex();
   std::lock_guard<std::mutex> hold(index.lock);
