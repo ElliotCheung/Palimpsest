@@ -631,10 +631,12 @@ class _PageSheetState extends State<PageSheet> {
   Picked? _thingAt(PageModel model, double x, double y) {
     final line = model.lineAt(x, y);
     if (line != null) {
+      // Of a paragraph that goes on in the next column, the part in the
+      // column pointed at: the two stand apart, and move apart.
       final para = model.paraOf(line);
       final lines = [
         if (para != null)
-          for (final i in para.lines)
+          for (final i in para.partOf(line.line))
             if (i < model.lines.length) model.lines[i],
       ];
       return PickedBlock(page, lines.isEmpty ? [line] : lines, line);

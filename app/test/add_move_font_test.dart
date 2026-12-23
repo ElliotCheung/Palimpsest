@@ -114,6 +114,55 @@ void main() {
     await closeShell(tester);
   });
 
+  testWidgets('typing at the foot of a column goes on in the next', (
+    tester,
+  ) async {
+    final shell = await openShell(tester, file: copyOf(tmp, 'journal.pdf'));
+    final session = sessionOf(shell);
+    await wholePage(tester);
+    await tester.tap(find.byKey(const ValueKey('tool-Tool.edit')));
+    await tester.pumpAndSettle();
+    final model = await session.model(0);
+    final para = model.paras.firstWhere((p) => p.split > 0);
+    expect(para.lines.length, 10);
+    // A click in its last line of the left column: all of it is typed in.
+    final foot = model.lines[para.lines[para.split - 1]];
+    await tester.tapAt(middle(tester, session, foot.quad.bounds));
+    await tester.pumpAndSettle();
+    final typing = session.typing!;
+    expect(typing.original, para.text);
+    final cut = para.text.indexOf(' so that a reader');
+    final want =
+        '${para.text.substring(0, cut)} and year by year,${para.text.substring(cut)}';
+    await tester.enterText(find.byKey(const ValueKey('page-typing')), want);
+    await tester.pumpAndSettle();
+    expect(session.typing, same(typing));
+    final now = await session.model(0);
+    final grown = now.paras.firstWhere((p) => p.split > 0);
+    expect(grown.text, want);
+    expect(grown.split, para.split);
+    // The words that no longer fit the left column head the right one.
+    final headOfNext = now.lines[grown.lines[grown.split]];
+    expect(headOfNext.quad.bounds.left, closeTo(310, 0.5));
+    expect(headOfNext.text, isNot(model.lines[para.lines[para.split]].text));
+    expect(
+      now.lines[grown.lines[grown.split - 1]].quad.bounds.right,
+      closeTo(285, 0.5),
+    );
+    await tester.tap(find.byKey(const ValueKey('typing-done')));
+    await tester.pumpAndSettle();
+    expect(session.stepsStanding, 1);
+
+    // The move tool takes the part in one column, not both.
+    await tester.tap(find.byKey(const ValueKey('tool-Tool.move')));
+    await tester.pumpAndSettle();
+    await tester.tapAt(middle(tester, session, headOfNext.quad.bounds));
+    await tester.pumpAndSettle();
+    final picked = session.picked as PickedBlock;
+    expect(picked.lines.map((l) => l.line), grown.lines.sublist(grown.split));
+    await closeShell(tester);
+  });
+
   testWidgets('a picked picture is sized by a corner', (tester) async {
     final shell = await openShell(tester, file: copyOf(tmp, 'book.pdf'));
     final session = sessionOf(shell);
