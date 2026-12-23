@@ -150,6 +150,19 @@ involved, and the window says so where the signature is drawn.
 **Moving** (`move`). Lines and pictures are moved by an offset. Lines moved
 together (a paragraph) take along the rules drawn with them.
 
+**A picture, saved** (`exportImage`). A picture of a page is written to a
+file as the PDF holds it, not as the page shows it: its own pixels, whatever
+size it is drawn at. A JPEG in grey or RGB is written byte for byte. Anything
+else is written as a PNG, which loses nothing: grey or RGB, other colour
+spaces turned to RGB, with the picture's soft mask as its transparency when
+the two are of one size. A form XObject (a figure of lines and shapes) is no
+picture and is refused. Nothing in the PDF changes and no step is made. It
+is copying from the file, so a file whose owner does not allow copying
+refuses it until the owner's password is given. In the window it is a right
+click on a picture, in any tool, and a button when a picture is picked up.
+No assistant's tool does it: a tool that writes a file wherever it is told
+is not one to hand out.
+
 **Other edits.** A line or a picture can be removed, a picture replaced, a
 form field filled. Every edit is one step in a journal, so undo and redo are
 exact, also after a save. Each page has a revision number; an edit carries the

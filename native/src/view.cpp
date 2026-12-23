@@ -122,6 +122,89 @@ std::string base64(const unsigned char* data, size_t n) {
 }
 }  // namespace
 
+// A picture of the page as the file holds it, not as the page shows it: its
+// own pixels, whatever size it is drawn at. A JPEG in grey or RGB is written
+// byte for byte, as its camera or its program made it. Anything else is
+// written as a PNG, which loses nothing: its pixels in grey or RGB, with the
+// picture's soft mask as its transparency when the two are of one size.
+// Without `path` nothing is written, and the answer says what would be.
+json exportImage(Doc& doc, const json& request) {
+  const int page = pageOf(doc, request);
+  auto model = modelOf(doc, page);
+  const int index = request.value("drawing", -1);
+  if (index < 0 || index >= static_cast<int>(model->drawings.size())) throw Error("no-item", "There is no such picture.");
+  const Drawing& drawing = model->drawings[static_cast<size_t>(index)];
+  if (drawing.kind == 'f')
+    throw Error("locked", "This is a drawing made of lines and shapes, not a picture: there is no bitmap to save.");
+  const std::string path = request.value("path", "");
+  fz_image* image = imageOfDraw(doc, page, drawing.op);
+  if (!image) throw Error("no-item", "There is no such picture.");
+  bool jpeg = false;
+  int width = 0, height = 0;
+  try {
+    guard([&] {
+      fz_context* c = ctx();
+      fz_pixmap* pix = nullptr;
+      fz_pixmap* plain = nullptr;
+      fz_pixmap* mask = nullptr;
+      fz_pixmap* both = nullptr;
+      fz_var(pix);
+      fz_var(plain);
+      fz_var(mask);
+      fz_var(both);
+      fz_try(c) {
+        width = image->w;
+        height = image->h;
+        fz_compressed_buffer* packed = fz_compressed_image_buffer(c, image);
+        const enum fz_colorspace_type kind = fz_colorspace_type(c, image->colorspace);
+        jpeg = packed && packed->buffer && packed->params.type == FZ_IMAGE_JPEG && !image->use_decode &&
+               !image->use_colorkey && !image->imagemask &&
+               (kind == FZ_COLORSPACE_GRAY || kind == FZ_COLORSPACE_RGB);
+        if (jpeg) {
+          if (!path.empty()) fz_save_buffer(c, packed->buffer, path.c_str());
+        } else if (!path.empty()) {
+          pix = fz_get_pixmap_from_image(c, image, nullptr, nullptr, nullptr, nullptr);
+          fz_colorspace* space = fz_pixmap_colorspace(c, pix);
+          if (!space) {
+            // A stencil: ink where it is set. Black on white.
+            plain = fz_new_pixmap(c, fz_device_gray(c), pix->w, pix->h, nullptr, 0);
+            for (int y = 0; y < pix->h; y++) {
+              const unsigned char* from = pix->samples + static_cast<ptrdiff_t>(y) * pix->stride;
+              unsigned char* to = plain->samples + static_cast<ptrdiff_t>(y) * plain->stride;
+              for (int x = 0; x < pix->w; x++) to[x] = static_cast<unsigned char>(255 - from[x * pix->n + pix->n - 1]);
+            }
+          } else if (fz_colorspace_type(c, space) != FZ_COLORSPACE_GRAY &&
+                     fz_colorspace_type(c, space) != FZ_COLORSPACE_RGB) {
+            plain = fz_convert_pixmap(c, pix, fz_device_rgb(c), nullptr, nullptr, fz_default_color_params, 1);
+          } else {
+            plain = fz_keep_pixmap(c, pix);
+          }
+          if (image->mask && !plain->alpha) {
+            mask = fz_get_pixmap_from_image(c, image->mask, nullptr, nullptr, nullptr, nullptr);
+            if (mask->w == plain->w && mask->h == plain->h && mask->n == 1)
+              both = fz_new_pixmap_from_color_and_mask(c, plain, mask);
+          }
+          fz_save_pixmap_as_png(c, both ? both : plain, path.c_str());
+        }
+      }
+      fz_always(c) {
+        fz_drop_pixmap(c, both);
+        fz_drop_pixmap(c, mask);
+        fz_drop_pixmap(c, plain);
+        fz_drop_pixmap(c, pix);
+      }
+      fz_catch(c) fz_rethrow(c);
+    });
+  } catch (...) {
+    fz_drop_image(ctx(), image);
+    throw;
+  }
+  fz_drop_image(ctx(), image);
+  json out = {{"format", jpeg ? "jpg" : "png"}, {"width", width}, {"height", height}, {"written", !path.empty()}};
+  if (!path.empty()) out["path"] = path;
+  return out;
+}
+
 // The page, or a part of it, as a PNG in base64: for whoever cannot take
 // raw pixels (an assistant looking at a page).
 json pagePicture(Doc& doc, const json& request) {

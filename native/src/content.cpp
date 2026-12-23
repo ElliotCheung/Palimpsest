@@ -45,6 +45,9 @@ struct Walk {
   std::vector<Step> path;
   char clip = 0;  // 'W' or '*' when the path also clips
   std::exception_ptr thrown;
+  // The picture one of the page's draws shows, asked for by its number.
+  int grab = -1;
+  fz_image* grabbed = nullptr;
 
   GState& gs() { return stack.back(); }
 };
@@ -351,6 +354,15 @@ void drawThing(fz_context* c, pdf_processor* p, char kind, const char* name, fz_
   Walk* w = walkOf(p);
   const int index = w->draws++;
   const fz_matrix ctm = w->gs().ctm;
+  if (index == w->grab && !w->grabbed && kind != 'f') {
+    // A picture drawn by name comes without its pixels: they are read here.
+    if (image) {
+      w->grabbed = fz_keep_image(c, image);
+    } else if (name) {
+      pdf_obj* x = pdf_lookup_resource(c, p->rstack, PDF_NAME(XObject), name);
+      if (x) w->grabbed = pdf_load_image(c, w->doc->pdf, x);
+    }
+  }
 
   if (w->model) {
     Drawing d;
@@ -1655,11 +1667,12 @@ json rectJson(const fz_rect& b) {
 // `depth` and `top` answer how the stream leaves the graphics state: how
 // many q it never closed, and the matrix in force under them.
 static void walkPage(Doc& doc, int page, PageModel* model, const Mods* mods, fz_buffer* out, int* depth = nullptr,
-                     fz_matrix* top = nullptr) {
+                     fz_matrix* top = nullptr, int grab = -1, fz_image** grabbed = nullptr) {
   Walk walk;
   walk.doc = &doc;
   walk.model = model;
   walk.mods = mods;
+  walk.grab = grab;
   bool failed = false;
   std::string message;
   try {
@@ -1695,10 +1708,21 @@ static void walkPage(Doc& doc, int page, PageModel* model, const Mods* mods, fz_
     failed = true;
     message = e.what();
   }
+  if (grabbed && !walk.thrown && !failed) {
+    *grabbed = walk.grabbed;
+  } else if (walk.grabbed) {
+    fz_drop_image(ctx(), walk.grabbed);
+  }
   if (walk.thrown) std::rethrow_exception(walk.thrown);
   if (failed) throw Error("pdf", message);
   if (depth) *depth = static_cast<int>(walk.stack.size()) - 1;
   if (top) *top = walk.stack.front().ctm;
+}
+
+fz_image* imageOfDraw(Doc& doc, int page, int op) {
+  fz_image* image = nullptr;
+  walkPage(doc, page, nullptr, nullptr, nullptr, nullptr, nullptr, op, &image);
+  return image;
 }
 
 std::shared_ptr<PageModel> modelOf(Doc& doc, int page) {

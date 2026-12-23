@@ -365,6 +365,11 @@ json fontFamilies();
 
 // view.cpp
 json pagePicture(Doc& doc, const json& request);
+// A picture of a page as the file holds it, written to a file.
+json exportImage(Doc& doc, const json& request);
+// The picture the page's draw number `op` shows, kept for the caller to
+// drop; null when that draw shows none.
+fz_image* imageOfDraw(Doc& doc, int page, int op);
 json pageText(Doc& doc, const json& request);
 json searchText(Doc& doc, const json& request);
 json selectText(Doc& doc, const json& request);

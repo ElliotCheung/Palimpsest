@@ -31,6 +31,9 @@
 //   insertText {doc, page, x, y, text, font?, bold?, italic?, size?, color?, width?}
 //   insertImage {doc, page, path, x?, y?, width?, height?, as?: signature}
 //   place {doc, page, drawing, box: [left, top, right, bottom]}   move and size
+//   exportImage {doc, page, drawing, path?}   a picture as the file holds it,
+//        written as a JPEG (byte for byte) or a PNG; without path, only
+//        which of the two and its size in pixels
 //   fontList {}                   the font families of this computer
 //   undo {doc}   redo {doc}   history {doc}
 //   save {doc, path?, protect?: keep|none|password, userPassword?, ownerPassword?}
@@ -96,6 +99,12 @@ json dispatch(const json& request) {
                          request.value("carets", false));
   if (op == "text") return pageText(doc, request);
   if (op == "picture") return pagePicture(doc, request);
+  if (op == "exportImage") {
+    requirePermission(doc, PDF_PERM_COPY,
+                      "This file's owner does not allow copying from it. With the owner password its "
+                      "pictures can be saved.");
+    return exportImage(doc, request);
+  }
   if (op == "search") return searchText(doc, request);
   if (op == "select") return selectText(doc, request);
   if (op == "outline") return outlineOf(doc);

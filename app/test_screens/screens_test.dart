@@ -251,6 +251,12 @@ void main() {
     await tester.tapAt(await onPage(0, 400, 180));
     await tester.pumpAndSettle();
     await shot('4d-the-picture-on-the-page');
+    // A right click on a picture: its own pixels, saved to a file.
+    await tester.tapAt(await onPage(0, 420, 195), buttons: kSecondaryButton);
+    await tester.pumpAndSettle();
+    await shot('4d2-the-menu-of-a-picture');
+    await tester.tapAt(const Offset(40, 300));
+    await tester.pumpAndSettle();
 
     // New text, typed where the click was, with the font controls under it.
     await tester.tap(find.byKey(const ValueKey('bar-insert')));

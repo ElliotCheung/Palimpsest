@@ -163,6 +163,57 @@ void main() {
     await closeShell(tester);
   });
 
+  testWidgets('a right click on a picture saves it as the file holds it', (
+    tester,
+  ) async {
+    final shell = await openShell(tester, file: copyOf(tmp, 'writer.pdf'));
+    final session = sessionOf(shell);
+    await wholePage(tester);
+    final model = await session.model(0);
+    final picture = model.drawings.firstWhere((d) => d.isImage);
+    // The dialog's answer: a name with no ending.
+    final chosen = '${tmp.path}${Platform.pathSeparator}figure';
+    String? suggested, format;
+    shell.pictureTarget = (name, kind) async {
+      suggested = name;
+      format = kind;
+      return chosen;
+    };
+    // On words there is no such menu.
+    await tester.tapAt(
+      middle(tester, session, model.lines.first.quad.bounds),
+      buttons: kSecondaryButton,
+    );
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('picture-save')), findsNothing);
+    // On the picture there is, whichever tool is in use.
+    expect(session.tool, Tool.read);
+    await tester.tapAt(
+      middle(tester, session, picture.quad.bounds),
+      buttons: kSecondaryButton,
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Save the picture as…'));
+    await tester.pumpAndSettle();
+    expect(format, 'png');
+    expect(suggested, endsWith('page 1 picture.png'));
+    // The file has the ending of what it is, and the picture's own pixels.
+    final file = File('$chosen.png');
+    expect(file.existsSync(), isTrue);
+    final bytes = file.readAsBytesSync();
+    expect(bytes.sublist(1, 4), 'PNG'.codeUnits);
+    expect(
+      find.textContaining(
+        'figure.png (${picture.width} × ${picture.height} pixels)',
+      ),
+      findsOneWidget,
+    );
+    // Nothing of the PDF was changed, and nothing is picked.
+    expect(session.changed, isFalse);
+    expect(session.picked, isNull);
+    await closeShell(tester);
+  });
+
   testWidgets('a picked picture is sized by a corner', (tester) async {
     final shell = await openShell(tester, file: copyOf(tmp, 'book.pdf'));
     final session = sessionOf(shell);

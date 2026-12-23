@@ -2,6 +2,7 @@
 // uses. Needs palimpsest_native built (tool/build_native.ps1 on Windows;
 // PALIMPSEST_NATIVE names it elsewhere).
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:palimpsest_core/palimpsest_core.dart';
 import 'package:path/path.dart' as p;
@@ -462,6 +463,96 @@ void main() {
     expect(model(info.doc, 0).drawings.length, m.drawings.length - 1);
     final history = History.fromJson(native.call('history', {'doc': info.doc}));
     expect(history.steps.length, 3);
+  });
+
+  test('a picture is saved as the file holds it', () {
+    final info = open('writer.pdf');
+    final m = model(info.doc, 0);
+    final picture = m.drawings.firstWhere((d) => d.isImage);
+    // Asked without a place to write to: what it is, and nothing written.
+    final facts = native.call('exportImage', {
+      'doc': info.doc,
+      'page': 0,
+      'drawing': picture.drawing,
+    });
+    expect(facts['format'], 'png');
+    expect((facts['width'], facts['height']), (picture.width, picture.height));
+    expect(facts['written'], isFalse);
+    // Its own pixels, not the size it has on the page.
+    final png = p.join(tmp.path, 'picture.png');
+    native.call('exportImage', {
+      'doc': info.doc,
+      'page': 0,
+      'drawing': picture.drawing,
+      'path': png,
+    });
+    final bytes = File(png).readAsBytesSync();
+    expect(bytes.sublist(0, 8), [
+      0x89,
+      0x50,
+      0x4E,
+      0x47,
+      0x0D,
+      0x0A,
+      0x1A,
+      0x0A,
+    ]);
+    final header = ByteData.sublistView(bytes, 16, 24);
+    expect(
+      (header.getUint32(0), header.getUint32(4)),
+      (picture.width, picture.height),
+    );
+
+    // A JPEG comes out byte for byte as it went in.
+    final added = native.call('insertImage', {
+      'doc': info.doc,
+      'page': 0,
+      'path': data('green.jpg'),
+      'x': 320,
+      'y': 540,
+      'width': 60,
+    });
+    final jpg = p.join(tmp.path, 'picture.jpg');
+    final saved = native.call('exportImage', {
+      'doc': info.doc,
+      'page': 0,
+      'drawing': added['drawing'],
+      'path': jpg,
+    });
+    expect(saved['format'], 'jpg');
+    expect((saved['width'], saved['height']), (48, 32));
+    expect(
+      File(jpg).readAsBytesSync(),
+      File(data('green.jpg')).readAsBytesSync(),
+    );
+    // Saving a picture changes nothing in the file: one step, the picture
+    // that was added.
+    final history = History.fromJson(native.call('history', {'doc': info.doc}));
+    expect(history.steps.length, 1);
+    expect(
+      () => native.call('exportImage', {
+        'doc': info.doc,
+        'page': 0,
+        'drawing': 99,
+      }),
+      refuses('no-item'),
+    );
+
+    // A file whose owner does not allow copying keeps its pictures too,
+    // until the owner's password is given.
+    final kept = open('enc-owner.pdf');
+    expect(kept.mayCopy, isFalse);
+    final theirs = model(kept.doc, 0).drawings.firstWhere((d) => d.isImage);
+    Json take() => native.call('exportImage', {
+      'doc': kept.doc,
+      'page': 0,
+      'drawing': theirs.drawing,
+      'path': p.join(tmp.path, 'theirs.png'),
+    });
+    expect(take, refuses('restricted'));
+    expect(File(p.join(tmp.path, 'theirs.png')).existsSync(), isFalse);
+    native.call('unlock', {'doc': kept.doc, 'password': 'boss'});
+    expect(take()['written'], isTrue);
   });
 
   group('typing into a paragraph', () {

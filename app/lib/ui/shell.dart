@@ -434,6 +434,74 @@ class AppShellState extends State<AppShell> {
     }
   }
 
+  /// Where a picture of the file is to be saved: asked with the system's
+  /// dialog. A test puts its own answer here.
+  @visibleForTesting
+  Future<String?> Function(String suggested, String format)? pictureTarget;
+
+  /// Saves a picture of a page as the file holds it: its own pixels, not
+  /// the size it is shown at. The PDF is not changed.
+  Future<void> _savePicture(PickedDrawing picked) async {
+    final session = _session;
+    if (session == null) return;
+    if (!session.info.mayCopy) {
+      notify(
+        context,
+        'The owner of this file does not allow copying from it',
+        message: 'With the owner password (under File facts) you can.',
+        severity: InfoBarSeverity.warning,
+      );
+      return;
+    }
+    final drawing = picked.drawing.drawing;
+    final facts = await attempt(
+      context,
+      () => session.exportPicture(picked.page, drawing),
+    );
+    if (facts == null || !mounted) return;
+    final format = facts.format;
+    final suggested =
+        '${p.basenameWithoutExtension(session.path)} page ${picked.page + 1} picture.$format';
+    final String? chosen;
+    if (pictureTarget != null) {
+      chosen = await pictureTarget!(suggested, format);
+    } else {
+      final files = await attempt(
+        context,
+        () => widget.engine.pick(
+          'save',
+          title: 'Save the picture as',
+          filters: [
+            format == 'jpg'
+                ? ('JPEG picture', '*.jpg;*.jpeg')
+                : ('PNG picture', '*.png'),
+          ],
+          folder: p.dirname(session.path),
+          name: suggested,
+          extension: format,
+        ),
+      );
+      chosen = files == null || files.isEmpty ? null : files.first;
+    }
+    if (chosen == null || !mounted || session.disposed) return;
+    // The file is what its name says: a JPEG is not written as "x.png".
+    final ending = p.extension(chosen).toLowerCase();
+    final fits = format == 'jpg'
+        ? ending == '.jpg' || ending == '.jpeg'
+        : ending == '.png';
+    final target = fits ? chosen : '$chosen.$format';
+    final done = await attempt(
+      context,
+      () => session.exportPicture(picked.page, drawing, to: target),
+    );
+    if (done != null && mounted) {
+      showToast(
+        context,
+        'Saved the picture: ${p.basename(target)} (${done.width} × ${done.height} pixels)',
+      );
+    }
+  }
+
   /// Asks for a picture file; null when none was chosen.
   Future<String?> _choosePicture(String title) async {
     final files = await attempt(
@@ -596,6 +664,7 @@ class AppShellState extends State<AppShell> {
     copy: _copy,
     removePicked: _removePicked,
     replacePicture: _replacePicture,
+    savePicture: _savePicture,
     openAddress: _openAddress,
     showSuggestion: _showSuggestion,
   );

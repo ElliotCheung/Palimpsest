@@ -1320,6 +1320,27 @@ class DocSession extends ChangeNotifier {
     }),
   );
 
+  /// The picture [drawing] of [page] as the file holds it: 'jpg' when it is
+  /// a JPEG that can be written byte for byte, else 'png', and its size in
+  /// pixels. With [to], it is written to that file; the PDF is not changed.
+  Future<({String format, int width, int height})> exportPicture(
+    int page,
+    int drawing, {
+    String? to,
+  }) async {
+    final r = await engine.call('exportImage', {
+      'doc': doc,
+      'page': page,
+      'drawing': drawing,
+      'path': ?to,
+    });
+    return (
+      format: r['format'] as String? ?? 'png',
+      width: r['width'] as int? ?? 0,
+      height: r['height'] as int? ?? 0,
+    );
+  }
+
   /// Fills in form field [widget] of [page]: [value] for text and lists,
   /// [on] for a box to tick.
   Future<void> setField(

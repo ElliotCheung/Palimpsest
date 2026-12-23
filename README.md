@@ -42,6 +42,11 @@ See "What is tested" below. The design is in [docs/design.md](docs/design.md).
   picture is sized by its corners.
 - **Edit the rest**: remove a line or a paragraph; replace or remove a
   picture; fill a form. Undo and redo for all of it.
+- **Save a picture**: a right click on a picture of a page, in any tool,
+  saves it to a file as the PDF holds it: its own pixels, whatever size the
+  page shows it at. A JPEG is written byte for byte, anything else as a PNG.
+  A figure drawn with lines and shapes is not a picture and has no such
+  menu. A file whose owner does not allow copying keeps its pictures.
 - **Assistants**: Palimpsest serves 12 tools over MCP (`palimpsest.exe --mcp`
   on Windows, the helper `palimpsest-mcp` beside the app elsewhere). Changes arrive
   as suggestions you accept or dismiss, and an assistant can only save a copy.
@@ -177,13 +182,13 @@ widths, a made-up journal page and a double-spaced page):
 - the engine through `core/test` (open, locked and restricted files, text
   edits and their layout, paragraphs with formulas, two columns and a
   paragraph that runs from one into the other, squeezed lines, double
-  spacing, letter widths, fonts and sizes, new text, pictures and their size, forms, undo,
-  save and protection);
+  spacing, letter widths, fonts and sizes, new text, pictures, their size
+  and their saving to a file, forms, undo, save and protection);
 - the window through `app/test` (open, password, find, select and copy, type
   into a paragraph on the page, a paragraph that grows, typing across two
   columns, set words in another
   size, add text, a picture and a signature, move a paragraph, move, size and
-  remove a picture, fill a form, save, close with changes, accept and dismiss
+  remove a picture, save a picture to a file, fill a form, save, close with changes, accept and dismiss
   an assistant's suggestions);
 - the assistant link through `app/test/agent*` (permission, every tool, the MCP
   protocol itself), and on Linux and macOS the socket itself

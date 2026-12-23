@@ -19,6 +19,7 @@ class DocViewer extends StatefulWidget {
   final ValueChanged<String>? onAddress;
   final ValueChanged<Suggestion>? onSuggestion;
   final void Function(Typing typed, bool kept)? onTyped;
+  final ValueChanged<PickedDrawing>? onSavePicture;
   const DocViewer({
     super.key,
     required this.session,
@@ -27,6 +28,7 @@ class DocViewer extends StatefulWidget {
     this.onAddress,
     this.onSuggestion,
     this.onTyped,
+    this.onSavePicture,
   });
 
   /// Room round the pages, and between them.
@@ -193,6 +195,7 @@ class _DocViewerState extends State<DocViewer> {
                 onAddress: widget.onAddress,
                 onSuggestion: widget.onSuggestion,
                 onTyped: widget.onTyped,
+                onSavePicture: widget.onSavePicture,
               ),
             ),
           ),

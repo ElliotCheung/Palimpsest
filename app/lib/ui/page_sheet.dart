@@ -45,6 +45,9 @@ class PageSheet extends StatefulWidget {
   /// whether it was kept.
   final void Function(Typing typed, bool kept)? onTyped;
 
+  /// "Save the picture as…" was chosen from the menu of a picture.
+  final ValueChanged<PickedDrawing>? onSavePicture;
+
   const PageSheet({
     super.key,
     required this.session,
@@ -54,6 +57,7 @@ class PageSheet extends StatefulWidget {
     this.onAddress,
     this.onSuggestion,
     this.onTyped,
+    this.onSavePicture,
   });
 
   @override
@@ -140,6 +144,7 @@ class _PageSheetState extends State<PageSheet> {
     }
     _typed.dispose();
     _typeFocus.dispose();
+    _menu.dispose();
     super.dispose();
   }
 
@@ -504,6 +509,34 @@ class _PageSheetState extends State<PageSheet> {
       if (s.page == page && (s.where?.contains(x, y) ?? false)) return s;
     }
     return null;
+  }
+
+  final _menu = FlyoutController();
+
+  /// A right click on a picture: what can be done with it apart from the
+  /// tools, whichever of them is in use.
+  Future<void> _menuAt(Offset local, Offset global) async {
+    if (widget.onSavePicture == null || session.placing != null) return;
+    final (x, y) = _points(local);
+    final model = session.modelNow(page) ?? await session.model(page);
+    if (!mounted) return;
+    final drawing = model.drawingAt(x, y);
+    if (drawing == null || !drawing.isImage) return;
+    final picked = PickedDrawing(page, drawing);
+    await _menu.showFlyout<void>(
+      position: global,
+      placementMode: FlyoutPlacementMode.bottomLeft,
+      builder: (context) => MenuFlyout(
+        items: [
+          MenuFlyoutItem(
+            key: const ValueKey('picture-save'),
+            leading: const Icon(AppIcons.save_copy, size: 16),
+            text: const Text('Save the picture as…'),
+            onPressed: () => widget.onSavePicture?.call(picked),
+          ),
+        ],
+      ),
+    );
   }
 
   Future<void> _tap(Offset local) async {
@@ -1044,6 +1077,7 @@ class _PageSheetState extends State<PageSheet> {
             behavior: HitTestBehavior.opaque,
             dragStartBehavior: DragStartBehavior.down,
             onTapUp: (d) => _tap(d.localPosition),
+            onSecondaryTapUp: (d) => _menuAt(d.localPosition, d.globalPosition),
             onPanStart: (d) => _dragStart(d.localPosition),
             onPanUpdate: (d) => _dragUpdate(d.localPosition),
             onPanEnd: (_) => _dragEnd(),
@@ -1051,6 +1085,8 @@ class _PageSheetState extends State<PageSheet> {
             child: Stack(
               fit: StackFit.expand,
               children: [
+                // Where the menu of a picture hangs from.
+                FlyoutTarget(controller: _menu, child: const SizedBox.expand()),
                 if (image != null)
                   RawImage(
                     image: image.image,

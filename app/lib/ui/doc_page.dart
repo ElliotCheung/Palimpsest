@@ -27,6 +27,7 @@ class DocActions {
   final VoidCallback facts, ownerPassword, copy;
   final Future<void> Function(Picked picked) removePicked;
   final Future<void> Function(PickedDrawing picked) replacePicture;
+  final Future<void> Function(PickedDrawing picked) savePicture;
   final ValueChanged<String> openAddress;
   final ValueChanged<Suggestion> showSuggestion;
   const DocActions({
@@ -43,6 +44,7 @@ class DocActions {
     required this.copy,
     required this.removePicked,
     required this.replacePicture,
+    required this.savePicture,
     required this.openAddress,
     required this.showSuggestion,
   });
@@ -108,6 +110,7 @@ class DocPage extends StatelessWidget {
               images: images,
               view: view,
               onAddress: actions.openAddress,
+              onSavePicture: actions.savePicture,
               onSuggestion: actions.showSuggestion,
               onTyped: (typed, kept) => _typed(context, typed, kept),
             ),
@@ -1182,6 +1185,15 @@ class _DrawingPanel extends StatelessWidget {
           ),
         ),
         if (drawing.isImage) ...[
+          Tooltip(
+            message: 'Its own pixels, as the file holds them',
+            child: Button(
+              key: const ValueKey('drawing-save'),
+              onPressed: () => actions.savePicture(picked),
+              child: iconLabel(AppIcons.save_copy, 'Save as…'),
+            ),
+          ),
+          const SizedBox(width: 8),
           Button(
             key: const ValueKey('drawing-replace'),
             onPressed: () => actions.replacePicture(picked),
