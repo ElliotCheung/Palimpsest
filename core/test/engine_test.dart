@@ -463,4 +463,169 @@ void main() {
     final history = History.fromJson(native.call('history', {'doc': info.doc}));
     expect(history.steps.length, 3);
   });
+
+  group('typing into a paragraph', () {
+    PageModel read(int doc) => PageModel.fromJson(
+      native.call('model', {'doc': doc, 'page': 0, 'carets': true}),
+    );
+    PagePara paraWith(PageModel m, String words) =>
+        m.paras.firstWhere((p) => p.text.contains(words));
+    Json type(int doc, PagePara para, String text) => native.call('type', {
+      'doc': doc,
+      'page': 0,
+      'line': para.lines.first,
+      'text': text,
+    });
+
+    test('a paragraph reads as one text, a broken word joined', () {
+      final info = open('latex.pdf');
+      final m = read(info.doc);
+      final para = paraWith(m, 'Logging-while-drilling');
+      expect(para.lines.length, 5);
+      expect(para.wraps, isTrue);
+      // "for-" at the end of a line and "mation" on the next are one word.
+      expect(para.text, contains('response of the formation around'));
+      // Each line shows its share of the text.
+      for (final (k, li) in para.lines.indexed) {
+        final shown = para.text.substring(para.at[k], para.at[k] + para.len[k]);
+        expect(m.lines[li].text, startsWith(shown));
+        expect(m.lines[li].carets.length, m.lines[li].text.length + 1);
+      }
+      // A table row stands alone.
+      final row = m.lines.firstWhere((l) => l.text.startsWith('Sand'));
+      expect(m.paraOf(row)!.lines, [row.line]);
+      expect(m.paraOf(row)!.wraps, isFalse);
+    });
+
+    test('a few words more stay in the paragraph\'s lines', () {
+      final info = open('latex.pdf');
+      final m = read(info.doc);
+      final para = paraWith(m, 'Logging-while-drilling');
+      final want = para.text.replaceFirst(
+        'around the borehole',
+        'around the deep borehole',
+      );
+      final r = type(info.doc, para, want);
+      expect(r['changed'], isTrue);
+      expect(r['grew'], isNull);
+      final after = read(info.doc);
+      final now = PagePara.fromJson(r['para'] as Json);
+      expect(now.text, want);
+      expect(now.lines.length, 5);
+      // The first line was not touched; the others end at the margin still.
+      expect(after.lines[now.lines[0]].text, m.lines[para.lines[0]].text);
+      final right = m.lines[para.lines[1]].quad.bounds.right;
+      for (final li in now.lines.take(4)) {
+        expect(after.lines[li].quad.bounds.right, closeTo(right, 0.5));
+      }
+      // Nothing else on the page moved.
+      expect(
+        [for (final l in after.lines) l.quad.bounds.top],
+        [for (final l in m.lines) l.quad.bounds.top],
+      );
+      native.call('undo', {'doc': info.doc});
+      expect(
+        [for (final l in read(info.doc).lines) l.text],
+        [for (final l in m.lines) l.text],
+      );
+    });
+
+    test('a sentence more adds a line and moves what is under it', () {
+      final info = open('latex.pdf');
+      final m = read(info.doc);
+      final para = paraWith(m, 'Logging-while-drilling');
+      final want = para.text.replaceFirst(
+        'around the borehole',
+        'around the borehole, in the reservoir section and above it, all '
+            'along the borehole',
+      );
+      final r = type(info.doc, para, want);
+      expect(r['grew'], 1);
+      expect(r['touches'], isNull);
+      final after = read(info.doc);
+      final now = PagePara.fromJson(r['para'] as Json);
+      expect(now.lines.length, 6);
+      expect(now.text, want);
+      final words = [
+        for (final (k, li) in now.lines.indexed)
+          after.lines[li].text.substring(0, now.len[k]),
+      ].join(' ');
+      expect(words.replaceAll(' ', ''), want.replaceAll(' ', ''));
+      double top(PageModel pm, String start) =>
+          pm.lines.firstWhere((l) => l.text.startsWith(start)).quad.bounds.top;
+      final pitch =
+          m.lines[para.lines[1]].quad.bounds.top -
+          m.lines[para.lines[0]].quad.bounds.top;
+      // The next paragraph goes down a line; further down the white between
+      // things takes it up, and the figure's caption stays.
+      expect(
+        top(after, 'The sampler'),
+        closeTo(top(m, 'The sampler') + pitch, 0.2),
+      );
+      expect(top(after, 'Figure 1'), closeTo(top(m, 'Figure 1'), 0.01));
+      native.call('undo', {'doc': info.doc});
+      expect(
+        [for (final l in read(info.doc).lines) l.quad.bounds.top],
+        [for (final l in m.lines) l.quad.bounds.top],
+      );
+    });
+
+    test('a sentence less takes a line away and brings the rest up', () {
+      final info = open('latex.pdf');
+      final m = read(info.doc);
+      final para = paraWith(m, 'Logging-while-drilling');
+      final from = para.text.indexOf('The inversion'),
+          to = para.text.indexOf('In this section');
+      final want = para.text.substring(0, from) + para.text.substring(to);
+      final r = type(info.doc, para, want);
+      final after = read(info.doc);
+      final now = PagePara.fromJson(r['para'] as Json);
+      expect(now.text, want);
+      expect(now.lines.length, lessThan(5));
+      final gone = 5 - now.lines.length;
+      double top(PageModel pm) => pm.lines
+          .firstWhere((l) => l.text.startsWith('The sampler'))
+          .quad
+          .bounds
+          .top;
+      final pitch =
+          m.lines[para.lines[1]].quad.bounds.top -
+          m.lines[para.lines[0]].quad.bounds.top;
+      expect(top(after), closeTo(top(m) - gone * pitch, 0.2));
+    });
+
+    test('Chinese text wraps between any two characters', () {
+      final info = open('xelatex-cjk.pdf');
+      final m = read(info.doc);
+      final para = m.paras.firstWhere((p) => p.lines.length > 1 && p.wraps);
+      final at = para.text.length ~/ 3;
+      final want = '${para.text.substring(0, at)}测量${para.text.substring(at)}';
+      final r = type(info.doc, para, want);
+      expect(r['changed'], isTrue);
+      final after = read(info.doc);
+      final now = PagePara.fromJson(r['para'] as Json);
+      expect(now.text, want);
+      final words = [
+        for (final (k, li) in now.lines.indexed)
+          after.lines[li].text.substring(0, now.len[k]),
+      ].join();
+      expect(words.replaceAll(' ', ''), want.replaceAll(' ', ''));
+    });
+
+    test('a line that stands alone grows at its end', () {
+      final info = open('latex.pdf');
+      final m = read(info.doc);
+      final row = m.lines.firstWhere((l) => l.text.startsWith('Sand'));
+      final para = m.paraOf(row)!;
+      final r = type(
+        info.doc,
+        para,
+        para.text.replaceFirst('Sand', 'Sandstone'),
+      );
+      expect(r['changed'], isTrue);
+      final after = read(info.doc);
+      expect(after.lines[row.line].text, startsWith('Sandstone'));
+      expect(after.lines.length, m.lines.length);
+    });
+  });
 }

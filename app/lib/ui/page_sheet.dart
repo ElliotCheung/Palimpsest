@@ -3,6 +3,7 @@ import 'dart:ui' as ui;
 
 import 'package:fluent_ui/fluent_ui.dart';
 import 'package:flutter/gestures.dart';
+import 'package:flutter/services.dart';
 import 'package:galley_core/galley_core.dart';
 import 'package:paper_clay/tokens.dart';
 
@@ -15,6 +16,11 @@ import 'theme.dart';
 /// drew it, and over it what was found, what is selected or picked, and
 /// what an assistant suggests. Clicks and drags mean what the tool in hand
 /// says ([Tool]).
+///
+/// With the edit tool, a click in a paragraph puts a caret there and what
+/// is typed goes onto the page itself: the keys are taken by a text field
+/// nobody sees, the engine sets the paragraph again after each of them, and
+/// the caret and the selection are drawn where the engine put the letters.
 class PageSheet extends StatefulWidget {
   final DocSession session;
   final PageImages images;
@@ -29,6 +35,10 @@ class PageSheet extends StatefulWidget {
   /// A place an assistant suggests to change was clicked.
   final ValueChanged<Suggestion>? onSuggestion;
 
+  /// Typing in a paragraph of this page has ended: what was typed, and
+  /// whether it was kept.
+  final void Function(Typing typed, bool kept)? onTyped;
+
   const PageSheet({
     super.key,
     required this.session,
@@ -37,6 +47,7 @@ class PageSheet extends StatefulWidget {
     required this.zoom,
     this.onAddress,
     this.onSuggestion,
+    this.onTyped,
   });
 
   @override
@@ -50,6 +61,7 @@ class _PageSheetState extends State<PageSheet> {
   Timer? _sharpen;
   Object? _hover; // the PageLine or PageDrawing under the pointer
   bool _overAction = false;
+  bool _overText = false;
 
   // A drag: text being selected, or the picked thing being moved.
   Offset? _dragFrom, _dragTo;
@@ -59,11 +71,30 @@ class _PageSheetState extends State<PageSheet> {
   DateTime? _lastTapAt;
   Offset? _lastTapPoint;
 
+  // Typing on the page: the field that takes the keys, the caret's blink,
+  // and where a drag that selects text began.
+  final _typed = TextEditingController();
+  final _typeFocus = FocusNode(debugLabel: 'typing on the page');
+  Timer? _blink;
+  bool _caretOn = true;
+  bool _selecting = false;
+  int? _anchor;
+  bool _ending = false;
+  (Offset, Offset)? _lastCaret;
+
+  /// The paragraph of this page being typed in, if one is.
+  Typing? get _typing {
+    final t = session.typing;
+    return t != null && t.page == page ? t : null;
+  }
+
   @override
   void initState() {
     super.initState();
     session.addListener(_sessionChanged);
     widget.images.watch(page).addListener(_redraw);
+    _typed.addListener(_typedChanged);
+    _typeFocus.addListener(_focusChanged);
     _read();
   }
 
@@ -83,9 +114,202 @@ class _PageSheetState extends State<PageSheet> {
   @override
   void dispose() {
     _sharpen?.cancel();
+    _blink?.cancel();
     session.removeListener(_sessionChanged);
     widget.images.watch(page).removeListener(_redraw);
+    // A page scrolled far away keeps what was typed on it.
+    if (_typing != null && !session.disposed) {
+      unawaited(session.endTyping().catchError((_) => null));
+    }
+    _typed.dispose();
+    _typeFocus.dispose();
     super.dispose();
+  }
+
+  // -----------------------------------------------------------------
+  // Typing on the page.
+
+  void _typedChanged() {
+    final t = _typing;
+    if (t == null) return;
+    if (_typed.text != t.want) session.type(_typed.text);
+    _showCaret();
+  }
+
+  void _focusChanged() {
+    // Typing ends where the keys go elsewhere.
+    if (!_typeFocus.hasFocus && _typing != null) unawaited(_endTyping());
+  }
+
+  void _showCaret() {
+    _blink?.cancel();
+    _caretOn = true;
+    _blink = Timer.periodic(const Duration(milliseconds: 530), (_) {
+      if (!mounted || _typing == null) {
+        _blink?.cancel();
+        return;
+      }
+      setState(() => _caretOn = !_caretOn);
+    });
+    if (mounted) setState(() {});
+  }
+
+  /// The line of the paragraph at, or level with, a point of the page.
+  int? _slotAt(Typing t, PageModel m, double x, double y) {
+    int? level;
+    for (final (slot, li) in t.para.lines.indexed) {
+      if (li >= m.lines.length) continue;
+      final line = m.lines[li];
+      if (line.quad.contains(x, y)) return slot;
+      final box = line.quad.bounds;
+      if (y >= box.top && y <= box.bottom) level = slot;
+    }
+    return level;
+  }
+
+  /// The place in the paragraph's text nearest to a point of the page.
+  int? _offsetAt(Typing t, double x, double y, {bool near = false}) {
+    final m = session.modelNow(page);
+    if (m == null || t.para.lines.isEmpty) return null;
+    var slot = _slotAt(t, m, x, y);
+    if (slot == null) {
+      if (!near) return null;
+      // A drag that left the paragraph: the line nearest in height.
+      var best = double.infinity;
+      for (final (k, li) in t.para.lines.indexed) {
+        if (li >= m.lines.length) continue;
+        final box = m.lines[li].quad.bounds;
+        final d = (y - (box.top + box.bottom) / 2).abs();
+        if (d < best) {
+          best = d;
+          slot = k;
+        }
+      }
+      if (slot == null) return null;
+    }
+    final line = m.lines[t.para.lines[slot]];
+    final offset = t.para.offsetOf(slot, line.caretNear(x, y));
+    return offset.clamp(0, t.want.length);
+  }
+
+  /// Where the caret before place [offset] is drawn, in this sheet's pixels.
+  (Offset, Offset)? _caretAt(Typing t, int offset) {
+    final m = session.modelNow(page);
+    if (m == null || t.para.lines.isEmpty) return null;
+    final (slot, index) = t.para.placeOf(offset);
+    final li = t.para.lines[slot];
+    if (li >= m.lines.length) return null;
+    final (x0, y0, x1, y1) = m.lines[li].caret(index);
+    final z = widget.zoom;
+    return (Offset(x0 * z, y0 * z), Offset(x1 * z, y1 * z));
+  }
+
+  Future<void> _startTyping(
+    PageLine line,
+    double x,
+    double y, {
+    bool word = false,
+  }) async {
+    await _endTyping();
+    if (!mounted) return;
+    final t = await attempt(context, () => session.startTyping(page, line));
+    if (t == null || !mounted) return;
+    final at = _offsetAt(t, x, y, near: true) ?? t.original.length;
+    _typed.value = TextEditingValue(
+      text: t.original,
+      selection: word
+          ? _wordAt(t.original, at)
+          : TextSelection.collapsed(offset: at),
+    );
+    _anchor = at;
+    _typeFocus.requestFocus();
+    _showCaret();
+  }
+
+  Future<void> _endTyping({bool keep = true}) async {
+    if (_ending || _typing == null) return;
+    _ending = true;
+    try {
+      final t = await attempt(context, () => session.endTyping(keep: keep));
+      if (t != null && mounted) widget.onTyped?.call(t, keep);
+    } finally {
+      _ending = false;
+    }
+    _blink?.cancel();
+    _selecting = false;
+    _anchor = null;
+    if (mounted) setState(() {});
+  }
+
+  static TextSelection _wordAt(String text, int at) {
+    bool inWord(int i) => i >= 0 && i < text.length && text[i] != ' ';
+    var from = at.clamp(0, text.length), to = from;
+    while (inWord(from - 1)) {
+      from--;
+    }
+    while (inWord(to)) {
+      to++;
+    }
+    return TextSelection(baseOffset: from, extentOffset: to);
+  }
+
+  /// Keys that mean something else on a page than in a field of one line.
+  KeyEventResult _typingKey(FocusNode node, KeyEvent event) {
+    final t = _typing;
+    if (t == null || event is KeyUpEvent) return KeyEventResult.ignored;
+    final key = event.logicalKey;
+    final keys = HardwareKeyboard.instance;
+    if (key == LogicalKeyboardKey.escape) {
+      unawaited(_endTyping(keep: false));
+      return KeyEventResult.handled;
+    }
+    if (key == LogicalKeyboardKey.enter ||
+        key == LogicalKeyboardKey.numpadEnter) {
+      unawaited(_endTyping());
+      return KeyEventResult.handled;
+    }
+    final up = key == LogicalKeyboardKey.arrowUp;
+    final home = key == LogicalKeyboardKey.home;
+    if (up || key == LogicalKeyboardKey.arrowDown) {
+      _moveCaret(_lineAway(t, up ? -1 : 1), keys.isShiftPressed);
+      return KeyEventResult.handled;
+    }
+    if ((home || key == LogicalKeyboardKey.end) && !keys.isControlPressed) {
+      final (slot, _) = t.para.placeOf(_typed.selection.extentOffset);
+      if (t.para.lines.isNotEmpty) {
+        _moveCaret(
+          t.para.offsetOf(slot, home ? 0 : t.para.len[slot]),
+          keys.isShiftPressed,
+        );
+      }
+      return KeyEventResult.handled;
+    }
+    return KeyEventResult.ignored;
+  }
+
+  /// The place straight above or below the caret, a line away.
+  int _lineAway(Typing t, int by) {
+    final at = _typed.selection.extentOffset;
+    final m = session.modelNow(page);
+    if (m == null || t.para.lines.isEmpty) return at;
+    final (slot, index) = t.para.placeOf(at);
+    final to = slot + by;
+    if (to < 0) return 0;
+    if (to >= t.para.lines.length) return _typed.text.length;
+    final from = t.para.lines[slot], next = t.para.lines[to];
+    if (from >= m.lines.length || next >= m.lines.length) return at;
+    final (x, _, _, _) = m.lines[from].caret(index);
+    final box = m.lines[next].quad.bounds;
+    return t.para
+        .offsetOf(to, m.lines[next].caretNear(x, (box.top + box.bottom) / 2))
+        .clamp(0, _typed.text.length);
+  }
+
+  void _moveCaret(int to, bool extend) {
+    final selection = _typed.selection;
+    _typed.selection = extend && selection.isValid
+        ? selection.copyWith(extentOffset: to)
+        : TextSelection.collapsed(offset: to);
   }
 
   void _redraw() {
@@ -95,6 +319,7 @@ class _PageSheetState extends State<PageSheet> {
   void _sessionChanged() {
     if (!mounted) return;
     _read();
+    if (_typing == null) _blink?.cancel();
     setState(() {});
   }
 
@@ -203,10 +428,28 @@ class _PageSheetState extends State<PageSheet> {
       return;
     }
 
-    // Editing: the line under the click, or else the picture.
+    // Editing: a caret in the text under the click, or else the picture.
     final model = session.modelNow(page) ?? await session.model(page);
     if (!mounted) return;
     final line = model.lineAt(x, y);
+    final typing = _typing;
+    if (typing != null) {
+      // In the paragraph being typed in, or level with one of its lines.
+      final at = _offsetAt(typing, x, y);
+      if (at != null) {
+        _typed.selection = again
+            ? _wordAt(_typed.text, at)
+            : TextSelection.collapsed(offset: at);
+        if (!_typeFocus.hasFocus) _typeFocus.requestFocus();
+        return;
+      }
+    }
+    if (line != null && line.editable) {
+      await _startTyping(line, x, y, word: again);
+      return;
+    }
+    await _endTyping();
+    if (!mounted) return;
     if (line != null) {
       session.pick(PickedLine(page, line));
       return;
@@ -228,6 +471,28 @@ class _PageSheetState extends State<PageSheet> {
     final (x, y) = _points(local);
     _dragFrom = local;
     _dragTo = local;
+    final model = session.modelNow(page);
+    final under = model?.lineAt(x, y);
+    final typing = _typing;
+    final inTyped = typing != null && _offsetAt(typing, x, y) != null;
+    if (session.tool == Tool.edit &&
+        !HardwareKeyboard.instance.isAltPressed &&
+        (inTyped || (under != null && under.editable))) {
+      // A drag over text selects it, as in any text. (With Alt, the line
+      // itself is moved.)
+      _selecting = true;
+      _moving = false;
+      if (inTyped) {
+        _anchor = _offsetAt(typing, x, y);
+        _typed.selection = TextSelection.collapsed(offset: _anchor!);
+        if (!_typeFocus.hasFocus) _typeFocus.requestFocus();
+      } else {
+        _anchor = null;
+        unawaited(_startTyping(under!, x, y));
+      }
+      setState(() {});
+      return;
+    }
     if (session.tool == Tool.edit) {
       // A drag that starts on something picks it up, picked before or not.
       if (!_onPicked(x, y)) {
@@ -245,6 +510,21 @@ class _PageSheetState extends State<PageSheet> {
   }
 
   void _dragUpdate(Offset local) {
+    if (_selecting) {
+      final t = _typing;
+      final anchor = _anchor;
+      if (t != null && anchor != null) {
+        final (x, y) = _points(local);
+        final to = _offsetAt(t, x, y, near: true);
+        if (to != null) {
+          _typed.selection = TextSelection(
+            baseOffset: anchor.clamp(0, _typed.text.length),
+            extentOffset: to,
+          );
+        }
+      }
+      return;
+    }
     _dragTo = local;
     if (session.tool == Tool.read && _dragFrom != null) {
       unawaited(
@@ -257,6 +537,11 @@ class _PageSheetState extends State<PageSheet> {
   }
 
   Future<void> _dragEnd() async {
+    if (_selecting) {
+      _selecting = false;
+      _dragFrom = _dragTo = null;
+      return;
+    }
     final from = _dragFrom, to = _dragTo;
     final moving = _moving;
     _dragFrom = _dragTo = null;
@@ -288,15 +573,22 @@ class _PageSheetState extends State<PageSheet> {
         _fieldAt(x, y) != null ||
         (session.tool == Tool.read && _linkAt(x, y) != null) ||
         _suggestionAt(x, y) != null;
+    var text = false;
     if (session.tool == Tool.edit) {
       final model = session.modelNow(page);
-      hover = model?.lineAt(x, y) ?? model?.drawingAt(x, y);
+      final line = model?.lineAt(x, y);
+      // Text that can be typed in shows the text cursor and no frame.
+      text = line != null && line.editable;
+      hover = text ? null : (line ?? model?.drawingAt(x, y));
       action = action || hover != null;
     }
-    if (!identical(hover, _hover) || action != _overAction) {
+    if (!identical(hover, _hover) ||
+        action != _overAction ||
+        text != _overText) {
       setState(() {
         _hover = hover;
         _overAction = action;
+        _overText = text;
       });
     }
   }
@@ -311,6 +603,49 @@ class _PageSheetState extends State<PageSheet> {
     final drag = _moving && _dragFrom != null && _dragTo != null
         ? (_dragTo! - _dragFrom!) / widget.zoom
         : Offset.zero;
+    // The caret and what is selected of the paragraph being typed in.
+    final typing = _typing;
+    (Offset, Offset)? caret;
+    final typedSelection = <List<Offset>>[];
+    Rect? fieldBox;
+    double fieldSize = 12;
+    if (typing != null) {
+      final selection = _typed.selection;
+      final at = selection.isValid
+          ? selection.extentOffset
+          : _typed.text.length;
+      caret = _caretAt(typing, at) ?? _lastCaret;
+      _lastCaret = caret;
+      final model = session.modelNow(page);
+      if (selection.isValid && !selection.isCollapsed && model != null) {
+        for (final (slot, li) in typing.para.lines.indexed) {
+          if (li >= model.lines.length) continue;
+          final from = typing.para.at[slot], to = from + typing.para.len[slot];
+          final a = selection.start < from ? from : selection.start,
+              b = selection.end > to ? to : selection.end;
+          if (a >= b) continue;
+          final (ax0, ay0, ax1, ay1) = model.lines[li].caret(a - from);
+          final (bx0, by0, bx1, by1) = model.lines[li].caret(b - from);
+          final z = widget.zoom;
+          typedSelection.add([
+            Offset(ax0 * z, ay0 * z),
+            Offset(ax1 * z, ay1 * z),
+            Offset(bx1 * z, by1 * z),
+            Offset(bx0 * z, by0 * z),
+          ]);
+        }
+      }
+      if (caret != null) {
+        final height = (caret.$1 - caret.$2).distance;
+        fieldSize = height < 4 ? 4 : height * 0.8;
+        fieldBox = Rect.fromLTWH(
+          0,
+          (caret.$2.dy < caret.$1.dy ? caret.$2.dy : caret.$1.dy),
+          size.width,
+          height < 4 ? 4 : height,
+        );
+      }
+    }
     return Semantics(
       label: 'Page ${page + 1}',
       container: true,
@@ -327,7 +662,7 @@ class _PageSheetState extends State<PageSheet> {
         child: MouseRegion(
           cursor: _overAction
               ? SystemMouseCursors.click
-              : session.tool == Tool.read
+              : session.tool == Tool.read || _overText
               ? SystemMouseCursors.text
               : SystemMouseCursors.basic,
           onHover: (e) => _pointerAt(e.localPosition),
@@ -398,8 +733,55 @@ class _PageSheetState extends State<PageSheet> {
                     accentSoft: context.accentSoft,
                     agent: context.agentMark,
                     agentSoft: context.agentSoft,
+                    typedSelection: typedSelection,
+                    caret: _caretOn || typedSelection.isNotEmpty ? caret : null,
+                    ink: context.accent,
                   ),
                 ),
+                if (typing != null)
+                  // Takes the keys and holds the text and the selection;
+                  // nothing of it is seen. It sits on the caret's line, so
+                  // that the view follows the caret and an input method
+                  // opens beside it.
+                  Positioned.fromRect(
+                    rect: fieldBox ?? Rect.fromLTWH(0, 0, size.width, 12),
+                    child: IgnorePointer(
+                      child: DefaultTextEditingShortcuts(
+                        child: Focus(
+                          canRequestFocus: false,
+                          skipTraversal: true,
+                          onKeyEvent: _typingKey,
+                          child: EditableText(
+                            key: const ValueKey('page-typing'),
+                            controller: _typed,
+                            focusNode: _typeFocus,
+                            style: TextStyle(
+                              fontSize: fieldSize,
+                              height: 1,
+                              color: const Color(0x00000000),
+                            ),
+                            cursorColor: const Color(0x00000000),
+                            backgroundCursorColor: const Color(0x00000000),
+                            selectionColor: const Color(0x00000000),
+                            showCursor: false,
+                            selectAllOnFocus: false,
+                            rendererIgnoresPointer: true,
+                            autocorrect: false,
+                            enableSuggestions: false,
+                            maxLines: 1,
+                            inputFormatters: [
+                              // A paragraph is one run of text: no breaks.
+                              FilteringTextInputFormatter.deny(
+                                RegExp(r'[\n\r\t]'),
+                                replacementString: ' ',
+                              ),
+                            ],
+                            onSubmitted: (_) => unawaited(_endTyping()),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
               ],
             ),
           ),
@@ -425,7 +807,13 @@ class _Marks extends CustomPainter {
       accent,
       accentSoft,
       agent,
-      agentSoft;
+      agentSoft,
+      ink;
+
+  /// What is selected of the paragraph being typed in, and its caret: all
+  /// in this sheet's own pixels.
+  final List<List<Offset>> typedSelection;
+  final (Offset, Offset)? caret;
 
   _Marks({
     required this.zoom,
@@ -444,6 +832,9 @@ class _Marks extends CustomPainter {
     required this.accentSoft,
     required this.agent,
     required this.agentSoft,
+    required this.typedSelection,
+    required this.caret,
+    required this.ink,
   });
 
   Path _path(Quad q, [Offset by = Offset.zero]) {
@@ -536,6 +927,24 @@ class _Marks extends CustomPainter {
         line
           ..color = accent
           ..strokeWidth = 1.5,
+      );
+    }
+    for (final q in typedSelection) {
+      canvas.drawPath(
+        Path()..addPolygon(q, true),
+        fill
+          ..color = selectionColor
+          ..blendMode = BlendMode.multiply,
+      );
+    }
+    fill.blendMode = BlendMode.srcOver;
+    if (caret case (final foot, final head)) {
+      canvas.drawLine(
+        foot,
+        head,
+        line
+          ..color = ink
+          ..strokeWidth = 1.4,
       );
     }
   }

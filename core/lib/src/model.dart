@@ -2,6 +2,8 @@
 /// points (1/72 inch) from the page's top left corner, as the page is seen.
 library;
 
+import 'dart:math' as math;
+
 typedef Json = Map<String, dynamic>;
 
 double _d(Object? v) => (v as num).toDouble();
@@ -152,6 +154,13 @@ class PageLine {
   /// of a justified paragraph).
   final bool full;
 
+  /// Where a caret stands before each character and after the last, along
+  /// the line from its start, in points. Empty unless asked for.
+  final List<double> carets;
+
+  /// The paragraph the line is in ([PageModel.paras]); -1 unless asked for.
+  final int para;
+
   const PageLine({
     required this.line,
     required this.block,
@@ -162,7 +171,54 @@ class PageLine {
     required this.editable,
     required this.full,
     this.why,
+    this.carets = const [],
+    this.para = -1,
   });
+
+  /// Where a caret before character [index] is drawn: its foot and its head
+  /// on the page, as (x, y, x, y).
+  (double, double, double, double) caret(int index) {
+    final p = quad.points; // upper left, upper right, lower right, lower left
+    var dx = p[4] - p[6], dy = p[5] - p[7];
+    final length = math.sqrt(dx * dx + dy * dy);
+    if (length > 0) {
+      dx /= length;
+      dy /= length;
+    }
+    final double along;
+    if (carets.isEmpty) {
+      along = 0;
+    } else if (index < carets.length) {
+      along = carets[index < 0 ? 0 : index];
+    } else {
+      // Past what the line shows: spaces typed at its end.
+      along = carets.last + (index - carets.length + 1) * 0.28 * size;
+    }
+    return (
+      p[6] + dx * along,
+      p[7] + dy * along,
+      p[0] + dx * along,
+      p[1] + dy * along,
+    );
+  }
+
+  /// The caret place nearest to ([x], [y]).
+  int caretNear(double x, double y) {
+    if (carets.isEmpty) return 0;
+    final p = quad.points;
+    var dx = p[4] - p[6], dy = p[5] - p[7];
+    final length = math.sqrt(dx * dx + dy * dy);
+    if (length > 0) {
+      dx /= length;
+      dy /= length;
+    }
+    final along = (x - p[6]) * dx + (y - p[7]) * dy;
+    var best = 0;
+    for (var i = 1; i < carets.length; i++) {
+      if ((carets[i] - along).abs() < (carets[best] - along).abs()) best = i;
+    }
+    return best;
+  }
 
   factory PageLine.fromJson(Json j) => PageLine(
     line: j['line'] as int,
@@ -174,7 +230,57 @@ class PageLine {
     editable: j['editable'] == true,
     full: j['full'] == true,
     why: j['why'] as String?,
+    carets: j['carets'] == null ? const [] : _doubles(j['carets']),
+    para: j['para'] as int? ?? -1,
   );
+}
+
+/// Lines that read on from one to the next. Text typed into one of them can
+/// move its words to the lines after it.
+class PagePara {
+  /// The lines, top to bottom ([PageModel.lines]).
+  final List<int> lines;
+
+  /// The paragraph as it reads: where a line ends there is a space, or
+  /// nothing when a word goes on.
+  final String text;
+
+  /// Where each line's text starts in [text], and how much of it the line
+  /// shows.
+  final List<int> at, len;
+
+  /// False when a change stays inside its line (a table row, a formula).
+  final bool wraps;
+  const PagePara({
+    required this.lines,
+    required this.text,
+    required this.at,
+    required this.len,
+    required this.wraps,
+  });
+  factory PagePara.fromJson(Json j) => PagePara(
+    lines: (j['lines'] as List).cast<int>(),
+    text: j['text'] as String? ?? '',
+    at: (j['at'] as List).cast<int>(),
+    len: (j['len'] as List).cast<int>(),
+    wraps: j['wraps'] != false,
+  );
+
+  /// Which of its lines the place [offset] of [text] is on (counted from 0),
+  /// and how many characters into that line.
+  (int, int) placeOf(int offset) {
+    if (lines.isEmpty) return (0, 0);
+    var slot = 0;
+    for (var k = 1; k < at.length; k++) {
+      if (at[k] <= offset) slot = k;
+    }
+    final index = offset - at[slot];
+    return (slot, index < 0 ? 0 : (index > len[slot] ? len[slot] : index));
+  }
+
+  /// The place in [text] of character [index] of its line number [slot].
+  int offsetOf(int slot, int index) =>
+      at[slot] + (index < 0 ? 0 : (index > len[slot] ? len[slot] : index));
 }
 
 /// A picture, or a drawing kept as one piece, placed on a page.
@@ -223,12 +329,16 @@ class PageModel {
   final List<PageLine> lines;
   final List<PageDrawing> drawings;
   final List<PageBlock> blocks;
+
+  /// The paragraphs; empty unless asked for.
+  final List<PagePara> paras;
   const PageModel({
     required this.page,
     required this.revision,
     required this.lines,
     required this.drawings,
     required this.blocks,
+    this.paras = const [],
   });
   factory PageModel.fromJson(Json j) => PageModel(
     page: j['page'] as int,
@@ -240,7 +350,15 @@ class PageModel {
     blocks: [
       for (final b in j['blocks'] as List) PageBlock.fromJson(b as Json),
     ],
+    paras: [
+      for (final p in j['paras'] as List? ?? const [])
+        PagePara.fromJson(p as Json),
+    ],
   );
+
+  /// The paragraph [line] is in, when the page was read with its paragraphs.
+  PagePara? paraOf(PageLine line) =>
+      line.para >= 0 && line.para < paras.length ? paras[line.para] : null;
 
   /// The line at ([x], [y]), if any.
   PageLine? lineAt(double x, double y) {

@@ -181,14 +181,49 @@ void main() {
       await onPage(0, (box.left + box.right) / 2, (box.top + box.bottom) / 2),
     );
     await tester.pumpAndSettle();
+    final typing = session.typing!;
+    final field = find.byKey(const ValueKey('page-typing'));
     await tester.enterText(
-      find.byKey(const ValueKey('line-text')),
-      line.text.replaceFirst('driller', 'geologist'),
+      field,
+      typing.original.replaceFirst('driller', 'geologist'),
     );
-    await shot('3-editing-a-line');
-    await tester.tap(find.byKey(const ValueKey('line-apply')));
     await tester.pumpAndSettle();
-    session.pick(null);
+    final typed = tester.widget<EditableText>(field).controller;
+    final at = typed.text.indexOf('geologist') + 'geologist'.length;
+    typed.selection = TextSelection.collapsed(offset: at);
+    await shot('3-typing-on-the-page');
+    // More than the line takes: the paragraph sets itself again, and what is
+    // under it makes room.
+    await tester.enterText(
+      field,
+      typing.original
+          .replaceFirst('driller', 'geologist')
+          .replaceFirst(
+            'around the borehole',
+            'around the borehole, in the reservoir section and above it, '
+                'all along the borehole',
+          ),
+    );
+    await tester.pumpAndSettle();
+    final grown = typed.text.indexOf('all along the borehole');
+    typed.selection = TextSelection(
+      baseOffset: grown,
+      extentOffset: grown + 'all along the borehole'.length,
+    );
+    await shot('3b-the-paragraph-grew');
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+    await tester.tapAt(
+      await onPage(0, (box.left + box.right) / 2, (box.top + box.bottom) / 2),
+    );
+    await tester.pumpAndSettle();
+    await tester.enterText(
+      find.byKey(const ValueKey('page-typing')),
+      session.typing!.original.replaceFirst('driller', 'geologist'),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('typing-done')));
+    await tester.pumpAndSettle();
     await shot('4-changed');
 
     // An assistant asks to connect.

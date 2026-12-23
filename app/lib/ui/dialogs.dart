@@ -414,11 +414,12 @@ class ShortcutsSheet extends StatelessWidget {
     (
       'Editing',
       [
-        ('Click', 'Pick a line or a picture'),
-        ('Drag', 'Move what is picked'),
-        ('Ctrl Enter', 'Make the change to the text'),
+        ('Click', 'Put the cursor in the text and type; or pick a picture'),
+        ('Drag', 'Select text; move a picked picture'),
+        ('Alt drag', 'Move a line of text'),
+        ('Enter', 'Keep what was typed'),
+        ('Esc', 'Put the paragraph back; let go of what is picked'),
         ('Delete', 'Remove the picked picture'),
-        ('Esc', 'Let go of what is picked'),
       ],
     ),
   ];

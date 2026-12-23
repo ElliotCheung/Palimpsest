@@ -2,11 +2,11 @@
 
 A PDF viewer and editor for Windows. It opens any PDF, including protected
 ones and forms, and changes text where it stands in a file that LaTeX or Word
-made: the line you edit is set again in its own font and place, and the rest of
-the page stays as it was. An assistant such as Claude Code can read and edit
+made: you type on the page itself, the paragraph is set again in its own font,
+and the rest of the page stays as it was. An assistant such as Claude Code can read and edit
 the open file through the window, and every change it proposes waits for you.
 
-Status: **0.1, built and tested on Linux, not yet built or run on Windows.**
+Status: **0.2, built and tested on Linux, not yet built or run on Windows.**
 See "What is tested" below. The design is in [docs/design.md](docs/design.md).
 
 ## What it does
@@ -16,9 +16,11 @@ See "What is tested" below. The design is in [docs/design.md](docs/design.md).
 - **Protected files**: asks for the password of a locked file; keeps to what a
   file's owner allowed until you type the owner password; saves with the
   protection kept, removed or set anew.
-- **Edit text**: pick a line, change its words. A justified line keeps its
-  right edge. A letter the file's subset font lacks comes from the same or a
-  similar font on your computer, and Galley tells you when it did that.
+- **Edit text**: click into a paragraph and type, as in Word. The paragraph
+  sets itself again as you go, justified lines stay justified, and when it
+  needs another line what is under it makes room. A letter the file's subset
+  font lacks comes from the same or a similar font on your computer, and
+  Galley tells you when it did that.
 - **Edit the rest**: remove a line; move, replace or remove a picture; fill a
   form. Undo and redo for all of it.
 - **Assistants**: `galley.exe --mcp` serves 12 tools over MCP. Changes arrive
@@ -74,9 +76,10 @@ with links and a picture):
 
 - the engine through `core/test` (open, locked and restricted files, text
   edits and their layout, fonts, pictures, forms, undo, save and protection);
-- the window through `app/test` (open, password, find, select and copy, edit a
-  line, move and remove a picture, fill a form, save, close with changes,
-  accept and dismiss an assistant's suggestions);
+- the window through `app/test` (open, password, find, select and copy, type
+  into a paragraph on the page, a paragraph that grows, move and remove a
+  picture, fill a form, save, close with changes, accept and dismiss an
+  assistant's suggestions);
 - the assistant link through `app/test/agent*` (permission, every tool, the MCP
   protocol itself).
 
@@ -88,6 +91,8 @@ Not tested yet:
   is a syntax check and no more.
 - Files made by Microsoft Word itself (the Word-like sample is from
   LibreOffice), large files, vertical text.
+- Typing with a real keyboard and an input method (the tests set the text of
+  the hidden field; Chinese input on Windows has not been tried).
 
 ## Licence
 

@@ -106,6 +106,7 @@ class DocPage extends StatelessWidget {
               view: view,
               onAddress: actions.openAddress,
               onSuggestion: actions.showSuggestion,
+              onTyped: (typed, kept) => _typed(context, typed, kept),
             ),
           ),
           _PickedPanel(session: session, actions: actions),
@@ -524,7 +525,8 @@ class _PickedPanel extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final picked = session.picked;
-    if (picked == null) return const SizedBox.shrink();
+    final typing = session.typing;
+    if (picked == null && typing == null) return const SizedBox.shrink();
     return Container(
       key: const ValueKey('picked-panel'),
       padding: const EdgeInsets.fromLTRB(16, 12, 16, 14),
@@ -536,6 +538,7 @@ class _PickedPanel extends StatelessWidget {
         ],
       ),
       child: switch (picked) {
+        null => _TypingBar(session: session, typing: typing!),
         PickedLine() => _LineEditor(
           // A line that changed under it is a new line to edit.
           key: ValueKey(
@@ -564,6 +567,85 @@ class _PickedPanel extends StatelessWidget {
         ),
       },
     );
+  }
+}
+
+/// Shown under the pages while a paragraph is typed in: what it is set in,
+/// anything the person should know, and the two ways out.
+class _TypingBar extends StatelessWidget {
+  final DocSession session;
+  final Typing typing;
+  const _TypingBar({required this.session, required this.typing});
+
+  @override
+  Widget build(BuildContext context) {
+    final model = session.modelNow(typing.page);
+    final line =
+        model != null &&
+            typing.para.lines.isNotEmpty &&
+            typing.para.lines.first < model.lines.length
+        ? model.lines[typing.para.lines.first]
+        : null;
+    final about = [
+      'Page ${typing.page + 1}',
+      if (line != null && line.font.isNotEmpty) line.font,
+      if (line != null && line.size > 0)
+        '${line.size.toStringAsFixed(line.size == line.size.roundToDouble() ? 0 : 1)} pt',
+    ].join('  ·  ');
+    final trouble = typing.trouble, note = typing.note;
+    return Row(
+      children: [
+        Expanded(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(about, style: context.caption),
+              const SizedBox(height: 2),
+              Text(
+                trouble != null
+                    ? 'The page does not show this yet. $trouble'
+                    : note ??
+                          (typing.para.wraps
+                              ? 'Type on the page. The paragraph sets itself again as you go; the rest of the page stays.'
+                              : 'Type on the page. This line stands alone, so it grows and shrinks at its end.'),
+                key: const ValueKey('typing-note'),
+                style: context.caption.copyWith(
+                  color: trouble != null ? context.warn : context.text3,
+                ),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(width: 12),
+        Button(
+          key: const ValueKey('typing-undo'),
+          onPressed: () => session.endTyping(keep: false),
+          child: const Text('Put it back'),
+        ),
+        const SizedBox(width: 8),
+        FilledButton(
+          key: const ValueKey('typing-done'),
+          onPressed: () => session.endTyping(),
+          child: const Text('Done'),
+        ),
+      ],
+    );
+  }
+}
+
+/// Tells the person what came of typing on the page.
+void _typed(BuildContext context, Typing typed, bool kept) {
+  if (!kept || !typed.live) return;
+  if (typed.trouble case final trouble?) {
+    notify(
+      context,
+      'Not all of it is on the page',
+      message: trouble,
+      severity: InfoBarSeverity.warning,
+    );
+  } else if (typed.note case final note?) {
+    notify(context, 'Changed, with one thing to know', message: note);
   }
 }
 

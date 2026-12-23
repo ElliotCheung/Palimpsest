@@ -154,6 +154,12 @@ struct Drawing {
   int width = 0, height = 0;
 };
 
+// A line, box or other shape drawn by the page itself.
+struct PathInfo {
+  int op = -1;
+  fz_rect box{};  // on the page
+};
+
 struct LineAtom {
   enum Kind : uint8_t { G, K, Gap, XGap } kind = G;
   int run = -1;
@@ -175,6 +181,24 @@ struct Line {
   bool editable = true;
   const char* locked = nullptr;
   bool flushRight = false;  // reaches the right edge of its block, and is not its last line
+  int para = -1;
+};
+
+// Lines that read on from one to the next: text typed into one of them can
+// move its words to the lines after it.
+struct Para {
+  std::vector<int> lines;
+  std::u32string text;        // as it reads, a line break being a space or nothing
+  std::vector<int> at;        // where each line's text starts in `text`
+  std::vector<int> len;       // how many characters of `text` each line shows
+  // How a line joins the next: 0 it is the last, 1 with a space, 2 the word
+  // goes on and the hyphen at the line's end is only the break's, 3 with nothing.
+  std::vector<uint8_t> join;
+  float right = 0;            // the right edge, along the lines' direction
+  float left = 0;             // where a line that carries on starts
+  float leading = 0;          // baseline to baseline
+  bool justified = false;
+  bool wraps = true;          // false: each change stays in its line
 };
 
 struct Block {
@@ -189,8 +213,10 @@ struct PageModel {
   fz_rect bounds{};
   std::vector<Run> runs;
   std::vector<Drawing> drawings;
+  std::vector<PathInfo> paths;
   std::vector<Line> lines;
   std::vector<Block> blocks;
+  std::vector<Para> paras;
 };
 
 // ---------------------------------------------------------------- edits ---
@@ -213,6 +239,13 @@ struct ShowMod {
   float before = 0;       // text-space move before the text (and what follows it)
   bool move = false;      // drawn elsewhere; what follows stays
   fz_point delta{0, 0};   // PDF user space at the page's top level
+  // Lines of text set after it, each at a text matrix of its own, in the
+  // run's font and size; the pen then goes back to where it would have been.
+  struct Tail {
+    fz_matrix tm = fz_identity;
+    std::vector<Segment> segments;
+  };
+  std::vector<Tail> tails;
 };
 
 struct DrawMod {
@@ -227,7 +260,8 @@ struct DrawMod {
 struct Mods {
   std::map<int, ShowMod> shows;
   std::map<int, DrawMod> draws;
-  bool empty() const { return shows.empty() && draws.empty(); }
+  std::map<int, fz_point> paths;  // shapes moved, in PDF user space at the page's top level
+  bool empty() const { return shows.empty() && draws.empty() && paths.empty(); }
 };
 
 // ---------------------------------------------------------------- doc -----
@@ -263,7 +297,9 @@ int pageOf(Doc& doc, const json& request);
 // content.cpp
 std::shared_ptr<PageModel> modelOf(Doc& doc, int page);
 void rewritePage(Doc& doc, int page, const Mods& mods);
-json describeModel(Doc& doc, const PageModel& model, bool detail);
+json describeModel(Doc& doc, const PageModel& model, bool detail, bool carets = false);
+bool isCjk(char32_t ch);
+bool isGlue(const LineAtom& atom);
 void ensureOwnResources(Doc& doc, pdf_page* page);
 
 // edit.cpp
@@ -272,6 +308,11 @@ json replaceText(Doc& doc, const json& request);
 json removeItems(Doc& doc, const json& request);
 json moveItems(Doc& doc, const json& request);
 json replaceImage(Doc& doc, const json& request);
+int lineAt(const PageModel& model, fz_point origin);
+
+// para.cpp
+json typeText(Doc& doc, const json& request);
+json paraJson(const PageModel& model, const Para& para);
 
 // fonts.cpp
 std::shared_ptr<FontInfo> fontInfo(Doc& doc, pdf_font_desc* desc, pdf_obj* obj);

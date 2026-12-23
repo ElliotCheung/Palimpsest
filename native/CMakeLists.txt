@@ -17,6 +17,7 @@ set(SOURCES
   src/edit.cpp
   src/fonts.cpp
   src/forms.cpp
+  src/para.cpp
   src/view.cpp)
 if(WIN32)
   list(APPEND SOURCES src/agent_pipe.cpp src/shell_win.cpp)

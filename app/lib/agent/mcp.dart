@@ -153,7 +153,7 @@ class AgentMcp {
             'resources': {'subscribe': true, 'listChanged': false},
             'prompts': {'listChanged': false},
           },
-          'serverInfo': {'name': 'galley', 'version': '0.1.0'},
+          'serverInfo': {'name': 'galley', 'version': '0.2.0'},
           'instructions': agentInstructions,
         };
       case 'ping':

@@ -34,7 +34,15 @@ struct Walk {
   std::vector<GState> stack{GState{}};
   fz_matrix tm = fz_identity, tlm = fz_identity;
   bool explicitPos = true;
-  int shows = 0, draws = 0;
+  int shows = 0, draws = 0, paints = 0;
+  // The path being built: held back until it is painted, so that it can be
+  // moved as a whole.
+  struct Step {
+    char kind;
+    float v[6];
+  };
+  std::vector<Step> path;
+  char clip = 0;  // 'W' or '*' when the path also clips
   std::exception_ptr thrown;
 
   GState& gs() { return stack.back(); }
@@ -241,7 +249,11 @@ void showText(fz_context* c, pdf_processor* p, char kind, pdf_obj* array, const 
       } else {
         PASS(p, op_Tj, const_cast<char*>(str), len);
       }
-      if (mod->move) {
+      for (const ShowMod::Tail& tail : mod->tails) {
+        PASS(p, op_Tm, tail.tm.a, tail.tm.b, tail.tm.c, tail.tm.d, tail.tm.e, tail.tm.f);
+        emitSegments(c, p, w->doc, run, tail.segments);
+      }
+      if (mod->move || !mod->tails.empty()) {
         // Back to where the pen would have been, for what follows.
         const fz_matrix& l = run.tlm;
         PASS(p, op_Tm, l.a, l.b, l.c, l.d, l.e, l.f);
@@ -431,6 +443,117 @@ void w_Do_form(fz_context* c, pdf_processor* p, const char* name, pdf_obj* form)
 void w_BI(fz_context* c, pdf_processor* p, fz_image* image, const char* colorspace) {
   SAFELY(p, drawThing(c, p, 'b', nullptr, image, nullptr, colorspace));
 }
+// ---- shapes ---------------------------------------------------------------
+
+void pathStep(pdf_processor* p, char kind, float a = 0, float b = 0, float cc = 0, float d = 0, float e = 0,
+              float f = 0) {
+  walkOf(p)->path.push_back(Walk::Step{kind, {a, b, cc, d, e, f}});
+}
+void w_m(fz_context* c, pdf_processor* p, float x, float y) { SAFELY(p, pathStep(p, 'm', x, y)); }
+void w_l(fz_context* c, pdf_processor* p, float x, float y) { SAFELY(p, pathStep(p, 'l', x, y)); }
+void w_c(fz_context* c, pdf_processor* p, float a, float b, float cc, float d, float e, float f) {
+  SAFELY(p, pathStep(p, 'c', a, b, cc, d, e, f));
+}
+void w_v(fz_context* c, pdf_processor* p, float a, float b, float cc, float d) {
+  SAFELY(p, pathStep(p, 'v', a, b, cc, d));
+}
+void w_y(fz_context* c, pdf_processor* p, float a, float b, float cc, float d) {
+  SAFELY(p, pathStep(p, 'y', a, b, cc, d));
+}
+void w_h(fz_context* c, pdf_processor* p) { SAFELY(p, pathStep(p, 'h')); }
+void w_re(fz_context* c, pdf_processor* p, float x, float y, float w, float h) {
+  SAFELY(p, pathStep(p, 'r', x, y, w, h));
+}
+void w_W(fz_context* c, pdf_processor* p) {
+  (void)c;
+  walkOf(p)->clip = 'W';
+}
+void w_Wstar(fz_context* c, pdf_processor* p) {
+  (void)c;
+  walkOf(p)->clip = '*';
+}
+
+// Writes the held path and the operator that ends it. `paint` is S s f F * B
+// b n, with '1' '2' '3' for f* B* b*.
+void endPath(fz_context* c, pdf_processor* p, char paint) {
+  Walk* w = walkOf(p);
+  const bool painted = paint != 'n';
+  const int index = painted ? w->paints++ : -1;
+  if (painted && w->model && !w->path.empty()) {
+    const fz_matrix toPage = fz_concat(w->gs().ctm, w->model->pageCtm);
+    fz_rect box = fz_empty_rect;
+    auto add = [&](float x, float y) {
+      box = fz_include_point_in_rect(box, fz_transform_point(fz_make_point(x, y), toPage));
+    };
+    for (const Walk::Step& s : w->path) {
+      switch (s.kind) {
+        case 'm':
+        case 'l': add(s.v[0], s.v[1]); break;
+        case 'c': add(s.v[0], s.v[1]); add(s.v[2], s.v[3]); add(s.v[4], s.v[5]); break;
+        case 'v':
+        case 'y': add(s.v[0], s.v[1]); add(s.v[2], s.v[3]); break;
+        case 'r':
+          add(s.v[0], s.v[1]);
+          add(s.v[0] + s.v[2], s.v[1] + s.v[3]);
+          break;
+        default: break;
+      }
+    }
+    PathInfo info;
+    info.op = index;
+    info.box = box;
+    w->model->paths.push_back(info);
+  }
+  const fz_point* delta = nullptr;
+  if (painted && w->mods && !w->clip) {
+    const auto found = w->mods->paths.find(index);
+    if (found != w->mods->paths.end()) delta = &found->second;
+  }
+  if (delta) {
+    PASS(p, op_q);
+    const fz_matrix m = shiftedBy(w->gs().ctm, *delta);
+    PASS(p, op_cm, m.a, m.b, m.c, m.d, m.e, m.f);
+  }
+  for (const Walk::Step& s : w->path) {
+    switch (s.kind) {
+      case 'm': PASS(p, op_m, s.v[0], s.v[1]); break;
+      case 'l': PASS(p, op_l, s.v[0], s.v[1]); break;
+      case 'c': PASS(p, op_c, s.v[0], s.v[1], s.v[2], s.v[3], s.v[4], s.v[5]); break;
+      case 'v': PASS(p, op_v, s.v[0], s.v[1], s.v[2], s.v[3]); break;
+      case 'y': PASS(p, op_y, s.v[0], s.v[1], s.v[2], s.v[3]); break;
+      case 'h': PASS(p, op_h); break;
+      default: PASS(p, op_re, s.v[0], s.v[1], s.v[2], s.v[3]); break;
+    }
+  }
+  if (w->clip == 'W') PASS(p, op_W);
+  if (w->clip == '*') PASS(p, op_Wstar);
+  switch (paint) {
+    case 'S': PASS(p, op_S); break;
+    case 's': PASS(p, op_s); break;
+    case 'f': PASS(p, op_f); break;
+    case 'F': PASS(p, op_F); break;
+    case '1': PASS(p, op_fstar); break;
+    case 'B': PASS(p, op_B); break;
+    case '2': PASS(p, op_Bstar); break;
+    case 'b': PASS(p, op_b); break;
+    case '3': PASS(p, op_bstar); break;
+    default: PASS(p, op_n); break;
+  }
+  if (delta) PASS(p, op_Q);
+  w->path.clear();
+  w->clip = 0;
+}
+void w_S(fz_context* c, pdf_processor* p) { SAFELY(p, endPath(c, p, 'S')); }
+void w_s(fz_context* c, pdf_processor* p) { SAFELY(p, endPath(c, p, 's')); }
+void w_f(fz_context* c, pdf_processor* p) { SAFELY(p, endPath(c, p, 'f')); }
+void w_F(fz_context* c, pdf_processor* p) { SAFELY(p, endPath(c, p, 'F')); }
+void w_fstar(fz_context* c, pdf_processor* p) { SAFELY(p, endPath(c, p, '1')); }
+void w_B(fz_context* c, pdf_processor* p) { SAFELY(p, endPath(c, p, 'B')); }
+void w_Bstar(fz_context* c, pdf_processor* p) { SAFELY(p, endPath(c, p, '2')); }
+void w_b(fz_context* c, pdf_processor* p) { SAFELY(p, endPath(c, p, 'b')); }
+void w_bstar(fz_context* c, pdf_processor* p) { SAFELY(p, endPath(c, p, '3')); }
+void w_n(fz_context* c, pdf_processor* p) { SAFELY(p, endPath(c, p, 'n')); }
+
 void w_drop(fz_context*, pdf_processor*) {}
 
 pdf_processor* newWalker(fz_context* c, Walk* walk, pdf_processor* chain) {
@@ -461,6 +584,25 @@ pdf_processor* newWalker(fz_context* c, Walk* walk, pdf_processor* chain) {
   p->op_Do_image = w_Do_image;
   p->op_Do_form = w_Do_form;
   p->op_BI = w_BI;
+  p->op_m = w_m;
+  p->op_l = w_l;
+  p->op_c = w_c;
+  p->op_v = w_v;
+  p->op_y = w_y;
+  p->op_h = w_h;
+  p->op_re = w_re;
+  p->op_W = w_W;
+  p->op_Wstar = w_Wstar;
+  p->op_S = w_S;
+  p->op_s = w_s;
+  p->op_f = w_f;
+  p->op_F = w_F;
+  p->op_fstar = w_fstar;
+  p->op_B = w_B;
+  p->op_Bstar = w_Bstar;
+  p->op_b = w_b;
+  p->op_bstar = w_bstar;
+  p->op_n = w_n;
   return p;
 }
 
@@ -722,7 +864,180 @@ void buildBlocks(PageModel& model) {
   }
 }
 
+// Which lines read on from one to the next.
+void buildParas(PageModel& model) {
+  auto startOf = [](const Line& line) { return dot(line.origin, line.dir); };
+  auto firstWord = [](const Line& line) {
+    float w = 0;
+    bool started = false;
+    for (const LineAtom& atom : line.atoms) {
+      if (isGlue(atom)) {
+        if (started) break;
+        continue;
+      }
+      if (atom.kind == LineAtom::G && !atom.text.empty() && isCjk(atom.text[0])) return started ? w : atom.w;
+      started = true;
+      w += atom.w;
+    }
+    return w;
+  };
+  // Words of the page, to tell a hyphen that belongs to its word from one a
+  // line break put there.
+  std::set<std::u32string> words;
+  auto lower = [](char32_t ch) { return (ch >= U'A' && ch <= U'Z') ? ch + 32 : ch; };
+  auto letter = [](char32_t ch) {
+    return (ch >= U'a' && ch <= U'z') || (ch >= U'A' && ch <= U'Z') || (ch >= 0xC0 && ch < 0x2000 && ch != 0xD7 && ch != 0xF7);
+  };
+  for (const Line& line : model.lines) {
+    std::u32string word;
+    for (size_t i = 0; i <= line.text.size(); i++) {
+      const char32_t ch = i < line.text.size() ? line.text[i] : U' ';
+      const bool inner = ch == U'-' && !word.empty() && i + 1 < line.text.size() && letter(line.text[i + 1]);
+      if (letter(ch) || inner) {
+        word += lower(ch);
+      } else {
+        if (word.size() > 2) words.insert(word);
+        word.clear();
+      }
+    }
+  }
+  auto hyphen = [](char32_t ch) { return ch == U'-' || ch == 0xAD || ch == 0x2010; };
+
+  // The right edge of the page's text, for a line that stands alone.
+  std::map<long, float> pageRight;
+  for (const Line& line : model.lines) {
+    const long way = std::lround(std::atan2(line.dir.y, line.dir.x) * 100);
+    const float end = startOf(line) + line.x1;
+    auto found = pageRight.find(way);
+    if (found == pageRight.end() || end > found->second) pageRight[way] = end;
+  }
+  for (const Block& block : model.blocks) {
+    float right = -1e9f, left = 1e9f;
+    for (int li : block.lines) {
+      const Line& line = model.lines[li];
+      right = std::max(right, startOf(line) + line.x1);
+      left = std::min(left, startOf(line));
+    }
+    bool blockJustified = false;
+    for (int li : block.lines) blockJustified = blockJustified || model.lines[li].flushRight;
+    auto wrappable = [&](const Line& line) {
+      if (!line.editable || line.text.empty()) return false;
+      if (line.text.find(char32_t(0xFFFD)) != std::u32string::npos) return false;  // signs with no reading
+      for (const LineAtom& atom : line.atoms)
+        if (isGlue(atom) && atom.w > 1.0f * line.em) return false;  // columns of a table
+      return true;
+    };
+    auto glues = [](const Line& line) {
+      int n = 0;
+      for (const LineAtom& atom : line.atoms)
+        if (isGlue(atom)) n++;
+      return n;
+    };
+    size_t k = 0;
+    while (k < block.lines.size()) {
+      Para para;
+      para.right = right;
+      if (block.lines.size() == 1) {
+        const Line& only = model.lines[block.lines[0]];
+        para.right = std::max(right, pageRight[std::lround(std::atan2(only.dir.y, only.dir.x) * 100)]);
+      }
+      para.lines.push_back(block.lines[k]);
+      size_t j = k;
+      while (j + 1 < block.lines.size()) {
+        const Line& a = model.lines[block.lines[j]];
+        const Line& b = model.lines[block.lines[j + 1]];
+        if (!wrappable(a) || !wrappable(b)) break;
+        const fz_point d = fz_make_point(b.origin.x - a.origin.x, b.origin.y - a.origin.y);
+        if (-dot(d, a.up) < 0.3f * a.em) break;  // side by side
+        const bool cjkJoin = isCjk(a.text.back()) && isCjk(b.text.front());
+        const float space = cjkJoin ? 0 : 0.25f * a.em;
+        if (std::fabs(a.em - b.em) > 0.03f * a.em) break;
+        // A line set to the margin carries on. So does a ragged one that is
+        // plainly prose and could not have taken the next word.
+        const bool prose = (glues(a) >= 4 || cjkJoin) && a.x1 >= 0.5f * (right - left) &&
+                           startOf(b) <= startOf(a) + 0.5f * a.em;
+        const bool full = a.flushRight ||
+                          (prose && startOf(a) + a.x1 + space + firstWord(b) > right + 0.02f * a.em);
+        if (!full) break;
+        // A first line set in from the lines around it starts a paragraph.
+        if (j + 2 < block.lines.size()) {
+          const Line& c = model.lines[block.lines[j + 2]];
+          if (startOf(b) > startOf(a) + 0.5f * b.em && startOf(b) > startOf(c) + 0.5f * b.em) break;
+        }
+        para.lines.push_back(block.lines[j + 1]);
+        j++;
+      }
+      const Line& head = model.lines[para.lines.front()];
+      para.wraps = wrappable(head);
+      para.justified = false;
+      for (size_t i = 0; i + 1 < para.lines.size(); i++)
+        para.justified = para.justified || model.lines[para.lines[i]].flushRight;
+      if (para.lines.size() == 1) para.justified = blockJustified && block.lines.size() > 1;
+      if (para.lines.size() > 1) {
+        const Line& second = model.lines[para.lines[1]];
+        para.left = startOf(second);
+        const fz_point d = fz_make_point(second.origin.x - head.origin.x, second.origin.y - head.origin.y);
+        para.leading = -dot(d, head.up);
+      } else {
+        para.left = std::min(left, startOf(head));
+        para.leading = 1.2f * head.em;
+        if (block.lines.size() > 1) {
+          const size_t other = k > 0 ? k - 1 : k + 1;
+          const Line& o = model.lines[block.lines[other]];
+          const fz_point d = fz_make_point(o.origin.x - head.origin.x, o.origin.y - head.origin.y);
+          const float pitch = std::fabs(dot(d, head.up));
+          if (pitch > 0.6f * head.em && pitch < 2.0f * head.em) para.leading = pitch;
+        }
+      }
+      for (size_t i = 0; i < para.lines.size(); i++) {
+        const Line& line = model.lines[para.lines[i]];
+        uint8_t join = 0;
+        size_t shown = line.text.size();
+        if (i + 1 < para.lines.size()) {
+          const Line& next = model.lines[para.lines[i + 1]];
+          const char32_t last = line.text.back(), first = next.text.front();
+          join = 1;
+          if (last == U' ' || first == U' ' || (isCjk(last) && isCjk(first))) {
+            join = 3;
+          } else if (hyphen(last) && line.text.size() > 2 && letter(line.text[line.text.size() - 2]) &&
+                     first >= U'a' && first <= U'z' && line.atoms.back().kind == LineAtom::G &&
+                     line.atoms.back().text.size() == 1) {
+            // "for-" / "mation": one word, unless the page writes it with the
+            // hyphen somewhere else.
+            std::u32string tail, headWord;
+            for (size_t c = line.text.size() - 1; c-- > 0 && (letter(line.text[c]) || line.text[c] == U'-');)
+              tail.insert(tail.begin(), lower(line.text[c]));
+            for (size_t c = 0; c < next.text.size() && (letter(next.text[c]) || next.text[c] == U'-'); c++)
+              headWord += lower(next.text[c]);
+            join = words.count(tail + U"-" + headWord) ? 3 : 2;
+            if (join == 2) shown--;
+          }
+        }
+        para.at.push_back(static_cast<int>(para.text.size()));
+        para.len.push_back(static_cast<int>(shown));
+        para.join.push_back(join);
+        para.text += line.text.substr(0, shown);
+        if (join == 1) para.text += U' ';
+      }
+      const int index = static_cast<int>(model.paras.size());
+      for (int li : para.lines) model.lines[li].para = index;
+      model.paras.push_back(std::move(para));
+      k = j + 1;
+    }
+  }
+}
+
 }  // namespace
+
+bool isCjk(char32_t ch) {
+  return (ch >= 0x2E80 && ch <= 0x9FFF) || (ch >= 0xAC00 && ch <= 0xD7AF) || (ch >= 0xF900 && ch <= 0xFAFF) ||
+         (ch >= 0xFF00 && ch <= 0xFFEF) || (ch >= 0x20000 && ch <= 0x3FFFF);
+}
+
+bool isGlue(const LineAtom& atom) {
+  return atom.kind == LineAtom::Gap || atom.kind == LineAtom::XGap ||
+         (atom.kind == LineAtom::G && atom.text == U" ");
+}
 
 json quadJson(const fz_quad& q) {
   auto r = [](float v) { return std::round(static_cast<double>(v) * 100.0) / 100.0; };
@@ -790,6 +1105,7 @@ std::shared_ptr<PageModel> modelOf(Doc& doc, int page) {
   for (Drawing& d : model->drawings) (void)d;
   buildLines(*model);
   buildBlocks(*model);
+  buildParas(*model);
   if (doc.models.size() > 24) doc.models.clear();
   doc.models[page] = model;
   return model;
@@ -836,7 +1152,46 @@ void rewritePage(Doc& doc, int page, const Mods& mods) {
   doc.touched(page);
 }
 
-json describeModel(Doc& doc, const PageModel& model, bool detail) {
+// Where the caret stands before each character of a line and after its
+// last, along the baseline from the line's start, counted as Dart counts
+// characters (UTF-16).
+static json caretsOf(const Line& line) {
+  std::vector<float> start(line.atoms.size() + 1, 0);
+  for (size_t i = 0; i < line.atoms.size(); i++) start[i + 1] = start[i] + line.atoms[i].w;
+  json out = json::array();
+  auto r = [](float v) { return std::round(static_cast<double>(v) * 100.0) / 100.0; };
+  for (size_t ci = 0; ci < line.text.size(); ci++) {
+    const int ai = line.charAtom[ci];
+    size_t first = ci;
+    while (first > 0 && line.charAtom[first - 1] == ai) first--;
+    const float x = start[ai] + line.atoms[ai].w * static_cast<float>(ci - first) /
+                                    static_cast<float>(line.atoms[ai].text.size());
+    out.push_back(r(x));
+    if (line.text[ci] > 0xFFFF) out.push_back(r(x));
+  }
+  out.push_back(r(start.back()));
+  return out;
+}
+
+static int units16(const std::u32string& text, size_t upTo) {
+  int n = 0;
+  for (size_t i = 0; i < upTo && i < text.size(); i++) n += text[i] > 0xFFFF ? 2 : 1;
+  return n;
+}
+
+json paraJson(const PageModel& model, const Para& para) {
+  (void)model;
+  json at = json::array(), len = json::array();
+  for (size_t i = 0; i < para.lines.size(); i++) {
+    const int from = units16(para.text, para.at[i]);
+    at.push_back(from);
+    len.push_back(units16(para.text, para.at[i] + para.len[i]) - from);
+  }
+  return {{"lines", para.lines}, {"text", utf8(para.text)}, {"at", std::move(at)}, {"len", std::move(len)},
+          {"wraps", para.wraps}};
+}
+
+json describeModel(Doc& doc, const PageModel& model, bool detail, bool carets) {
   (void)doc;
   json lines = json::array();
   for (size_t i = 0; i < model.lines.size(); i++) {
@@ -853,6 +1208,10 @@ json describeModel(Doc& doc, const PageModel& model, bool detail) {
         {"full", line.flushRight},
     };
     if (line.locked) j["why"] = line.locked;
+    if (carets) {
+      j["carets"] = caretsOf(line);
+      j["para"] = line.para;
+    }
     if (detail) {
       json runs = json::array();
       for (int ri : line.runs) {
@@ -886,12 +1245,18 @@ json describeModel(Doc& doc, const PageModel& model, bool detail) {
     const Block& b = model.blocks[i];
     blocks.push_back({{"block", i}, {"box", rectJson(b.box)}, {"lines", b.lines}});
   }
-  return {{"page", model.page},
-          {"revision", model.revision},
-          {"box", rectJson(model.bounds)},
-          {"lines", std::move(lines)},
-          {"drawings", std::move(drawings)},
-          {"blocks", std::move(blocks)}};
+  json out = {{"page", model.page},
+              {"revision", model.revision},
+              {"box", rectJson(model.bounds)},
+              {"lines", std::move(lines)},
+              {"drawings", std::move(drawings)},
+              {"blocks", std::move(blocks)}};
+  if (carets) {
+    json paras = json::array();
+    for (const Para& para : model.paras) paras.push_back(paraJson(model, para));
+    out["paras"] = std::move(paras);
+  }
+  return out;
 }
 
 }  // namespace galley

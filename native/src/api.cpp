@@ -83,7 +83,8 @@ json dispatch(const json& request) {
   if (op == "unlock") return unlockDocument(doc, request);
   if (op == "info") return documentInfo(doc);
   if (doc.locked) throw Error("locked", "This file needs its password first.");
-  if (op == "model") return describeModel(doc, *modelOf(doc, pageOf(doc, request)), request.value("detail", false));
+  if (op == "model") return describeModel(doc, *modelOf(doc, pageOf(doc, request)), request.value("detail", false),
+                         request.value("carets", false));
   if (op == "text") return pageText(doc, request);
   if (op == "picture") return pagePicture(doc, request);
   if (op == "search") return searchText(doc, request);
@@ -97,11 +98,13 @@ json dispatch(const json& request) {
                       "password it can be.");
     return setField(doc, request);
   }
-  if (op == "editLine" || op == "replace" || op == "remove" || op == "move" || op == "replaceImage") {
+  if (op == "editLine" || op == "type" || op == "replace" || op == "remove" || op == "move" ||
+      op == "replaceImage") {
     requirePermission(doc, PDF_PERM_MODIFY,
                       "This file's owner does not allow changes. With the owner password they can "
                       "be made.");
     if (op == "editLine") return editLine(doc, request);
+    if (op == "type") return typeText(doc, request);
     if (op == "replace") return replaceText(doc, request);
     if (op == "remove") return removeItems(doc, request);
     if (op == "move") return moveItems(doc, request);

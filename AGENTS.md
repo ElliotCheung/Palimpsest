@@ -21,8 +21,10 @@ that work.
 - **The engine decides.** Whether an edit is possible, permitted or stale is
   answered in `native/`, never again in Dart. The window and the assistant link
   only pass the answer on.
-- **Edits stay inside a line.** Nothing reflows. A change that would need to
-  move other lines is refused or left to the person, not approximated.
+- **A change moves as little as it can.** Typing sets its paragraph again
+  (`native/src/para.cpp`); lines the change does not reach are not rewritten,
+  and the page below only makes room. What cannot be done cleanly is refused
+  and said, not approximated.
 - **A substitution is said.** When a font, a width or a position is not exactly
   what the file had, the result carries a `note`, and the window shows it.
 - **MuPDF errors travel by longjmp.** Keep C++ objects with destructors out of

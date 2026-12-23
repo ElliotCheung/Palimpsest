@@ -65,6 +65,44 @@ class PickedText extends Picked {
   PickedText(this.page, this.quads, this.text);
 }
 
+/// Text being typed into a paragraph, where it stands on the page. The page
+/// follows every keystroke; all of it is one step when the typing ends.
+class Typing {
+  final int page;
+
+  /// A line of the paragraph, as the page numbered its lines when the
+  /// typing began: every keystroke starts again from the page as it was.
+  final int line;
+
+  /// The paragraph's text when the typing began.
+  final String original;
+
+  /// What has been typed so far, and what the page shows of it.
+  String want;
+  String shown;
+
+  /// The paragraph as the page has it now.
+  PagePara para;
+
+  /// Whether the page differs from what it was (a step stands for it).
+  bool live = false;
+
+  /// Why the page could not follow what was typed, when it could not.
+  String? trouble;
+
+  /// What the person should know about how it was set: a font that stands
+  /// in, a paragraph that grew.
+  String? note;
+
+  Typing(this.page, this.line, this.para)
+    : original = para.text,
+      want = para.text,
+      shown = para.text;
+
+  /// Whether what was typed is on the page.
+  bool get settled => want == shown;
+}
+
 /// A place the viewer is asked to bring into view.
 class Jump {
   final int page;
@@ -252,9 +290,7 @@ class DocSession extends ChangeNotifier {
     if (have != null) return Future.value(have);
     return _modelWork[page] ??= _serial(() async {
       try {
-        final m = PageModel.fromJson(
-          await engine.call('model', {'doc': doc, 'page': page}),
-        );
+        final m = await _readModel(page);
         _models[page] = m;
         _changed();
         return m;
@@ -263,6 +299,10 @@ class DocSession extends ChangeNotifier {
       }
     });
   }
+
+  Future<PageModel> _readModel(int page) async => PageModel.fromJson(
+    await engine.call('model', {'doc': doc, 'page': page, 'carets': true}),
+  );
 
   /// Reads [page]'s form fields and links, once, for the viewer.
   Future<void> extras(int page) {
@@ -335,6 +375,7 @@ class DocSession extends ChangeNotifier {
     if (value == _tool) return;
     _tool = value;
     _picked = null;
+    if (_typing != null) unawaited(endTyping().catchError((_) => null));
     _changed();
   }
 
@@ -362,7 +403,139 @@ class DocSession extends ChangeNotifier {
 
   void pick(Picked? value) {
     _picked = value;
+    if (value != null && _typing != null) {
+      unawaited(endTyping().catchError((_) => null));
+    }
     _changed();
+  }
+
+  // -------------------------------------------------------------------
+  // Typing into a paragraph.
+
+  Typing? _typing;
+
+  /// The paragraph being typed in, if one is.
+  Typing? get typing => _typing;
+
+  /// Starts typing in the paragraph [line] of [page] is in. What was being
+  /// typed elsewhere is kept first.
+  Future<Typing?> startTyping(int page, PageLine line) async {
+    await endTyping();
+    _mayChange();
+    final m = await model(page);
+    if (_disposed || line.line >= m.lines.length) return null;
+    final para =
+        m.paraOf(m.lines[line.line]) ??
+        PagePara(
+          lines: [line.line],
+          text: line.text,
+          at: const [0],
+          len: [line.text.length],
+          wraps: false,
+        );
+    _picked = null;
+    _typing = Typing(page, para.lines.first, para);
+    _changed();
+    return _typing;
+  }
+
+  /// The paragraph now reads [text]: the page follows, a moment later.
+  void type(String text) {
+    final t = _typing;
+    if (t == null || t.want == text) return;
+    t.want = text;
+    unawaited(_follow(t).catchError((_) {}));
+  }
+
+  bool _following = false;
+
+  /// Brings the page up to what was typed. Keystrokes that arrive while the
+  /// engine works are taken together.
+  Future<void> _follow(Typing t) async {
+    if (_following) return;
+    _following = true;
+    try {
+      await _serial(() async {
+        while (!t.settled && !_disposed) {
+          await _retype(t);
+          _changed();
+        }
+      });
+    } finally {
+      _following = false;
+    }
+  }
+
+  /// Sets the paragraph to what was typed, from the page as it was when the
+  /// typing began: the step taken for the keystrokes before goes first.
+  Future<void> _retype(Typing t) async {
+    final want = t.want;
+    final args = {'doc': doc};
+    PagePara? para;
+    try {
+      if (t.live) {
+        await engine.call('undo', args);
+        t.live = false;
+      }
+      t.note = null;
+      if (want != t.original) {
+        final r = await engine.call('type', {
+          'doc': doc,
+          'page': t.page,
+          'line': t.line,
+          'text': want,
+        });
+        t.live = r['changed'] == true;
+        if (r['para'] case final Json p) para = PagePara.fromJson(p);
+        if (r['font'] case final Json font) {
+          final name = font['name'] as String? ?? 'another font';
+          t.note = font['same'] == false
+              ? 'Some of it is set in $name: this file\'s own font has no such letters, and no font of the same design is on this computer.'
+              : 'The letters this file\'s font lacked come from $name on this computer.';
+        }
+      }
+      t.trouble = null;
+    } on EngineError catch (e) {
+      t.trouble = e.message;
+    } finally {
+      _touched(t.page);
+      await _refreshHistory();
+      final at = _history.position;
+      if (t.live) {
+        // One step for all of it, whatever was typed before.
+        if (_notes.length >= at) _notes.removeRange(at - 1, _notes.length);
+        while (_notes.length < at - 1) {
+          _notes.add(const StepNote('Changed the file'));
+        }
+        _notes.add(StepNote('Changed text', page: t.page));
+      }
+      final m = await _readModel(t.page);
+      _models[t.page] = m;
+      t.para =
+          para ??
+          (t.line < m.lines.length ? m.paraOf(m.lines[t.line]) : null) ??
+          const PagePara(lines: [], text: '', at: [], len: [], wraps: false);
+      t.shown = want;
+    }
+  }
+
+  /// Ends the typing. With [keep] false the paragraph goes back to what it
+  /// was. Answers what was typed, to tell the person about it.
+  Future<Typing?> endTyping({bool keep = true}) async {
+    final t = _typing;
+    if (t == null) return null;
+    if (!keep) t.want = t.original;
+    try {
+      await _follow(t);
+      // A follow that was already running has to finish too.
+      await _serial(() async {});
+      if (!t.settled) await _follow(t);
+    } finally {
+      if (identical(_typing, t)) _typing = null;
+      if (_query.isNotEmpty) unawaited(search(_query, go: false));
+      _changed();
+    }
+    return t;
   }
 
   /// Selects the text between two points of [page] (in points), by
@@ -517,6 +690,16 @@ class DocSession extends ChangeNotifier {
 
   /// Runs one change on [page] and notes it as a step.
   Future<T> _step<T>(
+    StepNote note,
+    Future<T> Function() change, {
+    bool Function(T result)? made,
+    bool keepPicked = true,
+  }) async {
+    await endTyping();
+    return _stepNow(note, change, made: made, keepPicked: keepPicked);
+  }
+
+  Future<T> _stepNow<T>(
     StepNote note,
     Future<T> Function() change, {
     bool Function(T result)? made,
@@ -704,7 +887,12 @@ class DocSession extends ChangeNotifier {
   Future<StepNote?> redo() => _undoRedo('redo');
 
   /// Takes the last step back, or puts it back; answers which step it was.
-  Future<StepNote?> _undoRedo(String op) => _serial(() async {
+  Future<StepNote?> _undoRedo(String op) async {
+    await endTyping();
+    return _undoRedoNow(op);
+  }
+
+  Future<StepNote?> _undoRedoNow(String op) => _serial(() async {
     _mayChange();
     final note = op == 'undo' ? lastStep : nextStep;
     final before = _history.position;
@@ -721,6 +909,15 @@ class DocSession extends ChangeNotifier {
   /// Writes the document to its own file, or to [to]. [protect] is `keep`
   /// (as the file was), `none`, or `password` with [password].
   Future<String> save({
+    String? to,
+    String protect = 'keep',
+    String? password,
+  }) async {
+    await endTyping();
+    return _saveNow(to: to, protect: protect, password: password);
+  }
+
+  Future<String> _saveNow({
     String? to,
     String protect = 'keep',
     String? password,
@@ -744,7 +941,12 @@ class DocSession extends ChangeNotifier {
 
   /// Writes a copy to [to] and leaves this window on the file it has, with
   /// whatever is not saved there yet.
-  Future<String> saveCopy(String to) => _serial(() async {
+  Future<String> saveCopy(String to) async {
+    await endTyping();
+    return _saveCopyNow(to);
+  }
+
+  Future<String> _saveCopyNow(String to) => _serial(() async {
     _mayChange();
     busy.value = 'Saving a copy';
     try {

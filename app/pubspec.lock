@@ -110,7 +110,7 @@ packages:
       path: "../core"
       relative: true
     source: path
-    version: "0.1.0"
+    version: "0.2.0"
   intl:
     dependency: transitive
     description:

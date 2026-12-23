@@ -40,18 +40,40 @@ fields read from the same model.
 
 ## Changing text and keeping the layout
 
-A generated PDF holds no paragraphs, only glyphs at positions. Galley therefore
-never reflows. An edit happens **inside one line**:
+A generated PDF holds no paragraphs, only glyphs at positions. Galley reads
+the paragraphs back, and changes as little of the page as a change needs.
 
-1. The line's show-text operators are found in the page's content stream.
-2. The new text is set with the line's own font, size, colour and spacing.
-3. The line keeps its place. `fit` decides what happens to its width:
-   - `auto` (default): a justified line keeps its right edge by sharing the
-     difference over its word gaps; a ragged line just grows or shrinks.
-   - `keep`: always hold the right edge.
-   - `shift`: let the line end where the text ends.
-4. Only that line's operators are rewritten. Every other byte of the page
-   stays as it was.
+**Typing on the page.** With the edit tool, a click puts a cursor in the text
+and what is typed goes onto the page, as in a word processor. The keys go to
+a text field nobody sees; after each of them the engine sets the paragraph
+again and the window draws the cursor and the selection where the engine put
+the letters. All of it is one undo step. Enter keeps it, Escape puts the
+paragraph back.
+
+**A paragraph** is a run of lines that read on from one to the next: lines
+set to a shared right margin, or ragged lines of prose that could not have
+taken the next word. A table row, a formula or a heading stands alone. A word
+broken at a line end ("for-" / "mation") is read as one word, unless the page
+writes it with its hyphen somewhere else.
+
+**Setting it again** (`type` in the engine):
+
+1. The line that was typed in keeps its end while its word spaces can take
+   up the change, as a typesetter's would.
+2. Past that, words move to the next line, or come up from it, line after
+   line until one ends where it did. Lines the change does not reach are not
+   written again: every other byte of the page stays.
+3. Lines of a justified paragraph are set to the margin again; its last line
+   and ragged text are left as they fall. No word is hyphenated anew.
+4. When the paragraph needs another line, what stands under it in its column
+   makes room: the white between things (before a formula, a table, a
+   heading) gives what it can spare, and nothing past that moves. When there
+   is no room left on the page the change is refused, and said. A paragraph
+   that loses a line brings up what follows it closely.
+
+A change to one line alone (`editLine`, which assistants use) stays in that
+line: `fit` says whether its right edge is kept (`auto` for a justified
+line, `keep`), or its end moves (`shift`).
 
 **Fonts.** Generated PDFs embed subsets, so a letter that was never used is not
 in the file. When the new text needs one, the engine looks for the same face on
@@ -126,6 +148,10 @@ Pages are numbered from 1, as the window shows them. Resources
 are read through the same tools.
 
 ## Not built
+
+- Text never runs on to the next page, and a paragraph does not split across
+  two columns or pages.
+- A moved word keeps its font, but not a colour of its own.
 
 - Text inside a form XObject (a figure pasted as one object) is not editable in
   place; the figure can be moved, replaced or removed as a whole.

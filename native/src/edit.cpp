@@ -40,7 +40,9 @@ std::u32string tidy(const std::string& text) {
   return out;
 }
 
-int lineNear(const PageModel& model, fz_point origin) {
+}  // namespace
+
+int lineAt(const PageModel& model, fz_point origin) {
   int best = -1;
   float bestDistance = 1e9f;
   for (size_t i = 0; i < model.lines.size(); i++) {
@@ -53,6 +55,10 @@ int lineNear(const PageModel& model, fz_point origin) {
   }
   return bestDistance < 2.0f ? best : -1;
 }
+
+namespace {
+
+int lineNear(const PageModel& model, fz_point origin) { return lineAt(model, origin); }
 
 json applyLineEdit(Doc& doc, std::shared_ptr<PageModel> model, int lineIndex, const std::u32string& want,
                    const std::string& fit) {

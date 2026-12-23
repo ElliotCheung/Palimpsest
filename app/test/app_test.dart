@@ -95,7 +95,7 @@ void main() {
       (l) => l.text.contains('second quarter'),
     );
     final before = [for (final l in model.lines) l.quad.bounds.top];
-    // A click on the line picks it; its text is there to change.
+    // A click in the text puts a caret there; what is typed goes on the page.
     final sheet = tester.getTopLeft(find.byKey(const ValueKey('page-0')));
     final zoom =
         tester.getSize(find.byKey(const ValueKey('page-0'))).width /
@@ -109,18 +109,40 @@ void main() {
           ),
     );
     await tester.pumpAndSettle();
-    expect(session.picked, isA<PickedLine>());
-    expect(find.byKey(const ValueKey('line-text')), findsOneWidget);
+    final typing = session.typing!;
+    expect(typing.para.lines, contains(line.line));
+    final field = find.byKey(const ValueKey('page-typing'));
+    expect(field, findsOneWidget);
+    final typed = tester.widget<EditableText>(field).controller;
+    expect(typed.text, typing.original);
+    // The caret stands where the click was: in the middle of that line.
+    final (slot, index) = typing.para.placeOf(typed.selection.baseOffset);
+    expect(typing.para.lines[slot], line.line);
+    expect(index, inInclusiveRange(5, line.text.length - 5));
+
     await tester.enterText(
-      find.byKey(const ValueKey('line-text')),
-      line.text.replaceFirst('second quarter', 'third quarter'),
+      field,
+      typing.original.replaceFirst('second quarter', 'third quarter'),
     );
     await tester.pumpAndSettle();
-    await tester.tap(find.byKey(const ValueKey('line-apply')));
-    await tester.pumpAndSettle();
+    // The page already shows it, as one step.
     expect(session.changed, isTrue);
+    expect(session.stepsStanding, 1);
+    await tester.enterText(
+      field,
+      typing.original.replaceFirst('second quarter', 'third quarter of 2026'),
+    );
+    await tester.pumpAndSettle();
+    expect(session.stepsStanding, 1);
+    await tester.tap(find.byKey(const ValueKey('typing-done')));
+    await tester.pumpAndSettle();
+    expect(session.typing, isNull);
     final after = await session.model(0);
-    expect(after.lines[line.line].text, contains('third quarter'));
+    expect(
+      after.lines.map((l) => l.text).join(' '),
+      contains('third quarter of 2026'),
+    );
+    // The lines of the page stand where they stood.
     expect([for (final l in after.lines) l.quad.bounds.top], before);
     expect(session.lastStep?.words, 'Changed text on page 1');
     // Undo, from the bar.
@@ -128,6 +150,107 @@ void main() {
     await tester.pumpAndSettle();
     expect((await session.model(0)).lines[line.line].text, line.text);
     expect(session.changed, isFalse);
+    await closeShell(tester);
+  });
+
+  testWidgets('Escape puts a paragraph back as it was', (tester) async {
+    final file = copyOf(tmp, 'latex.pdf');
+    final shell = await openShell(tester, file: file);
+    final session = sessionOf(shell);
+    await tester.tap(find.byKey(const ValueKey('tool-Tool.edit')));
+    await tester.pumpAndSettle();
+    final model = await session.model(0);
+    final line = model.lines.firstWhere((l) => l.text.contains('driller'));
+    final page = find.byKey(const ValueKey('page-0'));
+    final zoom = tester.getSize(page).width / session.info.sizes[0].$1;
+    final box = line.quad.bounds;
+    await tester.tapAt(
+      tester.getTopLeft(page) +
+          Offset((box.left + 20) * zoom, (box.top + box.bottom) / 2 * zoom),
+    );
+    await tester.pumpAndSettle();
+    final typing = session.typing!;
+    // The whole paragraph is one text: its five lines read on.
+    expect(typing.para.lines.length, 5);
+    expect(typing.original, contains('response of the formation around'));
+    final field = find.byKey(const ValueKey('page-typing'));
+    await tester.enterText(
+      field,
+      typing.original.replaceFirst('driller', 'geologist'),
+    );
+    await tester.pumpAndSettle();
+    expect(
+      (await session.model(0)).lines.map((l) => l.text).join(' '),
+      contains('geologist'),
+    );
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+    expect(session.typing, isNull);
+    expect(session.changed, isFalse);
+    expect(
+      [for (final l in (await session.model(0)).lines) l.text],
+      [for (final l in model.lines) l.text],
+    );
+    await closeShell(tester);
+  });
+
+  testWidgets('a paragraph that grows moves what is under it', (tester) async {
+    final file = copyOf(tmp, 'latex.pdf');
+    final shell = await openShell(tester, file: file);
+    final session = sessionOf(shell);
+    await tester.tap(find.byKey(const ValueKey('tool-Tool.edit')));
+    await tester.pumpAndSettle();
+    final model = await session.model(0);
+    final line = model.lines.firstWhere((l) => l.text.contains('driller'));
+    final next = model.lines.firstWhere((l) => l.text.contains('The sampler'));
+    final table = model.lines.firstWhere((l) => l.text.startsWith('Figure 1'));
+    final page = find.byKey(const ValueKey('page-0'));
+    final zoom = tester.getSize(page).width / session.info.sizes[0].$1;
+    final box = line.quad.bounds;
+    await tester.tapAt(
+      tester.getTopLeft(page) +
+          Offset((box.left + 20) * zoom, (box.top + box.bottom) / 2 * zoom),
+    );
+    await tester.pumpAndSettle();
+    final typing = session.typing!;
+    await tester.enterText(
+      find.byKey(const ValueKey('page-typing')),
+      typing.original.replaceFirst(
+        'around the borehole',
+        'around the borehole, in the reservoir section and above it, all '
+            'along the borehole',
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pumpAndSettle();
+    expect(session.typing, isNull);
+    final after = await session.model(0);
+    // One line more, and every line of it ends at the margin but the last.
+    final para = after.paraOf(
+      after.lines.firstWhere((l) => l.text.startsWith('Logging')),
+    )!;
+    expect(para.lines.length, 6);
+    final right = model.lines[line.line].quad.bounds.right;
+    for (final li in para.lines.take(5)) {
+      expect(after.lines[li].quad.bounds.right, closeTo(right, 0.6));
+    }
+    expect(para.text, contains('all along the borehole. The inversion'));
+    // The paragraph under it went down by a line; the figure's caption
+    // did not move.
+    final pitch =
+        model.lines[line.line + 1].quad.bounds.top - line.quad.bounds.top;
+    final moved = after.lines.firstWhere((l) => l.text.contains('The sampler'));
+    expect(moved.quad.bounds.top, closeTo(next.quad.bounds.top + pitch, 0.2));
+    final still = after.lines.firstWhere((l) => l.text.startsWith('Figure 1'));
+    expect(still.quad.bounds.top, closeTo(table.quad.bounds.top, 0.01));
+    expect(session.stepsStanding, 1);
+    await tester.tap(find.byKey(const ValueKey('bar-undo')));
+    await tester.pumpAndSettle();
+    expect(
+      [for (final l in (await session.model(0)).lines) l.quad.bounds.top],
+      [for (final l in model.lines) l.quad.bounds.top],
+    );
     await closeShell(tester);
   });
 

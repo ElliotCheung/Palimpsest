@@ -1,5 +1,6 @@
-// Galley icon: a galley proof, the long sheet a printer pulls to be read and
-// corrected before the pages are made up: lines of type and one correction.
+// Galley icon: a sheet and the pen that is writing on it. Two other designs
+// are kept beside it (see [_designs]): a page with a text cursor, and a
+// proofreader's insertion mark.
 // Drawn the way a marker would put it on a clay tile: plain shapes and a
 // few lines, steady but not ruled, that swell a little and start and end
 // lightly. The hand is seeded, so every run draws the same icon. Each size
@@ -23,6 +24,7 @@ import 'package:flutter_test/flutter_test.dart';
 
 const _ground = Color(0xFFC96A4B);
 const _paper = Color(0xFFFFFDFA);
+const _ochre = Color(0xFFE3B657);
 
 /// Every size Windows asks for at 100–200% scale.
 const _sizes = [16, 20, 24, 30, 32, 36, 40, 48, 60, 64, 72, 80, 96, 128, 256];
@@ -145,47 +147,170 @@ void _tile(Canvas canvas, _Hand hand, double s) {
   canvas.drawPath(cut, _fill(_ground));
 }
 
-void _draw(Canvas canvas, int size) {
+/// The designs this file can draw. [_chosen] is the app's icon; the others
+/// are kept to be looked at side by side (`build/icon/<name>_<size>.png`).
+const _designs = ['nib', 'cursor', 'insert'];
+const _chosen = 'nib';
+
+void _draw(Canvas canvas, int size, [String design = _chosen]) {
   final s = size / 256.0;
   canvas.scale(s);
   final hand = _Hand(7, 1.6);
   // The marker never thins below a pixel and a half.
   final pen = math.max(10.0, 1.4 / s);
   _tile(canvas, hand, s);
-
-  // The proof: a tall sheet, leaning a little, as it lies on the stone.
-  canvas.translate(128, 128);
-  canvas.rotate(-0.07);
-  final sheet = Path()
-    ..addRRect(RRect.fromLTRBR(-60, -86, 60, 86, const Radius.circular(10)));
-  canvas.drawPath(hand.shape(sheet), _fill(_paper));
-
-  // Lines of type, left as clay. The third stops short: a word is struck
-  // out there, and the caret under it says where the new one goes.
-  final type = _fill(_ground);
-  final rows = size > 24
-      ? const [(-52.0, 38.0), (-20.0, 38.0), (12.0, 4.0), (46.0, 22.0)]
-      : const [(-44.0, 36.0), (0.0, 36.0), (44.0, 10.0)];
-  for (final (y, end) in rows) {
-    canvas.drawPath(
-      hand.line(_through([Offset(-38, y), Offset(end, y - 1)]), pen),
-      type,
-    );
-  }
-  if (size > 24) {
-    canvas.drawPath(
-      hand.line(
-        _through(const [Offset(14, 30), Offset(27, 8), Offset(40, 30)]),
-        pen * 0.8,
-      ),
-      type,
-    );
+  final small = size <= 24;
+  final paper = _fill(_paper), ochre = _fill(_ochre);
+  switch (design) {
+    case 'insert':
+      // How a proof says "add this": lines of type, a caret under the place,
+      // and the new word written above it.
+      final heavy = pen * (small ? 1.9 : 1.5);
+      Path stroke(double x0, double y0, double x1, double y1, [double? w]) =>
+          hand.line(_through([Offset(x0, y0), Offset(x1, y1)]), w ?? heavy);
+      canvas.drawPath(stroke(52, 136, 204, 133), paper);
+      if (!small) canvas.drawPath(stroke(52, 196, 150, 194), paper);
+      canvas.drawPath(
+        stroke(112, small ? 78 : 84, 186, small ? 76 : 82),
+        ochre,
+      );
+      canvas.drawPath(
+        hand.line(
+          _through([
+            Offset(128, small ? 200 : 178),
+            Offset(149, small ? 158 : 150),
+            Offset(170, small ? 200 : 178),
+          ]),
+          heavy * 0.9,
+          taper: 0.2,
+        ),
+        ochre,
+      );
+    case 'nib':
+      // A sheet, and the pen that is writing on it.
+      canvas.translate(128, 128);
+      canvas.save();
+      canvas.rotate(-0.06);
+      final sheet = Path()
+        ..addRRect(
+          RRect.fromLTRBR(-66, -88, 50, 84, const Radius.circular(10)),
+        );
+      canvas.drawPath(hand.shape(sheet), paper);
+      final clay = _fill(_ground);
+      canvas.drawPath(
+        hand.line(_through(const [Offset(-44, -52), Offset(26, -54)]), pen),
+        clay,
+      );
+      canvas.drawPath(
+        hand.line(
+          _through([const Offset(-44, -16), Offset(small ? -20 : -8, -17)]),
+          pen,
+        ),
+        clay,
+      );
+      canvas.restore();
+      // The nib: a point, two shoulders and the start of its barrel.
+      const tip = Offset(2, -8);
+      const d = Offset(0.7071, 0.7071), n = Offset(0.7071, -0.7071);
+      Offset at(double t, double w) => tip + d * t + n * w;
+      final nib = Path()
+        ..moveTo(tip.dx, tip.dy)
+        ..quadraticBezierTo(
+          at(16, 22).dx,
+          at(16, 22).dy,
+          at(46, 30).dx,
+          at(46, 30).dy,
+        )
+        ..quadraticBezierTo(
+          at(66, 30).dx,
+          at(66, 30).dy,
+          at(76, 21).dx,
+          at(76, 21).dy,
+        )
+        ..lineTo(at(122, 21).dx, at(122, 21).dy)
+        ..lineTo(at(122, -21).dx, at(122, -21).dy)
+        ..lineTo(at(76, -21).dx, at(76, -21).dy)
+        ..quadraticBezierTo(
+          at(66, -30).dx,
+          at(66, -30).dy,
+          at(46, -30).dx,
+          at(46, -30).dy,
+        )
+        ..quadraticBezierTo(at(16, -22).dx, at(16, -22).dy, tip.dx, tip.dy)
+        ..close();
+      canvas.drawPath(hand.shape(nib), ochre);
+      if (!small) {
+        canvas.drawPath(
+          hand.line(_through([at(10, 0), at(44, 0)]), pen * 0.55, taper: 0.1),
+          clay,
+        );
+        canvas.drawCircle(at(50, 0), pen * 0.62, clay);
+      }
+    default:
+      // A page with a turned corner and a text cursor standing in its lines.
+      canvas.translate(128, 128);
+      canvas.rotate(-0.05);
+      final sheet = Path()
+        ..moveTo(-62, -76)
+        ..quadraticBezierTo(-62, -88, -50, -88)
+        ..lineTo(26, -88)
+        ..lineTo(62, -52)
+        ..lineTo(62, 76)
+        ..quadraticBezierTo(62, 88, 50, 88)
+        ..lineTo(-50, 88)
+        ..quadraticBezierTo(-62, 88, -62, 76)
+        ..close();
+      canvas.drawPath(hand.shape(sheet), paper);
+      final clay = _fill(_ground);
+      if (!small) {
+        canvas.drawPath(
+          hand.line(
+            _through(const [Offset(24, -84), Offset(26, -54), Offset(58, -52)]),
+            pen * 0.8,
+          ),
+          clay,
+        );
+      }
+      final rows = small
+          ? const [(-30.0, -40.0, -6.0), (30.0, -40.0, 30.0)]
+          : const [
+              (-36.0, -40.0, -8.0),
+              (0.0, -40.0, 4.0),
+              (36.0, -40.0, 34.0),
+            ];
+      for (final (y, x0, x1) in rows) {
+        canvas.drawPath(
+          hand.line(_through([Offset(x0, y), Offset(x1, y - 1)]), pen),
+          clay,
+        );
+      }
+      // The cursor, in ochre, with its two small bars.
+      final x = small ? 22.0 : 26.0;
+      canvas.drawPath(
+        hand.line(
+          _through([Offset(x, -26), Offset(x + 1, 62)]),
+          pen * 1.2,
+          taper: 0.1,
+        ),
+        ochre,
+      );
+      if (!small) {
+        for (final y in const [-28.0, 64.0]) {
+          canvas.drawPath(
+            hand.line(
+              _through([Offset(x - 12, y), Offset(x + 13, y)]),
+              pen * 0.9,
+            ),
+            ochre,
+          );
+        }
+      }
   }
 }
 
-Future<Uint8List> _png(int size) async {
+Future<Uint8List> _png(int size, [String design = _chosen]) async {
   final recorder = PictureRecorder();
-  _draw(Canvas(recorder), size);
+  _draw(Canvas(recorder), size, design);
   final image = await recorder.endRecording().toImage(size, size);
   final bytes = await image.toByteData(format: ImageByteFormat.png);
   image.dispose();
@@ -223,6 +348,14 @@ void main() {
       final png = await _png(size);
       File('${previews.path}/icon_$size.png').writeAsBytesSync(png);
       images.add(png);
+    }
+    // Every design, large and small, to compare.
+    for (final design in _designs) {
+      for (final size in const [16, 32, 64, 256]) {
+        File(
+          '${previews.path}/${design}_$size.png',
+        ).writeAsBytesSync(await _png(size, design));
+      }
     }
     File('images/mark.png')
       ..parent.createSync(recursive: true)
