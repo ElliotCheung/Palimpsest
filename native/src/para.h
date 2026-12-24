@@ -51,6 +51,7 @@ struct Piece {
   bool brk = false;     // where a line ended; nothing is drawn
   uint8_t join = 0;     // for brk: how the two lines read together
   bool soft = false;    // the hyphen of a broken word
+  bool guess = false;   // soft, and only taken for the break's own (Para::guess)
   bool tied = false;    // room that is no place for a line to end: a thin space, the white under a rule
   bool stretch = false; // a kern next to a space: what a justified line added to that space
 
@@ -132,6 +133,11 @@ std::vector<Piece> rowOf(const std::vector<Token>& tokens, size_t t0, size_t e, 
 // among them what a line set to its full measure lacks, or what any line has
 // too much.
 void spaceRow(std::vector<Piece>& row, float measure, float natural, bool reset, bool full);
+
+// What to tell the person when rows set anew bring together the halves of a
+// word whose hyphen was only guessed to be the line break's: the rows are
+// tokens from, up to (where each ends); empty when there is no such word.
+std::string joinedNote(const std::vector<Token>& tokens, const std::vector<std::pair<size_t, size_t>>& rows);
 
 // What changed from one text to another: the characters `from` up to `to` of
 // the first gave way to `typed`.

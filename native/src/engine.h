@@ -268,6 +268,10 @@ struct Para {
   // How a line joins the next: 0 it is the last, 1 with a space, 2 the word
   // goes on and the hyphen at the line's end is only the break's, 3 with nothing.
   std::vector<uint8_t> join;
+  // For a line that joins with 2: nothing near says whether the word is
+  // written with that hyphen or without. It is taken for one word, and a
+  // change that sets its halves side by side tells the person (kJoined).
+  std::vector<uint8_t> guess;
   float right = 0;            // the right edge, along the lines' direction
   float left = 0;             // where a line that carries on starts
   float leading = 0;          // baseline to baseline
@@ -300,6 +304,10 @@ struct Block {
   std::vector<int> lines;
   fz_rect box{};
 };
+
+// How many pages either way are asked how they write a word that a line's
+// end breaks on this one.
+inline constexpr int kWordsNear = 6;
 
 // A page in a model. A paragraph that runs over several pages is read and set
 // in a model of all of them, laid side by side as columns are (flow.cpp).
@@ -418,12 +426,20 @@ struct Doc {
   bool locked = false;        // waits for a password
   int authenticated = 0;      // MuPDF's bits: 2 user password, 4 owner password
   std::string password;
+  // What a save of this session made of the file's protection, when it
+  // changed it: "none", or "password" with these two. A later save that is
+  // to keep the protection keeps that, not what the file was opened with:
+  // the open document itself is never written, only copies of it.
+  std::string protectAs, protectUser, protectOwner;
   int revision = 1;           // grows with every change
   int savedRevision = 1;
   int savedStep = 0;
   std::map<int, int> pageRevision;  // page -> revision it last changed at
   std::map<int, std::shared_ptr<PageModel>> models;
   std::map<int, fz_stext_page*> stext;
+  // The words of a page as it reads now, by the revision they were read at
+  // (wordsOfPage): what the pages near one say of a word broken at a line's end.
+  std::map<int, std::pair<int, std::set<std::u32string>>> pageWords;
   std::map<pdf_font_desc*, std::weak_ptr<FontInfo>> fonts;
   // What each step of the undo history did, in the same order: undoing one
   // changes only the pages it reached, and they are then as they were read
@@ -444,6 +460,7 @@ struct Doc {
   bool led = false;            // it changed where some links or the contents lead
   std::map<std::string, Donor> donors;  // font file path#index -> its copy here
   int donorSeq = 0;
+  bool donorNamesRead = false;  // donorSeq starts past the names earlier sessions left in the file
   bool fontsAdded = false;     // a stand-in font was put in the file this session
   bool widthsAdded = false;    // a font's list of widths grew: what MuPDF keeps of it is stale
   std::vector<std::string> fontFolders;
@@ -470,6 +487,9 @@ json describeModel(Doc& doc, const PageModel& model, bool detail, bool carets = 
 bool isCjk(char32_t ch);
 bool isGlue(const LineAtom& atom);
 bool isHyphen(char32_t ch);
+// The words of a line of text, in small letters, into `words`: a word
+// written with a hyphen inside is one word ("time-dependent").
+void wordsIn(const std::u32string& text, std::set<std::u32string>& words);
 void ensureOwnResources(Doc& doc, pdf_page* page);
 
 // edit.cpp
@@ -524,6 +544,8 @@ json exportImage(Doc& doc, const json& request);
 // drop; null when that draw shows none.
 fz_image* imageOfDraw(Doc& doc, int page, int op);
 json pageText(Doc& doc, const json& request);
+// The words of a page (wordsIn), read from the page as it stands now.
+const std::set<std::u32string>& wordsOfPage(Doc& doc, int page);
 json searchText(Doc& doc, const json& request);
 json selectText(Doc& doc, const json& request);
 json outlineOf(Doc& doc);

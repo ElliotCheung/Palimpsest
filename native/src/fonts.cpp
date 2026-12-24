@@ -548,11 +548,41 @@ bool covers(fz_font* font, const std::u32string& chars, std::string* missing) {
   return all;
 }
 
+// The highest number a font added by an earlier session goes by in this
+// file (GaF1, GaF2, ...). Such a font was cut down to its used letters when
+// that session saved, so its name must not be given to a font of this one:
+// the page would keep the old one under it, and the new letters would be
+// drawn with glyphs it no longer has.
+int donorNamesIn(Doc& doc) {
+  fz_context* c = ctx();
+  int highest = 0;
+  guard([&] {
+    const int pages = pdf_count_pages(c, doc.pdf);
+    for (int i = 0; i < pages; i++) {
+      pdf_obj* page = pdf_lookup_page_obj(c, doc.pdf, i);
+      pdf_obj* fonts = pdf_dict_get(c, pdf_dict_get_inheritable(c, page, PDF_NAME(Resources)), PDF_NAME(Font));
+      const int count = pdf_dict_len(c, fonts);
+      for (int k = 0; k < count; k++) {
+        const char* name = pdf_to_name(c, pdf_dict_get_key(c, fonts, k));
+        if (!name || std::strncmp(name, "GaF", 3) != 0 || !name[3]) continue;
+        char* end = nullptr;
+        const long number = std::strtol(name + 3, &end, 10);
+        if (end && !*end && number > highest && number < 1000000000L) highest = static_cast<int>(number);
+      }
+    }
+  });
+  return highest;
+}
+
 Donor* adopt(Doc& doc, pdf_page* page, const std::string& key, fz_font* font, const std::string& label,
              bool exact) {
   fz_context* c = ctx();
   auto found = doc.donors.find(key);
   if (found == doc.donors.end()) {
+    if (!doc.donorNamesRead) {
+      doc.donorSeq = std::max(doc.donorSeq, donorNamesIn(doc));
+      doc.donorNamesRead = true;
+    }
     Donor donor;
     donor.label = label;
     donor.exact = exact;

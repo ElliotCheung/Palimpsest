@@ -1013,6 +1013,7 @@ class DocSession extends ChangeNotifier {
               : 'The letters this file\'s font lacked come from $name on this computer.',
         );
       }
+      if (r['note'] case final String note) notes.add(note);
       if (r['touches'] == true) notes.add(_touches);
     }
 

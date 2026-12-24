@@ -524,6 +524,7 @@ Pieces piecesOf(const PageModel& m, const Para& para) {
       piece.text = atom.text;
       piece.blank = atom.kind == LineAtom::G && atom.text == U" ";
       piece.soft = static_cast<int>(i) == softAt;
+      piece.guess = piece.soft && static_cast<size_t>(k) < para.guess.size() && para.guess[static_cast<size_t>(k)] != 0;
       if (atom.kind == LineAtom::G && atom.atom >= 0) {
         const Run& from = m.runs[atom.run];
         piece.src = atom.run;
@@ -791,6 +792,39 @@ size_t fillRow(const std::vector<Token>& tokens, size_t t, float measure, bool j
     }
   }
   return best > tokens.size() ? tokens.size() : best;
+}
+
+std::string joinedNote(const std::vector<Token>& tokens, const std::vector<std::pair<size_t, size_t>>& rows) {
+  if (rows.empty()) return "";
+  auto wordAt = [&](size_t i) {
+    std::u32string word;
+    if (i < tokens.size() && tokens[i].kind == Token::Word)
+      for (const Piece& p : tokens[i].pieces)
+        if (p.kind == LineAtom::G) word += p.text;
+    return word;
+  };
+  std::vector<std::string> words;
+  for (size_t i = rows.front().first; i < rows.back().second && i < tokens.size(); i++) {
+    const Token& token = tokens[i];
+    if (token.kind != Token::Hyph || token.pieces.empty() || !token.pieces.front().guess || i == 0) continue;
+    bool ends = false;
+    for (const auto& row : rows) ends = ends || row.second == i;
+    if (ends) continue;
+    // The end of the word before it and the start of the one after: the
+    // letters and hyphens around the place, not what else stands by them.
+    std::u32string before = wordAt(i - 1), after = wordAt(i + 1), word;
+    size_t from = before.size(), to = 0;
+    while (from > 0 && before[from - 1] != U' ' && !isCjk(before[from - 1])) from--;
+    while (to < after.size() && after[to] != U' ' && !isCjk(after[to])) to++;
+    word = before.substr(from) + after.substr(0, to);
+    if (!word.empty() && words.size() < 3) words.push_back("\"" + utf8(word) + "\"");
+  }
+  if (words.empty()) return "";
+  std::string list;
+  for (size_t i = 0; i < words.size(); i++) list += (i == 0 ? "" : i + 1 == words.size() ? " and " : ", ") + words[i];
+  return std::string(words.size() == 1 ? "A word that the end of a line had broken is" : "Words that the end of a line had broken are") +
+         " now written as one: " + list + ". Nothing near says whether " + (words.size() == 1 ? "it has" : "they have") +
+         " a hyphen there, so put it in if " + (words.size() == 1 ? "it does." : "they do.");
 }
 
 std::vector<Piece> rowOf(const std::vector<Token>& tokens, size_t t0, size_t e, float natural, int slot, int line) {
@@ -1200,6 +1234,7 @@ json setParagraph(Doc& doc, const json& request, const Restyle* restyle) {
   bool wrapped = true, flowed = false;
   std::optional<Error> stuck;  // why the text after it could not move on, which says more than that its page is full
   bool strayed = false;        // a sign that may call for a note went to another page (see kStrayed)
+  std::string joined;          // a word lost a hyphen that was only guessed to be a line break's (joinedNote)
   // The paragraph as it is to be read, whatever the page looks like now.
   // `columns`: of its parts, as they were (columnsOf).
   auto ownNow = [&](const std::vector<std::pair<float, float>>& columns) {
@@ -1626,6 +1661,13 @@ json setParagraph(Doc& doc, const json& request, const Restyle* restyle) {
         slot++;
       }
 
+      {
+        std::vector<std::pair<size_t, size_t>> set;
+        for (const Plan& plan : plans)
+          if (!plan.empty) set.push_back({plan.t0, plan.e});
+        joined = joinedNote(tokens, set);
+      }
+
       // The pieces of each planned line, and their runs. A piece keeps its
       // own font, size and height wherever it goes; the run that writes it
       // gives its place, and the spacing and stretch every run sets for
@@ -1978,6 +2020,7 @@ json setParagraph(Doc& doc, const json& request, const Restyle* restyle) {
   if (all)
     result["para"] = {{"lines", lines}, {"pages", pages}, {"text", utf8(want)}, {"at", at}, {"len", length}, {"wraps", para.wraps}};
   if (strayed) result["note"] = kStrayed;
+  if (!joined.empty()) result["note"] = strayed ? std::string(kStrayed) + " " + joined : joined;
   if (grew > 0) result["grew"] = grew;
   if (grew > 0 || para.mark.id != 0) {
     // Whether the new lines reach what stands below the paragraph, or a block

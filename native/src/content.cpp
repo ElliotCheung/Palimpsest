@@ -1755,22 +1755,14 @@ bool letter(char32_t ch) {
 }
 bool hyphen(char32_t ch) { return isHyphen(ch); }
 
+// A hyphen a word is written with: the plain one, and the two Unicode has
+// for it (many journal fonts say U+2010).
+bool dash(char32_t ch) { return ch == U'-' || ch == 0x2010 || ch == 0x2011; }
+
 // Words of the page, to tell a hyphen that belongs to its word from one a
 // line break put there.
 void collectWords(PageModel& model) {
-  for (const Line& line : model.lines) {
-    std::u32string word;
-    for (size_t i = 0; i <= line.text.size(); i++) {
-      const char32_t ch = i < line.text.size() ? line.text[i] : U' ';
-      const bool inner = ch == U'-' && !word.empty() && i + 1 < line.text.size() && letter(line.text[i + 1]);
-      if (letter(ch) || inner) {
-        word += lower(ch);
-      } else {
-        if (word.size() > 2) model.words.insert(word);
-        word.clear();
-      }
-    }
-  }
+  for (const Line& line : model.lines) wordsIn(line.text, model.words);
 }
 
 float pitchOf(const Line& a, const Line& b) {
@@ -2320,6 +2312,22 @@ void buildParas(PageModel& model) {
 
 }  // namespace
 
+void wordsIn(const std::u32string& text, std::set<std::u32string>& words) {
+  std::u32string word;
+  for (size_t i = 0; i <= text.size(); i++) {
+    const char32_t ch = i < text.size() ? text[i] : U' ';
+    const bool inner = dash(ch) && !word.empty() && i + 1 < text.size() && letter(text[i + 1]);
+    if (letter(ch)) {
+      word += lower(ch);
+    } else if (inner) {
+      word += U'-';
+    } else {
+      if (word.size() > 2) words.insert(word);
+      word.clear();
+    }
+  }
+}
+
 bool isCjk(char32_t ch) {
   return (ch >= 0x2E80 && ch <= 0x9FFF) || (ch >= 0xAC00 && ch <= 0xD7AF) || (ch >= 0xF900 && ch <= 0xFAFF) ||
          (ch >= 0xFF00 && ch <= 0xFFEF) || (ch >= 0x20000 && ch <= 0x3FFFF);
@@ -2342,15 +2350,17 @@ void readThrough(const PageModel& model, Para& para) {
   para.at.clear();
   para.len.clear();
   para.join.clear();
+  para.guess.clear();
   for (size_t i = 0; i < para.lines.size(); i++) {
     const Line& line = model.lines[para.lines[i]];
-    uint8_t join = 0;
+    uint8_t join = 0, guess = 0;
     size_t shown = line.text.size();
     if (i + 1 < para.lines.size()) {
       const Line& next = model.lines[para.lines[i + 1]];
       const char32_t last = line.text.back(), first = next.text.front();
       const LineAtom& end = line.atoms.back();
       const int said = end.run >= 0 ? model.runs[static_cast<size_t>(end.run)].mark.ends : 0;
+      const char32_t before = line.text.size() > 1 ? line.text[line.text.size() - 2] : U' ';
       join = 1;
       if (last == U' ' || first == U' ' || (isCjk(last) && isCjk(first)) || said == 2) {
         join = 3;
@@ -2364,22 +2374,35 @@ void readThrough(const PageModel& model, Para& para) {
       } else if (hyphen(last) && line.text.size() > 2 && letter(line.text[line.text.size() - 2]) &&
                  first >= U'a' && first <= U'z' && line.atoms.back().kind == LineAtom::G &&
                  line.atoms.back().text.size() == 1) {
-        // "for-" / "mation": one word, unless the page writes it with the
-        // hyphen somewhere else.
+        // "for-" / "mation": one word, unless the page, or one near it,
+        // writes it with the hyphen somewhere else.
         std::u32string tail, headWord;
-        for (size_t c = line.text.size() - 1; c-- > 0 && (letter(line.text[c]) || line.text[c] == U'-');)
-          tail.insert(tail.begin(), lower(line.text[c]));
-        for (size_t c = 0; c < next.text.size() && (letter(next.text[c]) || next.text[c] == U'-'); c++)
-          headWord += lower(next.text[c]);
+        for (size_t c = line.text.size() - 1; c-- > 0 && (letter(line.text[c]) || dash(line.text[c]));)
+          tail.insert(tail.begin(), dash(line.text[c]) ? U'-' : lower(line.text[c]));
+        for (size_t c = 0; c < next.text.size() && (letter(next.text[c]) || dash(next.text[c])); c++)
+          headWord += dash(next.text[c]) ? U'-' : lower(next.text[c]);
         // A word that has a hyphen already is made of several, and so is
         // its last one: "signal-to-" / "noise".
-        join = (model.words.count(tail + U"-" + headWord) || tail.find(U'-') != std::u32string::npos) ? 3 : 2;
-        if (join == 2) shown--;
+        const bool own = model.words.count(tail + U"-" + headWord) || tail.find(U'-') != std::u32string::npos;
+        join = own && last != 0xAD ? 3 : 2;
+        if (join == 2) {
+          shown--;
+          // Written as one word nowhere near, and with its hyphen nowhere
+          // near: that it is one word is a guess ("time-" / "dependent" is
+          // not), and a change that brings the two together says so.
+          guess = last != 0xAD && !model.words.count(tail + headWord) ? 1 : 0;
+        }
+      } else if ((hyphen(last) || last == 0x2011 || last == 0x2013 || last == 0x2014 || last == U'/') &&
+                 last != 0xAD && before != U' ' && !isCjk(before)) {
+        // "1990-" / "1995", "COVID-" / "19", "12–" / "15", "and/" / "or":
+        // a line ended there because nothing has to stand between.
+        join = 3;
       }
     }
     para.at.push_back(static_cast<int>(para.text.size()));
     para.len.push_back(static_cast<int>(shown));
     para.join.push_back(join);
+    para.guess.push_back(guess);
     para.text += line.text.substr(0, shown);
     if (join == 1) para.text += U' ';
   }
@@ -2620,6 +2643,22 @@ std::shared_ptr<PageModel> modelOf(Doc& doc, int page) {
   for (Run& run : model->runs) placeRun(run, model->pageCtm);
   buildLines(*model);
   buildBlocks(*model);
+  // A word broken at a line's end: whether its hyphen is its own is told by
+  // how the pages around write it, where this page does not.
+  bool broken = false;
+  for (const Line& line : model->lines) {
+    const size_t n = line.text.size();
+    broken = broken || (n > 2 && isHyphen(line.text[n - 1]) && line.text[n - 2] != U' ');
+  }
+  if (broken) {
+    int pages = 0;
+    guard([&] { pages = pdf_count_pages(ctx(), doc.pdf); });
+    for (int near = std::max(0, page - kWordsNear); near <= std::min(pages - 1, page + kWordsNear); near++) {
+      if (near == page) continue;
+      const std::set<std::u32string>& words = wordsOfPage(doc, near);
+      model->words.insert(words.begin(), words.end());
+    }
+  }
   buildParas(*model);
   tieRules(*model);
   // Text that runs from page to page is read many pages at a time; the ones

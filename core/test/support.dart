@@ -73,3 +73,43 @@ void writePage(
   );
   File(path).writeAsStringSync('$out', encoding: ascii);
 }
+
+/// Writes a file at [path] with one page of 400 by 400 points for each list
+/// of [pages], with nothing but those lines on it (see [writePage] for how a
+/// line is given; these have no indices or exponents).
+void writePages(String path, List<List<(int, int, String)>> pages) {
+  final objects = <String>[
+    '<< /Type /Catalog /Pages 2 0 R >>',
+    '<< /Type /Pages /Kids [${[for (var i = 0; i < pages.length; i++) '${4 + 2 * i} 0 R'].join(' ')}] '
+        '/Count ${pages.length} >>',
+    '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',
+  ];
+  for (final (i, lines) in pages.indexed) {
+    final content = [
+      for (final (x, y, text) in lines)
+        'BT /F1 10 Tf 1 0 0 1 $x $y Tm ($text) Tj ET',
+    ].join('\n');
+    objects
+      ..add(
+        '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 400 400] '
+        '/Resources << /Font << /F1 3 0 R >> >> /Contents ${5 + 2 * i} 0 R >>',
+      )
+      ..add('<< /Length ${content.length} >>\nstream\n$content\nendstream');
+  }
+  final out = StringBuffer('%PDF-1.4\n');
+  final at = <int>[];
+  for (final (i, object) in objects.indexed) {
+    at.add(out.length);
+    out.write('${i + 1} 0 obj\n$object\nendobj\n');
+  }
+  final table = out.length;
+  out.write('xref\n0 ${at.length + 1}\n0000000000 65535 f \n');
+  for (final place in at) {
+    out.write('${'$place'.padLeft(10, '0')} 00000 n \n');
+  }
+  out.write(
+    'trailer\n<< /Size ${at.length + 1} /Root 1 0 R >>\n'
+    'startxref\n$table\n%%EOF\n',
+  );
+  File(path).writeAsStringSync('$out', encoding: ascii);
+}

@@ -256,6 +256,38 @@ json pagePicture(Doc& doc, const json& request) {
   return result;
 }
 
+const std::set<std::u32string>& wordsOfPage(Doc& doc, int page) {
+  const int revision = doc.pageRev(page);
+  const auto found = doc.pageWords.find(page);
+  if (found != doc.pageWords.end() && found->second.first == revision) return found->second.second;
+  std::set<std::u32string> words;
+  fz_context* c = ctx();
+  fz_stext_page* text = nullptr;
+  try {
+    guard([&] {
+      fz_stext_options options;
+      std::memset(&options, 0, sizeof options);
+      options.flags = FZ_STEXT_PRESERVE_WHITESPACE;
+      options.scale = 1;
+      text = fz_new_stext_page_from_page_number(c, &doc.pdf->super, page, &options);
+    });
+    for (fz_stext_block* block = text->first_block; block; block = block->next) {
+      if (block->type != FZ_STEXT_BLOCK_TEXT) continue;
+      for (fz_stext_line* line = block->u.t.first_line; line; line = line->next) {
+        std::u32string read;
+        for (fz_stext_char* ch = line->first_char; ch; ch = ch->next) read += static_cast<char32_t>(ch->c);
+        wordsIn(read, words);
+      }
+    }
+  } catch (const Error&) {
+    // A page that cannot be read says nothing of any word.
+  }
+  if (text) fz_drop_stext_page(c, text);
+  auto& kept = doc.pageWords[page];
+  kept = {revision, std::move(words)};
+  return kept.second;
+}
+
 json pageText(Doc& doc, const json& request) {
   const int page = pageOf(doc, request);
   fz_stext_page* text = stextOf(doc, page);

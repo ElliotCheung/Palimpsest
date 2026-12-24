@@ -225,9 +225,14 @@ json documentInfo(Doc& doc) {
     canUndo = pdf_can_undo(c, doc.pdf);
     canRedo = pdf_can_redo(c, doc.pdf);
   });
-  const std::string encryption = meta(doc, FZ_META_ENCRYPTION);
+  // The file as the last save left it, where that save set or took off a
+  // password: whoever did that has every right over it.
+  const bool left = !doc.protectAs.empty();
+  const std::string encryption = doc.protectAs == "password" ? "Standard V5 R6 256-bit AES"
+                                 : doc.protectAs == "none"   ? "None"
+                                                             : meta(doc, FZ_META_ENCRYPTION);
   const bool encrypted = !encryption.empty() && encryption != "None";
-  const bool free = !encrypted || (doc.authenticated & 4) != 0;
+  const bool free = left || !encrypted || (doc.authenticated & 4) != 0;
   return {
       {"doc", doc.id},
       {"locked", false},
@@ -243,7 +248,7 @@ json documentInfo(Doc& doc) {
       {"encryption", encryption},
       // 2: opened with the user password, 4: with the owner password.
       {"password", doc.authenticated},
-      {"restricted", encrypted && (doc.authenticated & 4) == 0 &&
+      {"restricted", !left && encrypted && (doc.authenticated & 4) == 0 &&
                          (permissions & (PDF_PERM_MODIFY | PDF_PERM_COPY | PDF_PERM_PRINT)) !=
                              (PDF_PERM_MODIFY | PDF_PERM_COPY | PDF_PERM_PRINT)},
       // What may be done now: everything, unless the file is protected and
@@ -511,11 +516,14 @@ pdf_document* snapshot(Doc& doc) {
 json saveDocument(Doc& doc, const json& request) {
   fz_context* c = ctx();
   const std::string path = request.value("path", doc.path);
-  const std::string protect = request.value("protect", "keep");
-  const std::string userPassword = request.value("userPassword", "");
-  const std::string ownerPassword = request.value("ownerPassword", "");
-  if (protect != "keep" && protect != "none" && protect != "password")
+  const std::string asked = request.value("protect", "keep");
+  if (asked != "keep" && asked != "none" && asked != "password")
     throw Error("bad-request", "protect is keep, none or password.");
+  // As it is: as the last save that changed the protection left it.
+  const bool asLeft = asked == "keep" && !doc.protectAs.empty();
+  const std::string protect = asLeft ? doc.protectAs : asked;
+  const std::string userPassword = asLeft ? doc.protectUser : request.value("userPassword", "");
+  const std::string ownerPassword = asLeft ? doc.protectOwner : request.value("ownerPassword", "");
   if (protect == "password" && userPassword.empty() && ownerPassword.empty())
     throw Error("bad-request", "A password is needed to protect the file.");
   if (userPassword.size() > 120 || ownerPassword.size() > 120)
@@ -596,7 +604,11 @@ json saveDocument(Doc& doc, const json& request) {
     doc.savedStep = position;
     doc.savedRevision = doc.revision;
     doc.path = path;
-    if (protect == "password") doc.password = userPassword.empty() ? ownerPassword : userPassword;
+    if (asked != "keep") {
+      doc.protectAs = protect;
+      doc.protectUser = userPassword;
+      doc.protectOwner = ownerPassword;
+    }
   }
   json result = {{"path", path}, {"changed", position != doc.savedStep}};
   if (!fontsNote.empty()) result["fonts"] = fontsNote;

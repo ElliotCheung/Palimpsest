@@ -790,6 +790,7 @@ json shapeParagraph(Doc& doc, const json& request) {
   if (tight) notes.push_back("The lines are as close together as the letters allow.");
   if (sticksOut) notes.push_back("A word is wider than the block and reaches out of it.");
   if (work.strayed) notes.push_back(kStrayed);
+  if (const std::string joined = joinedNote(tokens, rows); !joined.empty()) notes.push_back(joined);
   if (!notes.empty()) {
     std::string note;
     for (const json& one : notes) note += (note.empty() ? "" : " ") + one.get<std::string>();
