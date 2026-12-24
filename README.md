@@ -59,6 +59,16 @@ See "What is tested" below. The design is in [docs/design.md](docs/design.md).
   paper picks everything it goes round, Shift and a click one more. The arrow
   keys move what is picked a point at a time, with Alt they size it, and a
   picture is sized by its corners.
+- **Linked blocks**: "Continue" lets the text of a block run on in another one,
+  on its page or on one of the six after it: click the block it should go on in, or
+  drag out a new one where the page is empty. Each block keeps its place and
+  its width, the ones before the last keep their height, and words move from
+  one to the next as you type or size them. An arrow shows the way the text
+  takes. The file remembers it, and you can part the blocks again.
+- **Links**: Ctrl+K puts a link on what you selected, or on the block or picture
+  you picked: to a web or e-mail address, to a page, or to a line you point
+  at. The same key changes a link or takes it off, and while you edit, Ctrl
+  and a click follows one.
 - **Edit the rest**: remove a line or a paragraph; replace or remove a
   picture; fill a form. Undo and redo for all of it.
 - **Save a picture**: a right click on a picture of a page, in any tool,

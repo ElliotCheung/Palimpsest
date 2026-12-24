@@ -7,6 +7,8 @@
 
 namespace palimpsest {
 
+struct Reading;
+
 // Where a line starts, on a page as it is seen.
 struct Place {
   int page = 0;
@@ -177,13 +179,19 @@ ShowMod& showOf(const PageModel& m, int run, Changes& changes);
 // A move on a page as it is seen, as the page's own space has it.
 fz_point inPage(const PageModel& m, int sheet, float dx, float dy);
 
+// Whether another of the linked blocks that a paragraph runs through stands
+// where the text after line number `slot` runs, under that line or in a
+// column after it: what follows then moves as whole blocks, not row by row.
+bool besideOwn(const Reading& reading, int slot);
+
 // Makes room under a paragraph that grew (`by` > 0, in points), or closes
 // the room left by one that got shorter, on a page whose text does not run
 // on: what stands below it in its column moves, down to the first stretch of
 // white that can take up the difference. Past that, the page stays as it was.
 // `column`: the edges of that column; both 0 when it is not known, and what
-// stands under the paragraph itself is meant.
-void shiftBelow(const PageModel& m, const Para& para, float by, std::pair<float, float> column, Changes& changes);
+// stands under the paragraph itself is meant. `apart`: the other blocks that
+// its text runs through (Mark::linked) make room like anything else there.
+void shiftBelow(const PageModel& m, const Para& para, float by, std::pair<float, float> column, Changes& changes, bool apart = false);
 
 // --------------------------------------------------------- flow.cpp ------
 
@@ -410,6 +418,10 @@ inline constexpr const char* kTooFarOut =
 // Said when a sign that may call for a note went to another page than that.
 inline constexpr const char* kStrayed =
     "A small raised figure went to another page. If it is the mark of a note, the note stayed where it was.";
+
+// Said when the text of linked blocks got so short that the last holds none.
+inline constexpr const char* kRoomForAll =
+    "All the text has room in the blocks before now, so the last of the linked blocks is gone. Undo brings it back.";
 
 // Said when lines went to another page by the look of the pages alone.
 std::string onLooksNote(int page);

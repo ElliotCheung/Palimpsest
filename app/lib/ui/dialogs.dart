@@ -608,6 +608,7 @@ class ShortcutsSheet extends StatelessWidget {
         ('Enter', 'Split the paragraph; at its end, start another one'),
         ('Ctrl K', 'Link what is selected, or change the link there'),
         ('Ctrl click', 'Follow a link'),
+        ('Right click', 'Let a block continue in another one'),
         ('Ctrl B  Ctrl I', 'Bold, italic: what is selected, or all of it'),
         ('Up Down', 'Also from one paragraph to the next'),
         ('Ctrl Enter', 'Keep what was typed'),

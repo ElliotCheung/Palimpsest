@@ -10,6 +10,7 @@ import '../session.dart';
 import '../view_state.dart';
 import 'dialogs.dart';
 import 'page_images.dart';
+import 'page_sheet.dart' show runOnItems;
 import 'theme.dart';
 import 'viewer.dart';
 import 'widgets/common.dart';
@@ -666,6 +667,11 @@ class _PlacingBar extends StatelessWidget {
         'Where the link leads',
         'Go to the page it should lead to and click on the line there.',
       ),
+      PlacingBlock() => (
+        AppIcons.run_on,
+        'Where the text continues',
+        'Click the block it should run on in, also on a page after this one. Or drag out a new block where the page is empty: it takes the last lines.',
+      ),
       PlacingPicture(signature: true) => (
         AppIcons.signature,
         'Your signature',
@@ -713,10 +719,12 @@ class _LinkButton extends StatelessWidget {
   final DocSession session;
   final Picked picked;
   final DocActions actions;
+  final bool tight;
   const _LinkButton({
     required this.session,
     required this.picked,
     required this.actions,
+    this.tight = false,
   });
 
   @override
@@ -729,7 +737,9 @@ class _LinkButton extends StatelessWidget {
       child: Button(
         key: const ValueKey('picked-link'),
         onPressed: session.info.mayChange ? () => actions.link() : null,
-        child: iconLabel(AppIcons.link, link == null ? 'Link…' : 'Linked'),
+        child: tight
+            ? const Icon(AppIcons.link, size: 16)
+            : iconLabel(AppIcons.link, link == null ? 'Link…' : 'Linked'),
       ),
     );
   }
@@ -1141,11 +1151,22 @@ class _BlockPanel extends StatelessWidget {
   });
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => LayoutBuilder(
+    builder: (context, room) => _row(context, room.maxWidth < 1000),
+  );
+
+  /// [tight]: there is no room for words on every button.
+  Widget _row(BuildContext context, bool tight) {
+    Widget label(IconData icon, String text) =>
+        tight ? Icon(icon, size: 16) : iconLabel(icon, text);
     final lines = picked.lines.length;
     final para = picked.para;
     final sized = picked.part >= 0;
     final box = sized ? para!.parts[picked.part].box : picked.box;
+    final linked =
+        sized &&
+        (para!.blockAfter(picked.part) >= 0 ||
+            para.blockBefore(picked.part) >= 0);
     // The pages the rest of it stands on.
     final elsewhere = [
       for (final p in {...?para?.pages})
@@ -1206,7 +1227,7 @@ class _BlockPanel extends StatelessWidget {
             message: para?.fixed ?? 'Make one paragraph of it and the next',
             child: DropDownButton(
               key: const ValueKey('block-join'),
-              title: iconLabel(AppIcons.join, 'Join'),
+              title: label(AppIcons.join, 'Join'),
               placement: FlyoutPlacementMode.topCenter,
               disabled: para == null || para.fixed != null,
               items: [
@@ -1226,7 +1247,27 @@ class _BlockPanel extends StatelessWidget {
             ),
           ),
         const SizedBox(width: 8),
-        _LinkButton(session: session, picked: picked, actions: actions),
+        if (!picked.narrowed) ...[
+          Tooltip(
+            message:
+                para?.fixed ??
+                'Let the text run on from this block into another one',
+            child: DropDownButton(
+              key: const ValueKey('block-run-on'),
+              title: label(AppIcons.run_on, linked ? 'Continues' : 'Continue'),
+              placement: FlyoutPlacementMode.topCenter,
+              disabled: !sized || para?.fixed != null,
+              items: runOnItems(context, session, picked),
+            ),
+          ),
+          const SizedBox(width: 8),
+        ],
+        _LinkButton(
+          session: session,
+          picked: picked,
+          actions: actions,
+          tight: tight,
+        ),
         const SizedBox(width: 8),
         Tooltip(
           message: picked.whole && elsewhere.isNotEmpty
@@ -1235,7 +1276,7 @@ class _BlockPanel extends StatelessWidget {
           child: Button(
             key: const ValueKey('block-remove'),
             onPressed: () => actions.removePicked(picked),
-            child: iconLabel(AppIcons.delete, 'Remove'),
+            child: label(AppIcons.delete, 'Remove'),
           ),
         ),
         const SizedBox(width: 8),

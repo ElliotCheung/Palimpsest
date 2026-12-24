@@ -190,6 +190,12 @@ struct Work {
   int secondFrom = -1;                  // the first of the lines that stay that are of the second
   std::map<int, float> limits;          // how low text may go in a column, by its number from the first line's on
   int leadsTo = -1;                     // the line it goes on with in another column, whatever that looks like
+  // Of linked blocks: how many rows each may hold (none said: as many as lines
+  // go from it), how far each goes to the right, and where one starts that
+  // nothing stands in yet.
+  std::vector<size_t> rooms;
+  std::vector<float> shifts;
+  std::optional<Place> opens;
   std::optional<Error> stuck;           // why the text after it could not move on, which says more than that its page is full
   int onLooks = -1;                     // a page that lines went to by its look alone (Flow::onLooks)
   bool strayed = false;                 // a sign that may call for a note went to another page (see kStrayed)
@@ -255,6 +261,7 @@ struct Work {
     std::unique_ptr<Flow> flow = place();
     // A block that was pulled out of its column stands out of the next one too.
     const float home = reading.sheet(gone.front()).dx;
+    if (para.linkedAfter(columnOf(gone.front()))) return flow;  // each linked block has its own place and width
     for (size_t r = 0; r < rows.size(); r++)
       if (spots[r].on > 0 &&
           rows[r].x - home + spots[r].dx + widthOfRow(rows[r]) > modelOf(doc, spots[r].page)->bounds.x1 + 0.5f)
@@ -274,6 +281,7 @@ struct Work {
       without.insert({reading.page(li), reading.number(li)});
       if (columnOf(li) == start) last = li;
     }
+    if (para.linkedAfter(start) || besideOwn(reading, static_cast<int>(slots.at(gone.back())))) return inBlocks(start), nullptr;
     auto flow = std::make_unique<Flow>(doc, reading.page(gone.front()), reading.number(gone.front()));
     for (const auto& limit : limits) flow->limit(limit.first, limit.second);
     if (leadsTo >= 0) flow->lead(reading.page(leadsTo), reading.number(leadsTo));
@@ -330,11 +338,44 @@ struct Work {
     return nullptr;
   }
 
-  // `column`: which of the paragraph's columns, for how wide it is there.
-  Mark markFor(int id, const Mark& like, int part, int column, int ends) const {
+  // Text that runs through linked blocks: each but the last holds as many
+  // rows as it did, wherever it stands, and the last takes the rest.
+  void inBlocks(int start) {
+    std::vector<std::vector<int>> went(para.parts.size() - static_cast<size_t>(start));
+    for (int li : gone) went[static_cast<size_t>(columnOf(li) - start)].push_back(li);
+    if (!opens)
+      while (went.back().empty()) went.pop_back();
+    const float home = para.parts[static_cast<size_t>(start)].left - reading.sheet(gone.front()).dx;
+    size_t on = 0, in = 0;
+    float at = y;
+    for (const Row& row : rows) {
+      const size_t room = rooms.empty() ? went[on].size() : rooms[static_cast<size_t>(start) + on];
+      const bool next = on + 1 < went.size() && in >= room;
+      if (next) on++, in = 0;
+      in++;
+      const Para::Part& part = para.parts[static_cast<size_t>(start) + on];
+      const bool fresh = went[on].empty();
+      const int page = fresh ? opens->page : reading.page(went[on].front());
+      const float left = fresh ? opens->origin.x : part.left - reading.sheet(went[on].front()).dx;
+      if (next) at = fresh ? opens->origin.y : m.lines[static_cast<size_t>(went[on].front())].origin.y;
+      else at += row.pitch;
+      spots.push_back({page, at, left - home + (shifts.empty() ? 0 : shifts[static_cast<size_t>(start) + on]), static_cast<int>(on)});
+      for (const Piece& p : row.pieces) {
+        if (p.home < 0 || p.nth < 0 || p.kind != LineAtom::G || reading.page(p.home) == page) continue;
+        const Flow::Call call = Flow(doc, reading.page(p.home), reading.number(p.home)).calls({reading.page(p.home), reading.number(p.home), p.nth});
+        if (call == Flow::Call::Known) refuse("The mark of a note would go to a block on another page, away from its note.");
+        strayed = strayed || call == Flow::Call::Unclear;
+      }
+    }
+  }
+
+  // `column`: which of the paragraph's columns, for how wide it is there;
+  // `base` and `end`: the first and the last of those that this one runs over.
+  Mark markFor(int id, const Mark& like, int base, int column, int ends, int end = 1 << 20) const {
     Mark out = like;
     out.id = id;
-    out.part = part;
+    out.part = para.numberOf(column, base);
+    out.linked = para.linkedAfter(base, end);
     const size_t on = std::min(static_cast<size_t>(std::max(0, column)), widths.size() - 1);
     out.width = widths[on];
     out.in = columns[on].first;
@@ -355,6 +396,7 @@ struct Work {
           secondOn = spots[i].on;
           break;
         }
+      const int upTo = second != 0 ? start + secondOn : 1 << 20;  // the last column of the first
       for (int li : gone)
         for (int ri : m.lines[static_cast<size_t>(li)].runs) showOf(m, ri, changes).remove = true;
 
@@ -372,13 +414,22 @@ struct Work {
           if (m.sheets[s].page == spot.page) sheet = static_cast<int>(s);
         const float x = row.x - home + spot.dx;
         const int column = start + spot.on;
-        const Mark mark = row.second ? markFor(second, other, spot.on - secondOn, column, row.ends)
-                                     : markFor(first, look, column, column, row.ends);
+        const Mark mark = row.second ? markFor(second, other, start + secondOn, column, row.ends)
+                                     : markFor(first, look, 0, column, row.ends, upTo);
         const fz_point to = fz_make_point(x + (sheet >= 0 ? m.sheets[static_cast<size_t>(sheet)].dx : 0), spot.y);
         anew.row(row.pieces, {spot.page, fz_make_point(x, spot.y)});
         const Loose loose = looseRow(m, row.pieces, to, mark);
         if (atHome(loose, to, spot.page, changes, names)) continue;
         // A column or a page the paragraph did not reach before.
+        if (opens && spot.page == opens->page) {
+          const auto there = modelOf(doc, spot.page);
+          int host = -1;
+          for (size_t r = 0; r < there->runs.size(); r++)
+            if (there->runs[r].glyphs > 0 && !there->runs[r].locked) host = static_cast<int>(r);
+          if (host < 0) refuse("There is no text on that page that this could be written with. Add some there first.");
+          writeLoose(*there, host, looseRow(m, row.pieces, to, mark), to, false, changes, names);
+          continue;
+        }
         if (!flow) refuse("This paragraph cannot be set again.");
         flow->writeRow(i, looseRow(m, row.pieces, fz_make_point(row.x - home, spot.y), mark), row.x - home, changes, names, true);
       }
@@ -393,10 +444,15 @@ struct Work {
         const bool after = secondFrom >= 0 && static_cast<int>(k) >= secondFrom;
         const int page = reading.page(li), number = reading.number(li);
         const int now = flow ? flow->columnOf(page, number) : -1;
-        const int column = now >= 0 ? start + now : para.partOf(static_cast<int>(k));
-        const Mark mark = after ? markFor(second, other, std::max(0, column - start - secondOn), column, endsOf(para, k))
-                                : markFor(first, look, column, column, endsOf(para, k));
+        const int part = para.partOf(static_cast<int>(k));
+        const bool before = part < start && para.linkedAfter(part, start);  // in a block of its own
+        const int column = before ? part : now >= 0 ? start + now : part;
+        Mark mark = after ? markFor(second, other, start + secondOn, column, endsOf(para, k))
+                                : markFor(first, look, 0, column, endsOf(para, k), upTo);
+        if (before) mark.part += std::max(0, now);
         if (flow) {
+          Place place;
+          if (before && flow->placeOf(page, number, &place)) pushed[li] = place;
           flow->name(page, number, mark);
           continue;
         }
@@ -408,7 +464,7 @@ struct Work {
       }
       if (flow)
         flow->write(changes, names);
-      else
+      else if (!opens)
         makeRoom(changes);
       const std::vector<Kept> others = keptAround(doc, changes, &reading, flow.get());
       carryLinks(doc, changes, &anew, flow.get());
@@ -462,6 +518,7 @@ struct Work {
     float now = column == start ? y : m.lines[static_cast<size_t>(from)].origin.y - para.leading;
     for (const Spot& spot : spots)
       if (spot.on == column - start) now = spot.y;
+    if (para.linkedAfter(start) && spots.back().on < column - start) return;  // it holds none now, and what is around it stays
     const float by = now - m.lines[static_cast<size_t>(last)].origin.y;
     if (std::fabs(by) < 0.01f) return;
     const Para::Part& part = para.parts[static_cast<size_t>(column)];
@@ -487,8 +544,11 @@ struct Work {
     const float home = reading.sheet(gone.front()).dx;
     return {spots[row].page, fz_make_point(rows[row].x - home + spots[row].dx, spots[row].y)};
   }
-  // Where a line stands that no change reaches: one before all that go.
+  // Where a line stands that no change reaches: one before all that go. (A
+  // block before a linked one may have made room for that.)
+  std::map<int, Place> pushed;
   Place placeOfLine(int li) const {
+    if (const auto at = pushed.find(li); at != pushed.end()) return at->second;
     return {reading.page(li), fz_make_point(m.lines[static_cast<size_t>(li)].origin.x - reading.sheet(li).dx,
                                             m.lines[static_cast<size_t>(li)].origin.y)};
   }
@@ -532,7 +592,9 @@ json described(const Reading& reading) {
     fz_rect box = boxOf(m, para, static_cast<int>(p));
     box.x0 -= sheet.dx;
     box.x1 -= sheet.dx;
-    boxes.push_back({{"page", sheet.page}, {"from", para.parts[p].from}, {"box", rectJson(box)}});
+    json one = {{"page", sheet.page}, {"from", para.parts[p].from}, {"box", rectJson(box)}};
+    if (para.parts[p].linked) one["linked"] = true;
+    boxes.push_back(std::move(one));
   }
   out["boxes"] = std::move(boxes);
   return out;
@@ -603,7 +665,11 @@ std::vector<Place> layAnew(Doc& doc, const Reading& reading, int from, int to, s
     if (std::fabs(work.widths[now] - work.widths[then]) > 0.5f) refuse(apart);
   }
   std::vector<Place> out;
-  for (int k = 0; k < from; k++) out.push_back(work.placeOfLine(para.lines[static_cast<size_t>(k)]));
+  for (int k = 0; k < from; k++) {
+    const int li = para.lines[static_cast<size_t>(k)];
+    out.push_back(work.placeOfLine(li));
+    if (flow) flow->placeOf(reading.page(li), reading.number(li), &out.back());
+  }
   for (size_t i = 0; i < work.rows.size(); i++) out.push_back(work.placeOf(i));
   for (int k = to + 1; k < slots; k++) {
     const int li = para.lines[static_cast<size_t>(k)];
@@ -638,6 +704,7 @@ json shapeParagraph(Doc& doc, const json& request) {
   const int part = para.partOf(slotOf(reading, page, line));
   const int parts = static_cast<int>(para.parts.size());
   const Para::Part own = partOf(m, para, part);
+  const bool linked = para.linkedAfter(0);  // each of its blocks has a shape of its own
   const Sheet& sheet = reading.sheet(para.lines[static_cast<size_t>(own.from)]);
   const fz_rect box = boxOf(m, para, part);
   const float em = m.lines[static_cast<size_t>(para.lines.front())].em;
@@ -652,12 +719,13 @@ json shapeParagraph(Doc& doc, const json& request) {
   // Nor does one grow into the part beside it.
   float dl = left - own.left, dr = right - own.right, narrowest = 1e9f, most = 1e9f;
   for (int p = 0; p < parts; p++) {
+    if (linked && p != part) continue;
     const Para::Part one = partOf(m, para, p);
     const fz_rect& bounds = reading.sheet(para.lines[static_cast<size_t>(one.from)]).bounds;
     dl = std::max(dl, std::min(0.0f, bounds.x0 + std::max(0.0f, -indent) - one.left));
     dr = std::min(dr, std::max(0.0f, bounds.x1 - one.right));
     narrowest = std::min(narrowest, one.right - one.left);
-    if (p + 1 >= parts) continue;
+    if (p + 1 >= parts || linked) continue;
     const Para::Part other = partOf(m, para, p + 1);
     if (reading.page(para.lines[static_cast<size_t>(one.from)]) != reading.page(para.lines[static_cast<size_t>(other.from)])) continue;
     const float between = other.left - one.right;
@@ -678,7 +746,7 @@ json shapeParagraph(Doc& doc, const json& request) {
   }
   auto wide = [&](int p) {
     const Para::Part one = partOf(m, para, std::min(p, parts - 1));
-    return one.right + dr - one.left - dl;
+    return linked && std::min(p, parts - 1) != part ? one.right - one.left : one.right + dr - one.left - dl;
   };
   const bool wider = std::fabs(dr - dl) > 0.05f;  // or narrower: its words are shared out anew
 
@@ -693,7 +761,9 @@ json shapeParagraph(Doc& doc, const json& request) {
   const float hang = box.y1 - m.lines[static_cast<size_t>(para.lines[lastOfPart])].origin.y;  // the box under the last baseline
   json notes = json::array();
   bool tight = false;
-  const bool tallAsked = given("bottom");
+  // The last of linked blocks is as tall as the text that is left for it.
+  const bool asTall = linked && part + 1 == parts && given("bottom") && !given("left") && !given("right");
+  const bool tallAsked = given("bottom") && !(linked && part + 1 == parts);
   const float foot = tallAsked ? request["bottom"].get<float>() - hang : 0;
   bool changed = std::fabs(dl) > 0.05f || std::fabs(dr) > 0.05f;
   if (tallAsked && part + 1 < parts) {
@@ -718,7 +788,14 @@ json shapeParagraph(Doc& doc, const json& request) {
   };
   auto measure = [&](size_t row) { return wide(partOfRow(row)) - (row == 0 ? indent : 0); };
   work.gone = para.lines;
-  for (int p = 0; p < parts; p++) {
+  if (linked) {
+    work.rooms = room;
+    work.shifts.assign(static_cast<size_t>(parts), 0);
+    work.shifts[static_cast<size_t>(part)] = dl;
+    for (int p = 0; p < parts; p++) work.widths[static_cast<size_t>(p)] = wide(p);
+    work.columns[static_cast<size_t>(part)].first += dl;
+  }
+  for (int p = 0; p < parts && !linked; p++) {
     work.widths[static_cast<size_t>(p)] = wide(p);
     work.moved = dl + partOf(m, para, p).left - para.parts[static_cast<size_t>(p)].left;
     work.columns[static_cast<size_t>(p)].first += work.moved;
@@ -739,7 +816,7 @@ json shapeParagraph(Doc& doc, const json& request) {
     for (size_t r = 0; r < rows.size(); r++) {
       Row row = work.row(tokens, rows[r].first, rows[r].second, measure(r), para.justified && r + 1 < rows.size(),
                          same ? static_cast<int>(r) : -1);
-      row.x = partOf(m, para, 0).left + dl + (r == 0 ? indent : 0);
+      row.x = partOf(m, para, 0).left + (linked ? 0 : dl) + (r == 0 ? indent : 0);
       if (r > 0) row.pitch = std::max(row.over, work.rows.back().under);
       work.rows.push_back(std::move(row));
     }
@@ -773,6 +850,7 @@ json shapeParagraph(Doc& doc, const json& request) {
   if (!changed) {
     json result = {{"changed", false}, {"revision", doc.pageRev(page)}, {"para", described(reading)}};
     if (widest) result["note"] = beside;
+    if (asTall) result["note"] = "The last of the linked blocks is as tall as the text that is left for it.";
     return result;
   }
   work.first = newMark();
@@ -791,6 +869,7 @@ json shapeParagraph(Doc& doc, const json& request) {
     if (reaches(doc, after)) result["touches"] = true;
   });
   if (widest) notes.push_back(beside);
+  if (static_cast<int>(work.rows.size()) > 0 && linked && work.spots.back().on + 1 < parts) notes.push_back(kRoomForAll);
   if (tight) notes.push_back("The lines are as close together as the letters allow.");
   if (sticksOut) notes.push_back("A word is wider than the block and reaches out of it.");
   if (work.strayed) notes.push_back(kStrayed);
@@ -883,6 +962,10 @@ json splitParagraph(Doc& doc, const json& request) {
     const Para::Part& p = para.parts[static_cast<size_t>(para.partOf(std::min(slot, slots - 1)))];
     return p.right - p.left;
   };
+  // Linked blocks hold as many rows as they did, so the line that a row takes
+  // counts, and lines stay only where they are.
+  const bool linked = para.linkedAfter(part);
+  const int firstSlot = linked && !whole ? slotA + 1 : slotB;
   if (!whole) {
     size_t start = 0;
     for (size_t i = 0; i < upTo; i++)
@@ -905,11 +988,11 @@ json splitParagraph(Doc& doc, const json& request) {
   for (size_t r = 0; t < tokens.size(); r++) {
     int old = -1;
     if (t > 0 && tokens[t - 1].oldBreak >= 0) old = tokens[t - 1].oldBreak + 1;
-    if (r > 0 && old > slotB - (atStart ? 1 : 0) && old < slots) {
+    if (r > 0 && old > slotB - (atStart ? 1 : 0) && old < slots && (!linked || old == firstSlot + static_cast<int>(r))) {
       slot = old;
       break;
     }
-    const float measure = wide(slotB + static_cast<int>(r)) - (r == 0 ? indent : 0);
+    const float measure = wide(firstSlot + static_cast<int>(r)) - (r == 0 ? indent : 0);
     const size_t e = fillRow(tokens, t, measure, para.justified, work.natural);
     Row row = work.row(tokens, t, e, measure, para.justified && e < tokens.size());
     row.x = own.left + (r == 0 ? indent : 0);
@@ -1006,12 +1089,13 @@ json joinParagraphs(Doc& doc, const json& request) {
     const float over = startOf(one) + one.x1 - p.right;
     return para.justified ? one.flushRight && std::fabs(over) < 1.0f : over < 1.0f;
   };
+  const bool linked = para.linkedAfter(part);
   size_t t = 0;
   int kept = slots;
   for (size_t r = 0; t < tokens.size(); r++) {
     if (r > 0 && tokens[t - 1].oldBreak >= slot) {
       const int old = tokens[t - 1].oldBreak + 1;
-      bool all = old < slots;
+      bool all = old < slots && (!linked || old == from + static_cast<int>(r));
       for (int k = old; k < slots && all; k++) all = stands(k);
       if (all) {
         kept = old;
@@ -1054,6 +1138,233 @@ json joinParagraphs(Doc& doc, const json& request) {
   });
   if (work.strayed) result["note"] = kStrayed;
   else if (work.onLooks >= 0) result["note"] = onLooksNote(work.onLooks);
+  result["revision"] = doc.pageRev(page);
+  return result;
+}
+
+// ------------------------------------------------------- linked blocks ------
+
+namespace {
+
+constexpr const char* kTooFarOn = "The next block has to stand on this page or on one of the six after it.";
+
+// Gives the lines of a paragraph the marks of one that runs through linked
+// blocks; `before`: how many numbers its first part starts after.
+void nameLines(const Reading& reading, const std::vector<std::pair<float, float>>& columns, const std::vector<float>& widths, Mark look,
+               int from, int to, int before, Changes& changes) {
+  const PageModel& m = *reading.model;
+  const Para& para = reading.get();
+  const int base = para.partOf(from);
+  for (int k = from; k < to; k++) {
+    const int part = para.partOf(k);
+    Mark mark = look;
+    mark.part = before + para.numberOf(part, base);
+    mark.width = widths[static_cast<size_t>(part)];
+    mark.in = columns[static_cast<size_t>(part)].first;
+    mark.column = columns[static_cast<size_t>(part)].second;
+    mark.ends = k + 1 < to ? endsOf(para, static_cast<size_t>(k)) : 0;
+    for (int ri : m.lines[static_cast<size_t>(para.lines[static_cast<size_t>(k)])].runs) {
+      ShowMod& mod = showOf(m, ri, changes);
+      mod.marked = true;
+      mod.mark = mark;
+    }
+  }
+}
+
+std::vector<float> widthsOf(const Reading& reading) {
+  std::vector<float> out;
+  for (int p = 0; p < static_cast<int>(reading.get().parts.size()); p++) {
+    const Para::Part part = partOf(*reading.model, reading.get(), p);
+    out.push_back(part.right - part.left);
+  }
+  return out;
+}
+
+Place placeOf(const Reading& reading, size_t slot) {
+  const int li = reading.get().lines[slot];
+  const fz_point at = reading.model->lines[static_cast<size_t>(li)].origin;
+  return {reading.page(li), fz_make_point(at.x - reading.sheet(li).dx, at.y)};
+}
+
+// Links a block to one that stands somewhere already. No word moves yet: the
+// next change to the text shares it out.
+json linkToBlock(Doc& doc, const Reading& a, int page, const json& to) {
+  int otherPage = 0, otherLine = 0;
+  const Reading b = asked(doc, to, &otherPage, &otherLine);
+  const Para &one = a.get(), &two = b.get();
+  if (const char* why = fixed(*b.model, two)) refuse(why);
+  const Place end = placeOf(a, one.lines.size() - 1), start = placeOf(b, 0);
+  for (int li : one.lines)
+    if (a.page(li) == otherPage && a.number(li) == otherLine) refuse("That is the same text already.");
+  if (two.linkedAfter(0, two.partOf(slotOf(b, otherPage, otherLine)))) refuse("Another block runs on in that one already.");
+  if (start.page < end.page || start.page - end.page > kBlocksNear) refuse(kTooFarOn);
+  const Line& foot = a.model->lines[static_cast<size_t>(one.lines.back())];
+  const Line& head = b.model->lines[static_cast<size_t>(two.lines.front())];
+  if (std::fabs(foot.em - head.em) > 0.12f * std::max(foot.em, head.em))
+    refuse("These two are set in different sizes, so the text of one cannot run on in the other.");
+
+  // A line by itself does not say how wide its block is, nor how far apart
+  // its lines would be; the other block does.
+  std::vector<float> wa = widthsOf(a), wb = widthsOf(b);
+  const auto wide = [](const Reading& r, float own, float other) {
+    const int li = r.get().lines.front();
+    return std::max(own, std::min(other, r.sheet(li).bounds.x1 - startOf(r.model->lines[static_cast<size_t>(li)])));
+  };
+  const float last = wa.back(), first = wb.front();
+  if (alone(one)) wa.back() = wide(a, last, first);
+  if (alone(two)) wb.front() = wide(b, first, last);
+  const int id = newMark();
+  Mark look = markOf(*a.model, one, 0, id);
+  look.linked = true;
+  if (alone(one)) look.justified = two.justified && !alone(two);
+  if (alone(one) && !alone(two)) look.leading = two.leading;
+  if (!(look.leading > 0.5f)) look.leading = 1.2f * foot.em;
+  if (alone(one)) look.indent = 0;
+
+  json result = {{"changed", true}};
+  operation(doc, "Link blocks", [&] {
+    Changes changes;
+    nameLines(a, columnsOf(doc, a), wa, look, 0, static_cast<int>(one.lines.size()), 0, changes);
+    const int number = one.numberOf(static_cast<int>(one.parts.size()) - 1);
+    nameLines(b, columnsOf(doc, b), wb, look, 0, static_cast<int>(two.lines.size()), (number / kBlockParts + 1) * kBlockParts, changes);
+    std::vector<Kept> others = keptAround(doc, changes, &a, nullptr);
+    others.erase(std::remove_if(others.begin(), others.end(),
+                                [&](const Kept& kept) {
+                                  const Place& at = kept.lines.front().at;
+                                  return at.page == start.page && std::fabs(at.origin.x - start.origin.x) < 0.01f &&
+                                         std::fabs(at.origin.y - start.origin.y) < 0.01f;
+                                }),
+                 others.end());
+    const Place top = placeOf(a, 0);
+    writeChanges(doc, changes);
+    keep(doc, others);
+    result["para"] = described(made(doc, top, one.text + two.text));
+  });
+  result["revision"] = doc.pageRev(page);
+  return result;
+}
+
+// Opens a new block at a place that is still empty: the last lines of the
+// block go there, as many as the person drew it high.
+json linkToPlace(Doc& doc, const Reading& a, int page, const json& to) {
+  const int on = pageOf(doc, to);
+  checkRevision(doc, on, to);
+  Reading reading = a;
+  reading.model = std::make_shared<PageModel>(*a.model);
+  const PageModel& m = *reading.model;
+  const int slots = static_cast<int>(a.get().lines.size());
+  const Para::Part own = partOf(m, a.get(), static_cast<int>(a.get().parts.size()) - 1);
+  const Place end = placeOf(a, static_cast<size_t>(slots) - 1);
+  if (on < end.page || on - end.page > kBlocksNear) refuse(kTooFarOn);
+  const int here = slots - own.from;
+  if (here < 2) refuse("This block has a single line, so none is left for another one. Make it narrower first, or link it to a block with text.");
+  const fz_rect bounds = modelOf(doc, on)->bounds;
+  const float em = m.lines[static_cast<size_t>(a.get().lines.back())].em, leading = a.get().leading;
+  const float x = to.value("x", 0.0f), y = to.value("y", 0.0f), high = to.value("height", 0.0f);
+  float width = to.value("width", 0.0f);
+  if (width < 1) width = own.right - own.left;
+  width = std::max(4.0f * em, std::min(width, bounds.x1 - x));
+  if (x < bounds.x0 || x + width > bounds.x1 + 0.5f) throw Error("no-room", "There is no room for a block there.");
+  const int n = std::max(1, std::min(here - 1, high > 0 ? static_cast<int>(std::lround(high / leading)) : here / 2));
+
+  Para& para = reading.model->paras[static_cast<size_t>(reading.para)];
+  Para::Part part;
+  part.from = slots;
+  part.left = own.left;
+  part.right = own.left + width;
+  part.linked = true;
+  para.parts.push_back(part);
+  Work work(doc, reading);
+  const int from = slots - n;
+  size_t start = 0;
+  for (size_t i = 0; i < work.read.all.size(); i++)
+    if (work.read.all[i].brk && work.read.all[i].home < from) start = i + 1;
+  const std::vector<Token> tokens = tokensOf(work.read.all, static_cast<int>(start), work.natural);
+  const auto rows = broken(tokens, 0, [&](size_t) { return width; }, para.justified, work.natural);
+  for (size_t r = 0; r < rows.size(); r++) {
+    Row row = work.row(tokens, rows[r].first, rows[r].second, width, para.justified && r + 1 < rows.size());
+    row.x = para.parts[para.parts.size() - 2].left;
+    row.pitch = leading + (r > 0 ? std::max(row.over, work.rows.back().under) : 0);
+    work.rows.push_back(std::move(row));
+  }
+  for (int k = from; k < slots; k++) work.gone.push_back(para.lines[static_cast<size_t>(k)]);
+  const Line& top = m.lines[static_cast<size_t>(work.gone.front())];
+  work.opens = Place{on, fz_make_point(x, y + top.origin.y - fz_rect_from_quad(top.quad).y0)};
+  work.rooms.assign(para.parts.size(), 0);
+  work.first = newMark();
+  work.look = markOf(m, para, 0, work.first);
+  json result = {{"changed", true}};
+  operation(doc, "Open a linked block", [&] {
+    auto flow = work.settle();
+    if (work.spots.back().y + 0.3f * em > bounds.y1) throw Error("no-room", "The text would run off the page there.");
+    work.write("Open a linked block", std::move(flow));
+    const Reading after = made(doc, from > 0 ? work.placeOfLine(para.lines.front()) : work.placeOf(0), para.text);
+    if (!after.get().linkedAfter(0)) refuse("This cannot be done cleanly here, so the page stays as it was.");
+    result["para"] = described(after);
+    if (reaches(doc, after)) result["touches"] = true;
+  });
+  std::string note = work.strayed ? kStrayed : "";
+  if (const std::string joined = joinedNote(tokens, rows); !joined.empty()) note += (note.empty() ? "" : " ") + joined;
+  if (!note.empty()) result["note"] = note;
+  result["revision"] = doc.pageRev(page);
+  return result;
+}
+
+}  // namespace
+
+// {page, line, revision, to: {page, line, revision} | {page, revision, x, y,
+// width?, height?}}: the text of the block runs on in another one from now
+// on, or in a new one at an empty place.
+json chainBlocks(Doc& doc, const json& request) {
+  int page = 0, line = 0;
+  const Reading reading = asked(doc, request, &page, &line);
+  const Para& para = reading.get();
+  if (const char* why = fixed(*reading.model, para)) refuse(why);
+  if (!request.contains("to") || !request["to"].is_object()) throw Error("bad-request", "to is needed.");
+  if (para.linkedAfter(para.partOf(slotOf(reading, page, line))))
+    refuse("This block runs on in another one already. Part the two first.");
+  const json& to = request["to"];
+  return to.contains("line") ? linkToBlock(doc, reading, page, to) : linkToPlace(doc, reading, page, to);
+}
+
+// {page, line, revision, from: "next" | "previous"}: the block a line is in
+// and the one after it (or before it) are two texts again. No word moves.
+json unchainBlocks(Doc& doc, const json& request) {
+  int page = 0, line = 0;
+  const Reading reading = asked(doc, request, &page, &line);
+  const Para& para = reading.get();
+  const int parts = static_cast<int>(para.parts.size());
+  const bool next = request.value("from", "next") != "previous";
+  int cut = para.partOf(slotOf(reading, page, line));
+  if (next) cut++;
+  while (cut > 0 && cut < parts && !para.parts[static_cast<size_t>(cut)].linked) cut += next ? 1 : -1;
+  if (cut <= 0 || cut >= parts) throw Error("no-item", "This block is not linked to another one there.");
+  const int slot = para.parts[static_cast<size_t>(cut)].from, slots = static_cast<int>(para.lines.size());
+  const std::vector<float> widths = widthsOf(reading);
+  Mark one = markOf(*reading.model, para, 0, newMark()), two = one;
+  do two.id = newMark();
+  while (two.id == one.id);
+  one.linked = para.linkedAfter(0, cut - 1);
+  two.linked = para.linkedAfter(cut);
+  two.indent = 0;
+  json result = {{"changed", true}};
+  operation(doc, "Part linked blocks", [&] {
+    Changes changes;
+    const auto columns = columnsOf(doc, reading);
+    nameLines(reading, columns, widths, one, 0, slot, 0, changes);
+    nameLines(reading, columns, widths, two, slot, slots, 0, changes);
+    const std::vector<Kept> others = keptAround(doc, changes, &reading, nullptr);
+    const Place first = placeOf(reading, 0), second = placeOf(reading, static_cast<size_t>(slot));
+    writeChanges(doc, changes);
+    keep(doc, others);
+    auto at = [&](const Place& place) {
+      const int li = lineAt(*modelOf(doc, place.page), place.origin);
+      if (li < 0) refuse("This cannot be done cleanly here, so the page stays as it was.");
+      return described(readingOf(doc, place.page, li));
+    };
+    result["para"] = at(next ? first : second);
+    result["other"] = at(next ? second : first);
+  });
   result["revision"] = doc.pageRev(page);
   return result;
 }

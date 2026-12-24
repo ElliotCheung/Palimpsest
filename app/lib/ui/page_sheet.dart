@@ -399,6 +399,17 @@ class _PageSheetState extends State<PageSheet> {
     _ => null,
   };
 
+  /// The paragraph in hand, or the one whose block waits to run on in
+  /// another, when it runs through several.
+  PagePara? get _linkedInHand {
+    if (session.tool != Tool.edit) return null;
+    return switch (session.placing) {
+      PlacingBlock(:final from) => from.para,
+      null => _inHand,
+      _ => null,
+    };
+  }
+
   /// The block on this page that can be given another width and height: the
   /// part of the paragraph in hand that was clicked, or that the caret is in.
   (PagePara, int)? get _block {
@@ -728,7 +739,7 @@ class _PageSheetState extends State<PageSheet> {
   /// the words there, or the one whose frame or grip is there.
   PickedBlock? _blockNear(Offset local) {
     if (session.tool != Tool.edit ||
-        session.placing != null ||
+        (session.placing != null && session.placing is! PlacingBlock) ||
         !session.info.mayChange) {
       return null;
     }
@@ -905,6 +916,23 @@ class _PageSheetState extends State<PageSheet> {
         ? null
         : PickedDrawing(page, drawing);
     final link = _linkAt(x, y);
+    // A block of text: only its running on is asked for from here.
+    final block = link == null && picked == null ? _blockNear(local) : null;
+    if (block != null) {
+      final para = await session
+          .paragraph(page, block.at.line)
+          .then<PagePara?>((p) => p, onError: (_) => null);
+      if (!mounted || para == null || para.fixed != null) return;
+      final whole = PickedBlock(page, block.lines, block.at, para: para);
+      await _menu.showFlyout<void>(
+        position: global,
+        placementMode: FlyoutPlacementMode.bottomLeft,
+        builder: (context) => MenuFlyout(
+          items: runOnItems(this.context, session, whole, pick: true),
+        ),
+      );
+      return;
+    }
     if (picked == null && link == null) return;
     final change =
         link != null &&
@@ -984,6 +1012,16 @@ class _PageSheetState extends State<PageSheet> {
     final placing = session.placing;
     if (placing is PlacingText) {
       await attempt(context, () => session.putText(page, x, y));
+      return;
+    }
+    if (placing is PlacingBlock) {
+      final near = _blockNear(local);
+      await attempt(
+        context,
+        () => near == null
+            ? session.runOnIn(placing, page, x: x, y: y)
+            : session.runOnIn(placing, page, line: near.lines.first),
+      );
       return;
     }
     if (placing is PlacingAim) {
@@ -1275,7 +1313,8 @@ class _PageSheetState extends State<PageSheet> {
     _moving = false;
     if (session.placing != null) {
       // New text takes the width that is drawn out for it.
-      _drawingWidth = session.placing is PlacingText;
+      _drawingWidth =
+          session.placing is PlacingText || session.placing is PlacingBlock;
       setState(() {});
       return;
     }
@@ -1475,6 +1514,21 @@ class _PageSheetState extends State<PageSheet> {
       final (ax, ay) = _points(from);
       final (bx, by) = _points(to);
       final width = (bx - ax).abs();
+      if (session.placing case final PlacingBlock placing) {
+        if (width < 24) return _tap(to);
+        await attempt(
+          context,
+          () => session.runOnIn(
+            placing,
+            page,
+            x: math.min(ax, bx),
+            y: math.min(ay, by),
+            width: width,
+            height: (by - ay).abs(),
+          ),
+        );
+        return;
+      }
       await attempt(
         context,
         () => session.putText(
@@ -1622,6 +1676,8 @@ class _PageSheetState extends State<PageSheet> {
       grips = [for (final g in _gripsOf(para, part)) g.on(around)];
     }
     final outlines = [
+      if (session.placing case PlacingBlock(:final from) when from.page == page)
+        _frameOf(from.box),
       if (_inHand case final para? when !_moving)
         for (final (k, p) in para.parts.indexed)
           if (p.page == page && !(frame != null && k == block?.$2))
@@ -1631,6 +1687,24 @@ class _PageSheetState extends State<PageSheet> {
       // One frame round what is moved, not a box for each line.
       frame = _frameOf(_boxOf(picked)).shift(drag * widget.zoom);
       grips = const [];
+    }
+    // From the foot of each linked block to the head of the one its text runs
+    // on in; the last bit of the way where that one is on another page.
+    final runs = <(Offset, Offset)>[];
+    if (_linkedInHand case final para? when !_moving && drag == Offset.zero) {
+      for (final (k, p) in para.parts.indexed) {
+        if (!p.linked) continue;
+        final before = para.parts[k - 1];
+        final foot = _frameOf(before.box).bottomRight,
+            head = _frameOf(p.box).topLeft;
+        if (before.page == page && p.page == page) {
+          runs.add((foot, head));
+        } else if (before.page == page) {
+          runs.add((foot, foot + const Offset(22, 12)));
+        } else if (p.page == page) {
+          runs.add((head - const Offset(22, 12), head));
+        }
+      }
     }
     // The block under the pointer, and the grip to take hold of a block by.
     Rect? around;
@@ -1775,6 +1849,7 @@ class _PageSheetState extends State<PageSheet> {
                       frame: frame,
                       grips: grips,
                       outlines: outlines,
+                      runs: runs,
                       around: around,
                       handles: handles,
                       guides: guides,
@@ -1824,6 +1899,61 @@ class _PageSheetState extends State<PageSheet> {
   }
 }
 
+/// What can be done about the block that the text of [block] runs on in.
+/// [pick]: it is not the one in hand yet.
+List<MenuFlyoutItem> runOnItems(
+  BuildContext context,
+  DocSession session,
+  PickedBlock block, {
+  bool pick = false,
+}) {
+  final para = block.para;
+  final after = (para?.blockAfter(block.part) ?? -1) >= 0,
+      before = (para?.blockBefore(block.part) ?? -1) >= 0;
+  void run(Future<void> Function() act) {
+    if (pick) session.pick(block);
+    unawaited(attempt(context, act));
+  }
+
+  return [
+    if (!after)
+      MenuFlyoutItem(
+        key: const ValueKey('run-on'),
+        leading: const Icon(AppIcons.run_on, size: 16),
+        text: const Text('Continue in another block…'),
+        onPressed: () => session.placing = PlacingBlock(block),
+      ),
+    if (after) ...[
+      MenuFlyoutItem(
+        key: const ValueKey('run-on-show'),
+        leading: const Icon(AppIcons.run_on, size: 16),
+        text: const Text('Go to the block it continues in'),
+        onPressed: () => run(() => session.pickLinked(next: true)),
+      ),
+      MenuFlyoutItem(
+        key: const ValueKey('run-on-part'),
+        leading: const Icon(AppIcons.link_off, size: 16),
+        text: const Text('Stop continuing there'),
+        onPressed: () => run(() => session.partPicked(next: true)),
+      ),
+    ],
+    if (before) ...[
+      MenuFlyoutItem(
+        key: const ValueKey('run-from-show'),
+        leading: const Icon(AppIcons.back, size: 16),
+        text: const Text('Go to the block it comes from'),
+        onPressed: () => run(() => session.pickLinked(next: false)),
+      ),
+      MenuFlyoutItem(
+        key: const ValueKey('run-from-part'),
+        leading: const Icon(AppIcons.link_off, size: 16),
+        text: const Text('Part it from the block before'),
+        onPressed: () => run(() => session.partPicked(next: false)),
+      ),
+    ],
+  ];
+}
+
 /// What is drawn over a page. Everything is given in points and scaled by
 /// [zoom].
 class _Marks extends CustomPainter {
@@ -1844,6 +1974,10 @@ class _Marks extends CustomPainter {
   /// else there is of the paragraph: in this sheet's own pixels.
   final Rect? frame;
   final List<Rect> grips, outlines;
+
+  /// The way the text takes from one linked block to the next, in this
+  /// sheet's own pixels.
+  final List<(Offset, Offset)> runs;
 
   /// The frame round the block the pointer is over, and the grips blocks are
   /// taken hold of by.
@@ -1886,6 +2020,7 @@ class _Marks extends CustomPainter {
     required this.frame,
     required this.grips,
     required this.outlines,
+    required this.runs,
     required this.around,
     required this.handles,
     required this.guides,
@@ -2047,6 +2182,25 @@ class _Marks extends CustomPainter {
         line
           ..color = accent.withValues(alpha: .35)
           ..strokeWidth = 1,
+      );
+    }
+    for (final (from, to) in runs) {
+      canvas.drawLine(
+        from,
+        to,
+        line
+          ..color = accent.withValues(alpha: .6)
+          ..strokeWidth = 1.2,
+      );
+      canvas.drawCircle(from, 3, fill..color = accent);
+      // The head of an arrow, its point where the text goes on.
+      final way = to - from;
+      if (way.distance < 1) continue;
+      final along = way / way.distance * 8,
+          side = Offset(-along.dy, along.dx) / 2;
+      canvas.drawPath(
+        Path()..addPolygon([to, to - along + side, to - along - side], true),
+        fill..color = accent,
       );
     }
     if (around case final r?) {

@@ -620,6 +620,7 @@ class Bodies {
     const Line& foot = ba.m->lines[static_cast<size_t>(la)];
     const Line& head = bb.m->lines[static_cast<size_t>(lb)];
     if (foot.para < 0 || head.para < 0) return false;
+    if (foot.mark.id == head.mark.id && otherBlock(foot.mark, head.mark)) return false;  // that is no matter of columns
     if (ba.page == bb.page) return foot.para == head.para;
     if (foot.mark.id != 0 || head.mark.id != 0) return foot.mark.id == head.mark.id;
     Para from = ba.m->paras[static_cast<size_t>(foot.para)];
@@ -642,8 +643,9 @@ class Bodies {
   // by its own mark, whatever the two look like.
   static bool marked(const Body& ba, const Body::Column& a, const Body& bb, const Body::Column& b) {
     if (a.rows.empty() || b.rows.empty()) return false;
-    const int id = ba.m->lines[static_cast<size_t>(a.rows.back().main)].mark.id;
-    return id != 0 && id == bb.m->lines[static_cast<size_t>(b.rows.front().main)].mark.id;
+    const Mark& foot = ba.m->lines[static_cast<size_t>(a.rows.back().main)].mark;
+    const Mark& head = bb.m->lines[static_cast<size_t>(b.rows.front().main)].mark;
+    return foot.id != 0 && foot.id == head.id && !otherBlock(foot, head);
   }
 
   // The column after one: on the same page, or the first of the next.
@@ -1099,7 +1101,7 @@ class Bodies {
   bool goesFurther(int page, const Mark& mark) {
     for (int on = page; on <= page + 1 && on < count_; on++)
       for (const Line& line : modelOf(doc_, on)->lines)
-        if (line.mark.id == mark.id && line.mark.part > mark.part) return true;
+        if (line.mark.id == mark.id && line.mark.part > mark.part && !otherBlock(mark, line.mark)) return true;
     return false;
   }
 
@@ -1114,7 +1116,7 @@ class Bodies {
       for (size_t i = c.rows.size(); i-- > 0;) {
         if (!c.rows[i].prose) continue;
         const Line& foot = other->lines[static_cast<size_t>(c.rows[i].main)];
-        if (foot.mark.id != 0 && foot.mark.id == head.mark.id) return true;
+        if (foot.mark.id != 0 && foot.mark.id == head.mark.id) return !otherBlock(foot.mark, head.mark);
         const Para& from = other->paras[static_cast<size_t>(foot.para)];
         Para to = m.paras[static_cast<size_t>(head.para)];
         if (to.lone) to.edge = c.right - c.left + to.inner;
@@ -1394,6 +1396,36 @@ std::deque<PagePart> partsOf(Doc& doc, Bodies& bodies, int page, int line) {
   const int index = own->lines.at(static_cast<size_t>(line)).para;
   std::deque<PagePart> parts{{own, page, index}};
   if (!own->paras[static_cast<size_t>(index)].wraps) return parts;
+  if (own->paras[static_cast<size_t>(index)].mark.linked) {
+    // Its marks say where it goes on, and nothing else does: each page holds
+    // the parts that come next.
+    auto markOf = [](const PagePart& one, bool foot) {
+      const Para& para = one.m->paras[static_cast<size_t>(one.para)];
+      return one.m->lines[static_cast<size_t>(foot ? para.lines.back() : para.lines.front())].mark;
+    };
+    auto beside = [&](const PagePart& one, int by, PagePart* other) {
+      const Mark mark = markOf(one, by > 0);
+      if (by < 0 && mark.part == 0) return false;
+      for (int on = one.page + by; on >= 0 && on < bodies.count() && std::abs(on - one.page) <= kBlocksNear; on += by) {
+        const auto m = modelOf(doc, on);
+        for (size_t p = 0; p < m->paras.size(); p++) {
+          const PagePart found{m, on, static_cast<int>(p)};
+          const Mark there = markOf(found, by < 0);
+          // (A line of it that was since taken elsewhere is one like any other.)
+          if (there.id != mark.id || !there.linked || m->paras[p].mark.id != mark.id) continue;
+          const int from = std::min(there.part, mark.part), to = std::max(there.part, mark.part);
+          if ((there.part - mark.part) * by <= 0 || (to != from + 1 && to != (from / kBlockParts + 1) * kBlockParts)) continue;
+          *other = found;
+          return true;
+        }
+      }
+      return false;
+    };
+    PagePart other;
+    while (parts.size() < kMost && beside(parts.front(), -1, &other)) parts.push_front(other);
+    while (parts.size() < kMost && beside(parts.back(), 1, &other)) parts.push_back(other);
+    return parts;
+  }
   // Nothing of the text after it, or before it, on its page: else there is
   // no need to look at others.
   auto last = [&](int page, int para, bool foot) {
@@ -1612,7 +1644,7 @@ Reading readingOfTwo(Doc& doc, int page, int line, int otherPage, int otherLine,
                      std::fabs(last.right - last.left - next.right + next.left) < 0.5f * foot.em;
   for (size_t p = under ? 1 : 0; p < rest.parts.size(); p++) {
     Para::Part part = rest.parts[p];
-    if (!alike) {
+    if (!alike && !part.linked && !(p > 0 && rest.linkedAfter(0, static_cast<int>(p)))) {
       part.left = last.left + across(rest.lines[static_cast<size_t>(part.from)]);
       part.right = part.left + last.right - last.left;
     }
@@ -1640,6 +1672,8 @@ bool neighbourOf(Doc& doc, int page, int line, bool after, int* otherPage, int* 
   auto of = [&](const PageModel& there, int on, int index) {
     const int number = there.lines[static_cast<size_t>(index)].para;
     if (number < 0) return false;
+    // Another of the blocks it runs through itself.
+    if (std::any_of(parts.begin(), parts.end(), [&](const PagePart& own) { return own.page == on && own.para == number; })) return false;
     const Para& other = there.paras[static_cast<size_t>(number)];
     *otherPage = on;
     *otherLine = after ? other.lines.front() : other.lines.back();
@@ -1714,7 +1748,8 @@ Mark markOf(const PageModel& m, const Para& para, int part, int id) {
   const Para::Part& p = para.parts[static_cast<size_t>(part)];
   Mark mark;
   mark.id = id;
-  mark.part = part;
+  mark.part = para.numberOf(part);
+  mark.linked = para.linkedAfter(0);
   mark.width = p.right - p.left;
   mark.indent = startOf(m.lines[static_cast<size_t>(para.lines.front())]) - para.parts.front().left;
   mark.leading = para.leading;
@@ -1730,6 +1765,10 @@ std::vector<std::pair<float, float>> columnsIn(Bodies& bodies, const Reading& re
   const Para& para = reading.get();
   std::vector<std::pair<float, float>> out;
   for (const Para::Part& part : para.parts) {
+    if (static_cast<size_t>(part.from) >= para.lines.size()) {  // nothing stands there yet
+      out.push_back({0.0f, 0.0f});
+      continue;
+    }
     const int li = para.lines[static_cast<size_t>(part.from)];
     const Body& body = bodies.at(reading.page(li));
     const int c = body.where.empty() ? -1 : body.where[static_cast<size_t>(reading.number(li))].first;
@@ -2992,7 +3031,7 @@ struct Flow::State {
     const auto given = named.find({s.page, line});
     if (given != named.end()) return given->second;
     Mark mark = s.body->m->lines[static_cast<size_t>(line)].mark;
-    mark.part = partIn(mark, to);
+    mark.part = mark.linked ? mark.part + to - cell.from : partIn(mark, to);
     return mark;
   }
 
@@ -3264,7 +3303,7 @@ void Flow::writeRow(size_t i, Loose loose, float x, Changes& changes, Names& nam
   State& state = *state_;
   const Row& row = state.fresh.at(i);
   const State::Stand& s = state.stands.at(static_cast<size_t>(row.on));
-  if (!named) loose.mark.part = state.partIn(loose.mark, row.on), loose.mark.ends = 0;
+  if (!named) loose.mark.part = loose.mark.linked ? loose.mark.part + row.on : state.partIn(loose.mark, row.on), loose.mark.ends = 0;
   writeLoose(*s.body->m, state.hostOf(s, true), loose, fz_make_point(x + row.dx, row.y), true, changes, names);
 }
 

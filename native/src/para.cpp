@@ -251,14 +251,31 @@ void setPens(const PageModel& m, const Layout& L, Changes& changes) {
   }
 }
 
-void shiftBelow(const PageModel& m, const Para& para, float by, std::pair<float, float> column, Changes& changes) {
+bool besideOwn(const Reading& reading, int slot) {
+  const Para& para = reading.get();
+  const PageModel& m = *reading.model;
+  const int own = para.partOf(slot);
+  const Line& line = m.lines[static_cast<size_t>(para.lines[static_cast<size_t>(slot)])];
+  for (int p = 0; p < own; p++) {
+    if (!para.linkedAfter(p, own)) continue;
+    const Line& first = m.lines[static_cast<size_t>(para.lines[static_cast<size_t>(para.parts[static_cast<size_t>(p)].from)])];
+    const Line& last = m.lines[static_cast<size_t>(para.lines[static_cast<size_t>(para.parts[static_cast<size_t>(p) + 1].from) - 1])];
+    if (first.sheet != line.sheet) continue;
+    const Para::Part& there = para.parts[static_cast<size_t>(p)];
+    const Para::Part& here = para.parts[static_cast<size_t>(own)];
+    if (there.right > here.left && (there.left >= here.right || last.origin.y > line.origin.y - line.em)) return true;
+  }
+  return false;
+}
+
+void shiftBelow(const PageModel& m, const Para& para, float by, std::pair<float, float> column, Changes& changes, bool apart) {
   const Line& last = m.lines[para.lines.back()];
   if (std::fabs(last.dir.y) > 0.02f || last.dir.x <= 0 || last.up.y >= 0) return;  // upright pages only
   const int sheet = last.sheet;
   const fz_rect& bounds = m.sheets[static_cast<size_t>(sheet)].bounds;
   const fz_rect lastBox = fz_rect_from_quad(last.quad);
   const float baseline = last.origin.y;
-  const std::set<int> own(para.lines.begin(), para.lines.end());
+  const std::set<int> own(para.lines.begin() + (apart ? para.lastPart() : 0), para.lines.end());
   // A page's number, alone on the lowest line of the page, stays where it
   // is, whatever its size: it is no part of the text above it.
   auto folio = [&](size_t index) {
@@ -1297,6 +1314,7 @@ json setParagraph(Doc& doc, const json& request, const Restyle* restyle) {
   std::optional<Error> stuck;  // why the text after it could not move on, which says more than that its page is full
   bool strayed = false;        // a sign that may call for a note went to another page (see kStrayed)
   int onLooks = -1;            // a page that lines went to by its look alone (Flow::onLooks)
+  bool vacated = false;        // the last of its linked blocks holds no text any more
   std::string joined;          // a word lost a hyphen that was only guessed to be a line break's (joinedNote)
   // The paragraph as it is to be read, whatever the page looks like now.
   // `columns`: of its parts, as they were (columnsOf).
@@ -1816,6 +1834,10 @@ json setParagraph(Doc& doc, const json& request, const Restyle* restyle) {
               if (p.home < 0) continue;
               const auto home = std::find(para.lines.begin(), para.lines.end(), p.home) - para.lines.begin();
               if (para.partOf(static_cast<int>(home)) == part) continue;
+              // On its page it may go to another of its linked blocks.
+              if (home < slots && para.linkedAfter(std::min(part, para.partOf(static_cast<int>(home))), std::max(part, para.partOf(static_cast<int>(home)))) &&
+                  reading.page(para.lines[std::min(plan.slot, slots - 1)]) == reading.page(p.home))
+                continue;
               const Flow::Call call = callOf(p);
               carried = carried || call == Flow::Call::Known;
               strayed = strayed || call == Flow::Call::Unclear;
@@ -1899,6 +1921,11 @@ json setParagraph(Doc& doc, const json& request, const Restyle* restyle) {
         int at, len, ends;
       };
       std::vector<Fresh> fresh;
+      struct Set {
+        int line = 0, row = -1;  // set anew: which row that is; -1: it stays as it was
+        size_t out = 0;
+      };
+      std::vector<Set> sets;
       Flow::Signs signs;
       int used = k0 - 1;  // the last of its lines that still holds text
       for (const Plan& plan : plans) {
@@ -1945,10 +1972,12 @@ json setParagraph(Doc& doc, const json& request, const Restyle* restyle) {
           }
           space(row, plan, line.flushRight);
           anew.row(row, placeOf(li, line.origin), line.dir, line.up);
+          sets.push_back({li, static_cast<int>(anew.rows.size()) - 1, out.size()});
           signs.lines[{reading.page(li), reading.number(li)}] = namesOf(reading, row);
           setLine(m, li, row, layout, changes);
         } else {
           anew.line(li);
+          sets.push_back({li, -1, out.size()});
         }
         out.push_back({placeOf(li, starts), plan.at, plan.len, widthAt(plan.slot), plan.ends});
       }
@@ -1962,7 +1991,9 @@ json setParagraph(Doc& doc, const json& request, const Restyle* restyle) {
       // text runs on, else on this page alone.
       const std::vector<std::pair<float, float>> columns = columnsOf(doc, reading);
       std::unique_ptr<Flow> flow;
-      if ((grew > 0 || used + 1 < slots) && used >= 0) {
+      // A linked block that is empty now is gone, and the text around it stays.
+      const bool emptied = used >= 0 && para.linkedAfter(para.partOf(used));
+      if ((grew > 0 || used + 1 < slots) && used >= 0 && !emptied && !besideOwn(reading, used)) {
         const int li = para.lines[used];
         const size_t part = static_cast<size_t>(para.partOf(used));
         const int lastThere = part + 1 < para.parts.size() ? para.parts[part + 1].from - 1 : slots - 1;
@@ -2027,11 +2058,37 @@ json setParagraph(Doc& doc, const json& request, const Restyle* restyle) {
         flow->write(changes, names);
       } else {
         const int gone = std::max(0, slots - std::max(used + 1, para.lastPart()));
-        if (grew != gone) {
+        if (emptied) vacated = true;
+        if (grew != gone && !emptied) {
           const float left = para.parts.back().left - columns.back().first;
-          shiftBelow(m, para, static_cast<float>(grew - gone) * para.leading, {left, left + columns.back().second}, changes);
+          shiftBelow(m, para, static_cast<float>(grew - gone) * para.leading, {left, left + columns.back().second}, changes, para.linkedAfter(0));
         }
       }
+      // What stands before its last block may have made room for that one.
+      auto pushed = [&](int li, Place* place) {
+        const fz_point was = placeOf(li, m.lines[static_cast<size_t>(li)].origin).origin;
+        Place now{reading.page(li), was};
+        if (!flow || !flow->placeOf(reading.page(li), reading.number(li), &now)) {
+          const auto mods = changes.find(now.page);
+          if (mods == changes.end()) return;
+          const auto mod = mods->second.shows.find(m.runs[static_cast<size_t>(m.lines[static_cast<size_t>(li)].runs.front())].op);
+          if (mod == mods->second.shows.end() || !mod->second.move) return;
+          const fz_point by = fz_transform_vector(mod->second.delta, modelOf(doc, now.page)->pageCtm);
+          now.origin = fz_make_point(was.x + by.x, was.y + by.y);
+        }
+        place->page = now.page;
+        place->origin.x += now.origin.x - was.x;
+        place->origin.y += now.origin.y - was.y;
+      };
+      if (para.linkedAfter(0))
+        for (const Set& one : sets) {
+          pushed(one.line, &out[one.out].place);
+          if (one.row < 0) continue;
+          Anew::Row& row = anew.rows[static_cast<size_t>(one.row)];
+          Place place{row.page, row.origin};
+          pushed(one.line, &place);
+          row.page = place.page, row.origin = place.origin;
+        }
       flowed = flow != nullptr;
       if (!setRules(doc, anew, changes, names)) throw NoWrap{};
       // Also clears the runs of a line nothing is left of.
@@ -2044,7 +2101,9 @@ json setParagraph(Doc& doc, const json& request, const Restyle* restyle) {
       std::vector<Out> all;
       auto stays = [&](int k, int by) {
         const int li = para.lines[k];
-        all.push_back({placeOf(li, m.lines[li].origin), para.at[k] + by, para.len[k], widthAt(k), endsOf(para, static_cast<size_t>(k))});
+        Place place = placeOf(li, m.lines[li].origin);
+        if (para.linkedAfter(0)) pushed(li, &place);
+        all.push_back({place, para.at[k] + by, para.len[k], widthAt(k), endsOf(para, static_cast<size_t>(k))});
       };
       for (int k = 0; k < k0; k++) stays(k, 0);
       for (const Out& line : out) all.push_back(line);
@@ -2085,6 +2144,7 @@ json setParagraph(Doc& doc, const json& request, const Restyle* restyle) {
     result["para"] = {{"lines", lines}, {"pages", pages}, {"text", utf8(want)}, {"at", at}, {"len", length}, {"wraps", para.wraps}};
   {
     std::string note = strayed ? kStrayed : "";
+    if (vacated) note += (note.empty() ? "" : " ") + std::string(kRoomForAll);
     if (onLooks >= 0) note += (note.empty() ? "" : " ") + onLooksNote(onLooks);
     if (!joined.empty()) note += (note.empty() ? "" : " ") + joined;
     if (!note.empty()) result["note"] = note;

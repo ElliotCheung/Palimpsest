@@ -230,6 +230,13 @@ class PlacingAim extends Placing {
   const PlacingAim(this.put);
 }
 
+/// The block that the text of [from] is to run on in: the next click says
+/// which one, or where a new one goes.
+class PlacingBlock extends Placing {
+  final PickedBlock from;
+  const PlacingBlock(this.from);
+}
+
 /// New text being typed where there was none: where it starts and how it
 /// is set.
 class NewText {
@@ -1925,6 +1932,85 @@ class DocSession extends ChangeNotifier {
         return _pickPart(r.para, r.para.partAt(slot), note: _said(r));
       },
     );
+  }
+
+  /// Lets the text of the block that waits for it ([PlacingBlock]) run on in
+  /// another one: that of [line] on [page], or a new one with its corner at
+  /// ([x], [y]), which takes the last lines along. Picks the other one.
+  Future<void> runOnIn(
+    PlacingBlock placing,
+    int page, {
+    PageLine? line,
+    double x = 0,
+    double y = 0,
+    double? width,
+    double? height,
+  }) async {
+    final from = placing.from;
+    this.placing = null;
+    await _step(
+      StepNote('Let a text run on in another block', page: from.page),
+      () async => ParaChange.fromJson(
+        await _ask('chain', {
+          'page': from.page,
+          'line': from.at.line,
+          'to': {
+            'page': page,
+            'revision': ?_models[page]?.revision,
+            if (line != null)
+              'line': line.line
+            else ...{
+              'x': x,
+              'y': y,
+              'width': ?width,
+              'height': ?height,
+            },
+          },
+        }),
+      ),
+      repick: (r, _) => _pickPart(
+        r.para,
+        // The one it runs on in now is the last that starts by itself.
+        line == null
+            ? r.para.parts.length - 1
+            : math.max(0, r.para.blockAfter(from.part)),
+        note: _said(r),
+      ),
+    );
+  }
+
+  /// Makes two texts again of the picked block and the one that its text
+  /// runs on in ([next]), or the one it comes from. No word moves.
+  Future<void> partPicked({required bool next}) async {
+    final picked = _picked;
+    if (picked is! PickedBlock) return;
+    await _step(
+      StepNote('Parted two linked blocks', page: picked.page),
+      () async => ParaChange.fromJson(
+        await _ask('unchain', {
+          'page': picked.page,
+          'line': picked.at.line,
+          'from': next ? 'next' : 'previous',
+        }),
+      ),
+      repick: (r, _) =>
+          _pickPart(r.para, next ? r.para.parts.length - 1 : 0, note: _said(r)),
+    );
+  }
+
+  /// Picks the block the text of the picked one runs on in, or comes from,
+  /// and goes to it.
+  Future<void> pickLinked({required bool next}) async {
+    final picked = _picked;
+    if (picked is! PickedBlock || picked.para == null) return;
+    final para = picked.para!;
+    final part = next
+        ? para.blockAfter(picked.part)
+        : para.blockBefore(picked.part);
+    final block = await _serial(() => _pickPart(para, part));
+    if (block == null || _disposed) return;
+    pick(block);
+    goTo(block.page, y: block.box.top);
   }
 
   /// Selects the text between two points of [page] (in points), by

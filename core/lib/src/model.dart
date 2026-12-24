@@ -270,9 +270,17 @@ class ParaPart {
   /// The block its text is set to: as wide as its lines may get, and as high
   /// as they are.
   final Box box;
-  const ParaPart(this.page, this.from, this.box);
-  factory ParaPart.fromJson(Json j) =>
-      ParaPart(j['page'] as int, j['from'] as int, Box.fromJson(j['box']));
+
+  /// Whether the person let the text of the part before it run on in this
+  /// one: a block of its own, with its own width, wherever it stands.
+  final bool linked;
+  const ParaPart(this.page, this.from, this.box, {this.linked = false});
+  factory ParaPart.fromJson(Json j) => ParaPart(
+    j['page'] as int,
+    j['from'] as int,
+    Box.fromJson(j['box']),
+    linked: j['linked'] == true,
+  );
 }
 
 /// Lines that read on from one to the next. Text typed into one of them can
@@ -302,6 +310,10 @@ class PagePara {
   /// 0 for a paragraph that stands in one place.
   final int split;
 
+  /// The same for one that stands in more than two places on its page: where
+  /// each but the first starts, counted in [lines]. Empty for any other.
+  final List<int> starts;
+
   /// The places it stands in, one after the other, when it was asked for by
   /// itself (`paragraph`) and can be given another shape.
   final List<ParaPart> parts;
@@ -317,6 +329,7 @@ class PagePara {
     required this.wraps,
     this.pages = const [],
     this.split = 0,
+    this.starts = const [],
     this.parts = const [],
     this.fixed,
   });
@@ -338,6 +351,7 @@ class PagePara {
     len: (j['len'] as List).cast<int>(),
     wraps: j['wraps'] != false,
     split: j['split'] as int? ?? 0,
+    starts: (j['starts'] as List? ?? const []).cast<int>(),
     parts: [
       for (final p in j['boxes'] as List? ?? const [])
         ParaPart.fromJson(p as Json),
@@ -381,19 +395,32 @@ class PagePara {
             len: len,
             wraps: wraps,
             split: split,
+            starts: starts,
             parts: read.parts,
             fixed: read.fixed,
           );
   }
 
   /// The lines that stand together with [line]: all of them, or those of
-  /// its column when the paragraph is in two.
+  /// its column or its block when the paragraph stands in several.
   List<int> partOf(int line) {
-    if (split <= 0 || split >= lines.length) return lines;
     final at = lines.indexOf(line);
-    return at >= 0 && at < split
-        ? lines.sublist(0, split)
-        : lines.sublist(split);
+    var from = 0, to = lines.length;
+    for (final start in starts.isEmpty ? [split] : starts) {
+      if (start <= 0 || start >= lines.length) continue;
+      if (start <= at) from = start;
+      if (start > at && start < to) to = start;
+    }
+    return lines.sublist(from, to);
+  }
+
+  /// The part that part number [part] goes on in because the person linked
+  /// the two, and the one it goes on from so; -1 when there is none.
+  int blockAfter(int part) =>
+      part < 0 ? -1 : parts.indexWhere((p) => p.linked, part + 1);
+  int blockBefore(int part) {
+    final own = part < 0 ? -1 : parts.lastIndexWhere((p) => p.linked, part);
+    return own < 0 ? -1 : own - 1;
   }
 
   /// Which of its lines the place [offset] of [text] is on (counted from 0),

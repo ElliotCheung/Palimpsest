@@ -41,6 +41,12 @@
 //        line's paragraph is one of its own
 //   join {doc, page, line, with: next | previous, revision?}    two
 //        paragraphs become one
+//   chain {doc, page, line, revision?, to: {page, line, revision?} |
+//        {page, revision?, x, y, width?, height?}}    the text of the line's
+//        block runs on in another block from now on, or in a new one that
+//        takes its last lines to an empty place
+//   unchain {doc, page, line, from: next | previous, revision?}    the block
+//        and the one it is linked to are two texts again
 //   insertText {doc, page, x, y, text, font?, bold?, italic?, size?, color?, width?}
 //   insertImage {doc, page, path, x?, y?, width?, height?, as?: signature}
 //   place {doc, page, drawing, box: [left, top, right, bottom]}   move and size
@@ -153,6 +159,7 @@ json dispatch(const json& request) {
   static const std::map<std::string, Change> changes = {
       {"editLine", editLine},         {"type", typeText},         {"style", styleText},
       {"shape", shapeParagraph},      {"split", splitParagraph},  {"join", joinParagraphs},
+      {"chain", chainBlocks},         {"unchain", unchainBlocks},
       {"replace", replaceText},       {"remove", removeItems},    {"move", moveItems},
       {"replaceImage", replaceImage}, {"insertText", insertText}, {"insertImage", insertImage},
       {"place", placeDrawing},        {"editLinks", editLinks}};

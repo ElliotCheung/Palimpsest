@@ -243,6 +243,7 @@ void openMark(fz_context* c, pdf_processor* p, Doc* doc, const Mark& mark) {
     pdf_dict_puts_drop(c, dict, "L", pdf_new_real(c, mark.leading));
     pdf_dict_puts(c, dict, "J", mark.justified ? PDF_TRUE : PDF_FALSE);
     if (mark.ends != 0) pdf_dict_puts_drop(c, dict, "H", pdf_new_int(c, mark.ends));
+    if (mark.linked) pdf_dict_puts(c, dict, "T", PDF_TRUE);
     if (mark.column > 0) {
       pdf_obj* column = pdf_new_array(c, doc->pdf, 2);
       pdf_dict_puts_drop(c, dict, "F", column);
@@ -792,6 +793,7 @@ void w_BDC(fz_context* c, pdf_processor* p, const char* tag, pdf_obj* raw, pdf_o
     mark.leading = pdf_to_real(c, pdf_dict_gets(c, raw, "L"));
     mark.justified = pdf_to_bool(c, pdf_dict_gets(c, raw, "J")) != 0;
     mark.ends = pdf_to_int(c, pdf_dict_gets(c, raw, "H"));
+    mark.linked = pdf_to_bool(c, pdf_dict_gets(c, raw, "T")) != 0;
     pdf_obj* column = pdf_dict_gets(c, raw, "F");
     mark.in = pdf_array_get_real(c, column, 0);
     mark.column = pdf_array_get_real(c, column, 1);
@@ -1834,11 +1836,21 @@ float pitchOf(const Line& a, const Line& b) {
 // they are and how wide, so nothing is read off the page but where they
 // stand. A line that was since taken elsewhere is a line like any other.
 std::vector<Para> markedParas(PageModel& model) {
-  std::map<int, std::vector<int>> named;
+  std::map<std::pair<int, int>, std::vector<int>> named;
+  std::map<int, std::set<int>> blocks;  // of a paragraph that runs through linked ones: those that are here
+  auto ours = [](const Line& line) {
+    return line.mark.id != 0 && line.editable && !line.text.empty() && std::fabs(line.dir.y) < 0.02f && line.dir.x > 0;
+  };
+  for (const Line& line : model.lines)
+    if (ours(line) && line.mark.linked) blocks[line.mark.id].insert(line.mark.part / kBlockParts);
   for (size_t i = 0; i < model.lines.size(); i++) {
     const Line& line = model.lines[i];
-    if (line.mark.id != 0 && line.editable && !line.text.empty() && std::fabs(line.dir.y) < 0.02f && line.dir.x > 0)
-      named[line.mark.id].push_back(static_cast<int>(i));
+    if (!ours(line)) continue;
+    // Where one between two others is not here, the text is in two.
+    int first = 0;
+    if (line.mark.linked)
+      for (first = line.mark.part / kBlockParts; blocks[line.mark.id].count(first - 1) > 0;) first--;
+    named[{line.mark.id, first}].push_back(static_cast<int>(i));
   }
   std::vector<Para> out;
   for (auto& entry : named) {
@@ -1869,6 +1881,12 @@ std::vector<Para> markedParas(PageModel& model) {
         const fz_rect box = fz_rect_from_quad(one.quad);
         return std::max(0.0f, box.y1 - box.y0 - 1.3f * one.em);
       };
+      if (otherBlock(before.mark, line.mark)) {
+        // The next block it runs on in stands wherever the person put it.
+        para.parts.push_back({static_cast<int>(para.lines.size()), startOf(line), startOf(line) + line.mark.width, true});
+        para.lines.push_back(lines[i]);
+        continue;
+      }
       const bool under = pitch > 0.5f * before.mark.leading - 0.5f &&
                          pitch < 1.6f * before.mark.leading + 0.5f + tall(before) + tall(line) &&
                          (std::fabs(startOf(line) - part.left) < 1.2f * line.em ||
@@ -2571,6 +2589,7 @@ void carryOn(PageModel& model, Para& a, const Para& next, float by, bool reaches
   }
   if (from < 2 || b.mark.id != 0) a.leading = b.leading;
   a.parts.back().right = a.edge;
+  b.parts.front().linked = otherBlock(model.lines[static_cast<size_t>(a.lines.back())].mark, model.lines[static_cast<size_t>(b.lines.front())].mark);
   for (Para::Part part : b.parts) {
     part.from += from;
     a.parts.push_back(part);
@@ -3024,6 +3043,12 @@ json paraJson(const PageModel& model, const Para& para) {
   // How many of its lines stand in the column it starts in, when it goes on
   // in the next.
   if (para.parts.size() > 1) out["split"] = para.parts[1].from;
+  // And where each of the others starts, when there are more.
+  if (para.parts.size() > 2) {
+    json starts = json::array();
+    for (size_t p = 1; p < para.parts.size(); p++) starts.push_back(para.parts[p].from);
+    out["starts"] = std::move(starts);
+  }
   return out;
 }
 

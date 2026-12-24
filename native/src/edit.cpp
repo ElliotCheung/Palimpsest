@@ -852,11 +852,15 @@ json insertText(Doc& doc, const json& request) {
       };
       // Lines: as the text breaks them, and to the width when one is given.
       std::vector<std::vector<Glyph>> lines(1);
+      // Of each line: how it reads on in the next one, as marks say it; -1
+      // where a paragraph ends.
+      std::vector<int> ends(1, -1);
       float used = 0;
       size_t lastBreak = std::string::npos;  // a place in the line a word starts at
       for (char32_t ch : text) {
         if (ch == U'\n') {
           lines.emplace_back();
+          ends.push_back(-1);
           used = 0;
           lastBreak = std::string::npos;
           continue;
@@ -870,8 +874,10 @@ json insertText(Doc& doc, const json& request) {
             carried.assign(line.begin() + static_cast<long>(lastBreak), line.end());
             line.resize(lastBreak);
           }
+          ends.back() = !line.empty() && line.back().ch == U' ' ? 0 : 2;
           while (!line.empty() && line.back().ch == U' ') line.pop_back();
           lines.push_back(std::move(carried));
+          ends.push_back(-1);
           used = 0;
           for (const Glyph& k : lines.back()) used += k.adv;
           lastBreak = std::string::npos;
@@ -889,13 +895,22 @@ json insertText(Doc& doc, const json& request) {
       const fz_matrix back = fz_invert_matrix(m.pageCtm);
       content = "BT\n0 Tc 0 Tw 100 Tz 0 Tr 0 Ts\n" + numbers({rgb[0], rgb[1], rgb[2]}) + "rg\n";
       float widest = 0;
+      int block = newMark();
       for (size_t k = 0; k < lines.size(); k++) {
+        if (k > 0 && ends[k - 1] < 0) block = newMark();
         if (lines[k].empty()) continue;
         const fz_point origin = fz_make_point(x, y + ascent * size + static_cast<float>(k) * leading);
         if (!fz_is_point_inside_rect(origin, m.bounds)) throw Error("no-room", "That is off the page.");
         origins.push_back(origin);
         // Text space upright on the page as it is seen, whatever way the page is turned.
         const fz_matrix tm = fz_concat(fz_make_matrix(1, 0, 0, -1, origin.x, origin.y), back);
+        // Set to a width, each paragraph of it is a block of that width from
+        // now on, whatever stands around it.
+        if (wrapAt > 0) {
+          content += "/Palimpsest <</P " + std::to_string(block) + " /C 0 /W " + numbers({wrapAt}) + "/I 0 /L " + numbers({leading}) + "/J false";
+          if (ends[k] > 0) content += " /H " + std::to_string(ends[k]);
+          content += ">> BDC\n";
+        }
         content += numbers({tm.a, tm.b, tm.c, tm.d, tm.e, tm.f}) + "Tm\n";
         Donor* current = nullptr;
         std::string hex, shown;
@@ -932,6 +947,7 @@ json insertText(Doc& doc, const json& request) {
           width += g.adv;
         }
         flush();
+        if (wrapAt > 0) content += "EMC\n";
         widest = std::max(widest, width);
       }
       content += "ET";

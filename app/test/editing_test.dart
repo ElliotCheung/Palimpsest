@@ -493,6 +493,126 @@ void main() {
     });
   });
 
+  group('linked blocks', () {
+    const words =
+        'The quick brown fox jumps over the lazy dog while seven wizards '
+        'quietly fix the broken lamps of an old harbour town before winter.';
+
+    Future<Desk> withBlock(WidgetTester tester) async {
+      final desk = await open(tester, 'widths.pdf');
+      await desk.session.addText(0, words, x: 60, y: 260, width: 170, size: 11);
+      await desk.settle();
+      return desk;
+    }
+
+    /// What the lines of the block that is in hand say.
+    String said(Desk desk) =>
+        [for (final l in desk.picked.lines) l.text].join(' ');
+
+    testWidgets('a new one takes the last lines, and the words run on', (
+      tester,
+    ) async {
+      final desk = await withBlock(tester);
+      final session = desk.session;
+      await desk.pickLine(0, 'The quick');
+      expect(desk.picked.lines, hasLength(4));
+      await desk.tap('block-run-on');
+      await desk.tap('run-on');
+      expect(session.placing, isA<PlacingBlock>());
+      expect(find.text('Where the text continues'), findsOneWidget);
+      // Two lines high, and wider.
+      await desk.drag(desk.at(0, 300, 420), 220, 26);
+      expect(session.placing, isNull);
+      expect(desk.steps.last, 'Let a text run on in another block on page 1');
+      final para = desk.picked.para!;
+      expect(para.text, words);
+      expect([for (final p in para.parts) p.linked], [false, true]);
+      expect(desk.picked.part, 1);
+      expect(desk.picked.box.left, closeTo(300, 0.5));
+      expect(said(desk), startsWith('fix the broken'));
+
+      // Typing in the first moves words into the second, and the first stays
+      // as high as it was.
+      final first = para.parts.first.box;
+      await desk.clickLine(0, 'The quick');
+      final at = desk.typing.want.indexOf('quick');
+      session.moveCaret(at, at);
+      await desk.settle();
+      await desk.type('remarkably agile and very ');
+      expect(desk.typing.want, contains('very quick brown'));
+      final now = desk.typing.para;
+      expect(now.lines.length, 4);
+      expect(now.parts.first.box.bottom, closeTo(first.bottom, 0.5));
+      await desk.press(LogicalKeyboardKey.enter, command: true);
+      await desk.moment();
+      await desk.pickLine(0, 'The remarkably');
+      expect(desk.picked.lines, hasLength(2));
+      expect(
+        desk.picked.para!.parts.first.box.bottom,
+        closeTo(first.bottom, 1),
+      );
+
+      // From one to the other, and two texts again.
+      await desk.tap('block-run-on');
+      await desk.tap('run-on-show');
+      expect(desk.picked.part, 1);
+      await desk.tap('block-run-on');
+      await desk.tap('run-from-part');
+      await desk.moment();
+      expect(desk.steps.last, 'Parted two linked blocks on page 1');
+      expect(desk.picked.para!.parts, hasLength(1));
+      expect(desk.picked.box.left, closeTo(300, 0.5));
+      await closeShell(tester);
+    }, variant: windows);
+
+    testWidgets('one that stands there is clicked, and each keeps its shape', (
+      tester,
+    ) async {
+      final desk = await withBlock(tester);
+      final session = desk.session;
+      await session.addText(
+        0,
+        'Meanwhile the baker opens early and sells warm bread.',
+        x: 320,
+        y: 300,
+        width: 130,
+        size: 11,
+      );
+      await desk.settle();
+      await desk.pickLine(0, 'The quick');
+      await desk.tap('block-run-on');
+      await desk.tap('run-on');
+      final other = (await desk.line(0, 'Meanwhile')).quad.bounds;
+      await desk.click(0, other.left + 20, (other.top + other.bottom) / 2);
+      expect(desk.picked.para!.parts, hasLength(2));
+      expect(desk.picked.para!.text, contains('winter. Meanwhile'));
+      expect(said(desk), startsWith('Meanwhile the baker'));
+      // The first made less high gives its last lines to the second.
+      await desk.pickLine(0, 'The quick');
+      final para = desk.picked.para!;
+      final box = para.parts.first.box, second = para.parts.last.box;
+      session
+        ..startShaping(para, 0)
+        ..shapeTo(bottom: box.bottom - 28);
+      await session.endShaping();
+      await desk.settle();
+      final after = desk.picked.para!;
+      expect(after.parts.first.box.width, closeTo(box.width, 0.5));
+      expect(after.parts.last.box.width, closeTo(second.width, 0.5));
+      expect(after.parts.last.box.top, closeTo(second.top, 0.5));
+      expect(after.parts.last.from, 2);
+      expect(after.text, para.text);
+      // The one in hand moves by itself.
+      expect(desk.picked.lines, hasLength(2));
+      await session.movePicked(desk.picked, 0, 100);
+      await desk.settle();
+      final moved = (await session.paragraph(0, desk.picked.lines.first.line));
+      expect(moved.parts.first.box.top, closeTo(box.top + 100, 0.5));
+      expect(moved.parts.last.box.top, closeTo(second.top, 0.5));
+      await closeShell(tester);
+    }, variant: windows);
+  });
+
   testWidgets('the zoom buttons keep the place', (tester) async {
     final shell = await openShell(tester, file: copyOf(tmp, 'pages.pdf'));
     final session = sessionOf(shell);

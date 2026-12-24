@@ -91,6 +91,12 @@ abstract final class AppIcons {
   /// link
   static const link = IconData(0xe2e2, fontFamily: _font);
 
+  /// link-break
+  static const link_off = IconData(0xe2e4, fontFamily: _font);
+
+  /// flow-arrow
+  static const run_on = IconData(0xe6ec, fontFamily: _font);
+
   /// list-bullets
   static const list = IconData(0xe2f2, fontFamily: _font);
 

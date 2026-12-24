@@ -150,7 +150,18 @@ struct Mark {
   // said). The page's text stays as wide as it was, whatever shape its
   // paragraphs take.
   float in = 0, column = 0;
+  // Its text runs through blocks that the person linked, wherever they stand.
+  // `part` counts on by kBlockParts from one block to the next, so that a
+  // block may still go on in the next column by itself.
+  bool linked = false;
 };
+inline constexpr int kBlockParts = 64;
+// Whether two lines of one paragraph stand in different ones of its linked blocks.
+inline bool otherBlock(const Mark& a, const Mark& b) {
+  return a.linked && b.linked && a.part / kBlockParts != b.part / kBlockParts;
+}
+// How many pages further on the next of its blocks may stand.
+inline constexpr int kBlocksNear = 6;
 
 struct Atom {
   enum Kind : uint8_t { Glyph, Kern } kind = Glyph;
@@ -287,8 +298,22 @@ struct Para {
   struct Part {
     int from = 0;
     float left = 0, right = 0;
+    bool linked = false;  // a block of its own, which the person linked to the part before it
   };
   std::vector<Part> parts;
+  // Whether one of the parts after `part`, up to `last`, is such a block.
+  bool linkedAfter(int part, int last = 1 << 20) const {
+    for (int p = part + 1; p < static_cast<int>(parts.size()) && p <= last; p++)
+      if (parts[static_cast<size_t>(p)].linked) return true;
+    return false;
+  }
+  // The number that a part has in the marks of its lines, counted from `base`.
+  int numberOf(int part, int base = 0) const {
+    int number = 0;
+    for (int p = base + 1; p <= part; p++)
+      number = p < static_cast<int>(parts.size()) && parts[static_cast<size_t>(p)].linked ? (number / kBlockParts + 1) * kBlockParts : number + 1;
+    return number;
+  }
   int partOf(int slot) const {
     size_t p = 0;
     while (p + 1 < parts.size() && parts[p + 1].from <= slot) p++;
@@ -529,6 +554,8 @@ json paragraphAt(Doc& doc, const json& request);
 json shapeParagraph(Doc& doc, const json& request);
 json splitParagraph(Doc& doc, const json& request);
 json joinParagraphs(Doc& doc, const json& request);
+json chainBlocks(Doc& doc, const json& request);
+json unchainBlocks(Doc& doc, const json& request);
 
 // fonts.cpp
 std::shared_ptr<FontInfo> fontInfo(Doc& doc, pdf_font_desc* desc, pdf_obj* obj);

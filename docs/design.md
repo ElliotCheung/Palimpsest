@@ -179,6 +179,10 @@ of those letters went; and they are put there again, in the same undo step.
 - **Links** (`links.cpp`): a citation, an address, an entry of the contents. A
   link over words that a line's end now parts has a box for each line, and one
   that a page's end parts is two links.
+  One the person puts there (`editLinks`) is a link annotation like any other
+  program's, one for a stretch over several lines, with a box for each. Only
+  web and e-mail addresses can be typed, and a place in the file is a page
+  with a height on it.
 - **What links lead to**: places with a name, those a link or an entry of the
   outline gives outright. Each goes with the line that stood next under it, so
   a citation still finds its reference on the page before or after.
@@ -305,6 +309,28 @@ pages it reached (`touched`), and the window reads and draws those again.
 append on a file whose text changed) and can subset the fonts it added.
 Protection is kept as it was, removed, or set to a new password.
 
+### Linked blocks
+
+The person can let the text of one block run on in another, wherever that
+stands (`chain`, `unchain`). For the text the two are one paragraph then, read
+and typed in like one that goes on in the next column, and its marks say so:
+`/T true`, and `/C` counts on by 64 from one block to the next, so that a block
+may still be cut by the foot of a column itself. A page finds the blocks before
+and after its own by that number, up to six pages away.
+
+What differs from a column is that nothing about the page says where a linked
+block stands or ends. So each has its own width, and each but the last holds as
+many lines as it did: a change moves words from one to the next, and only the
+last grows or gets shorter and moves what is under it. Sizing a block says how
+many lines it holds. The last one is as tall as the text that is left for it.
+When the text gets so short that the last holds none, that block is gone, and
+the note says so.
+
+Linking two blocks that both have text moves no word: the text of the first
+goes on with that of the second from then on. A new block at an empty place
+takes the last lines of the first along. Text that is added with a width is
+marked as a block of that width from the start.
+
 ## Protected files
 
 A file opened without its owner password keeps to what its owner allowed:
@@ -380,7 +406,8 @@ are read through the same tools.
   stay as they were printed.
 - Words drawn as outlines do not go to another page. A note at the foot is set
   as it stands: it is not cut in two when a page has room for a part of it.
-- A block gets no width of its own for each of its columns, and a line that
+- A block gets no width of its own for each column it is cut by (linked blocks
+  have theirs), an empty linked block does not stay, and a line that
   was centred is set from the left once its block is sized.
 - An empty paragraph does not exist: a split needs text on both sides.
 - Text inside a form XObject (a figure pasted as one object) is not editable in
