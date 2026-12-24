@@ -6,7 +6,8 @@ LaTeX or Word made, so the rest of the page stays as it was. An assistant can
 read and edit the open file through the window (MCP).
 
 It is meant to be much smaller than Acrobat Pro. It does not make PDFs from
-other formats, compare files, sign with certificates, run OCR or reflow a page.
+other formats, compare files, sign with certificates, run OCR, or add, remove
+and reorder pages.
 
 ## Parts
 
@@ -47,15 +48,21 @@ the paragraphs back, and changes as little of the page as a change needs.
 and what is typed goes onto the page, as in a word processor. The keys go to
 a text field nobody sees; after each of them the engine sets the paragraph
 again and the window draws the cursor and the selection where the engine put
-the letters. All of it is one undo step. Enter keeps it, Escape puts the
-paragraph back.
+the letters, on whichever page that is. All of it is one undo step; while the
+typing goes on, undo goes back through it by words, and then through the
+steps before it. Enter makes two paragraphs of one, Backspace at the start
+and Delete at the end make one of two. A click elsewhere, Ctrl Enter, or
+Enter where there is nothing to split off, finishes; Escape puts the
+paragraph back. Where there is no room for what was typed, the page keeps
+what there was room for, and the bar under it says so.
 
 **A line** is what stands on one baseline, read from left to right, with the
 small things set against it: an index, an exponent, the bar of a root, a tall
 sign. They belong to the line they touch, so a line with a formula in it is
-one line. The white between two columns ends a line: a gap no wider than a
-wide space is taken for a gutter when the rows above and below end or start
-at it too.
+one line. Two of them with a larger letter between (the figures of C₂H₄) are
+no line of their own, however close together. The white between two columns
+ends a line: a gap no wider than a wide space is taken for a gutter when the
+rows above and below end or start at it too.
 
 Some typesetters squeeze a line with a letter spacing as wide as a space and
 take it back with a kern after every letter but the last of a word. Read as
@@ -79,20 +86,36 @@ Lines up to three times their size apart (double spacing) are one paragraph
 when the lines around them keep the same distance; one pair alone is a
 heading over its text. A column's edges are those of the lines of one size
 that follow each other: a running head over a column, smaller and as wide as
-the page, says nothing of how wide the column is. In a list set with first
-lines out and the rest in (references), a line set out starts the next item.
-A line of prose has words: the pieces of a formula, one over the other and
-by chance as wide as each other, are not read on.
+the page, says nothing of how wide the column is. A line of prose has words:
+the pieces of a formula, one over the other and by chance as wide as each
+other, are not read on.
 
-**A paragraph cut by the foot of a column** goes on at the head of the next:
-its last line there is full, no running text of its size stands under it,
-and the column to its right starts with a line that is not set in. (On a
-page that does not set its paragraphs in, a full stop at the foot ends the
-paragraph.) The two parts are one paragraph: a change in the first pushes
-words over into the second or brings them back, each line keeps to its own
-column's edges, and a new line goes under the last one, in the second
-column. `split` in a page's paragraphs says how many lines stand in the
-first. The move tool takes one column's part at a time.
+The items of a list are paragraphs of their own. In a list set with first
+lines out and the rest in (references), a line set out starts the next item.
+Among items with numbers or marks one without may also be the second line of a
+text whose first is set in. A number or a mark that stands by itself before its
+item is no line of the text over or under it, and goes where its item goes.
+
+**A paragraph cut by the foot of a column or a page** goes on at the head of
+the next: its last line there is full, no running text of its size stands
+under it, and the next column is like it and starts with a line that is not
+set in, or no further than the lines of the paragraph are (an item's last
+line). Where paragraphs are not set in, a full stop at the foot ends the
+paragraph. Its parts are one paragraph, however many columns and pages it
+runs over: it is picked, typed into and set again as one, a change in one
+part pushes words over into the next or brings them back, and each line keeps
+to its own column's edges. A page's own list of paragraphs has the part that
+stands there (`split` says how many of its lines stand in the first of that
+page's columns); `paragraph` tells all of it, each line with its page. The
+move tool and Remove take one part at a time.
+
+**What is text and what is the page's own** (`native/src/flow.cpp`) the file
+does not say either. It is read from the page and from the two on either
+side: a running head stands at the same height there and says the same, a
+page's number stands alone, and small print at the foot is a note or a
+caption. Those stay where they are, whatever the text does, but for a note
+whose mark goes to another page (see "What goes along with words"). So does a
+picture at a column's head, with the text going on under it.
 
 **Setting it again** (`type` in the engine):
 
@@ -105,21 +128,116 @@ first. The move tool takes one column's part at a time.
    and ragged text are left as they fall. No word is hyphenated anew, but a
    line may end after a hyphen of a word that has two or more
    ("tens-of-" / "kilometers-long"). A line filled anew has its spaces set
-   anew, also when it ends at the word it ended at before.
-4. When the paragraph needs another line, what stands under it in its column
-   makes room: the white between things (before a formula, a table, a
-   heading) gives what it can spare, and nothing past that moves. When there
-   is no room left on the page the change is refused, and said: the small
-   print at a page's foot and its number, alone on the lowest line, stay
-   where they are. A paragraph that loses a line brings up what follows it
+   anew, also when it ends at the word it ended at before. A space typed into
+   a line that keeps its end is as wide as the others there, so many small
+   changes leave a line as even as one does; before a line's spaces would get
+   narrower than three fifths of their usual width, it is filled anew.
+4. When the paragraph needs another line, what stands under it makes room.
+   Where the text runs on (the column is full, and the next one is like it),
+   the lines that find no room any more go on at the head of the next column
+   or page, and so on from there; no heading is left at a foot without its
+   text. Lines come back when there is room for them: at once where a
+   paragraph is cut by the foot, and where the next page starts with another
+   one, as soon as a page that had been full would end three lines short. How
+   low the text of each page went when the file was opened is kept while it is
+   open, so no page gets shorter from change to change. Lines move whole: only
+   the paragraph that was changed has its lines broken anew.
+5. Where the text does not run on, the white between things (before a
+   formula, a table, a heading) gives what it can spare, and nothing past
+   that moves; a paragraph that loses a line brings up what follows it
    closely.
-5. Each piece keeps its own font, size and height on the line as it moves: an
-   index stays an index. A rule drawn with a word (an underline, the bar of a
-   root) moves with it.
+6. When there is no room left, or something would have to go to another page
+   that cannot (a picture between the lines, words drawn as outlines, the mark
+   of a note where it is not clear which note is whose), the change is
+   refused, and said, with the page where the text found no way on. No page is
+   added.
+7. Each piece keeps its own font, size, colour and height on the line as it
+   moves: an index stays an index, and a new word typed after one is set like
+   the text. On another page its font and its colour may go by other names, or
+   be missing: they are looked up there, and put among that page's resources.
+
+**What goes along with words.** A PDF ties nothing to a word. An underline is
+a line drawn at some place, a link is a box over the page, and what a link
+leads to is a height on a page. Which words each was meant for, the engine
+reads from what stands there before a change; the change says where every one
+of those letters went; and they are put there again, in the same undo step.
+
+- **Rules** (`along.cpp`): an underline, a line through words, the bar of a
+  root. One whose words come to stand in two lines, or on two pages, is drawn
+  in two, and in one again when they are together again.
+- **Links** (`links.cpp`): a citation, an address, an entry of the contents. A
+  link over words that a line's end now parts has a box for each line, and one
+  that a page's end parts is two links.
+- **What links lead to**: places with a name, those a link or an entry of the
+  outline gives outright. Each goes with the line that stood next under it, so
+  a citation still finds its reference on the page before or after.
+- **What a reader marked** with some other program: a highlight, an underline,
+  a wavy line, a strike-out, with the comment on it. One whose words come to
+  stand on two pages is there twice, as a mark lies on one page only.
+- **Notes at the foot** (`flow.cpp`): a note stands on the page that has its
+  mark. When the mark goes over, so does the note, set in its order among those
+  that are there or under a rule of its own, and the text gives it the room it
+  needs. The last line of a page's notes stays where it is. Where the notes of
+  a page cannot be told apart, one goes on to the next page, or their numbers
+  would no longer rise, the line with the mark stays with them; when it is
+  typed in and has to go, the note stays, and that is said.
+
+Typed words belong to an underline, a link or a mark when they stand between
+two of its words. Letters typed onto its first or last word belong to an
+underline, not to a link or to what a reader marked. When all of its words are
+taken out, it goes too, and undo brings it back.
 
 A change to one line alone (`editLine`, which assistants use) stays in that
 line: `fit` says whether its right edge is kept (`auto` for a justified
-line, `keep`), or its end moves (`shift`).
+line, `keep`), or its end moves (`shift`). An assistant reads page by page,
+so its `paragraph` and `font` are about what stands on that page (`within`);
+what finds no room there still goes on to the next.
+
+## The shape of a paragraph
+
+A paragraph that is picked, or typed in, has a frame with handles
+(`native/src/lay.cpp`). The page follows the hand, and Escape puts the shape
+back as long as the handle is held. When it is let go, all of it is one undo
+step.
+
+**Its width** (`shape` with `left` or `right`). The words are shared out anew
+between the edges, each in the look it had, and what follows moves up or down
+or on to the next page as it does for typing. A paragraph in several columns
+or pages is as wide in all of them, so one that goes on in the column beside
+it gets no wider than the white between the two allows. No block gets narrower
+than a few letters or leaves its page.
+
+**Its height** (`shape` with `bottom`). The letters keep their size, so a
+height is the distance between lines: pulled down, they stand further apart,
+pushed up, closer, until the letters would touch. In a part that goes on
+elsewhere the height says how many lines stand there, and the others go on.
+
+**Two of one** (`split`). From a place between two words on, the text is a
+paragraph of its own. It starts as this one does, or as others on the page do:
+set in, or with white over it.
+
+**One of two** (`join`). The second goes on where the first ends, on the same
+line, in the shape of the first, also from one page to the next. Two of
+different sizes stay two, and so does text with something beside it (the cells
+of a table, a formula and its number).
+
+**What the person decided is kept in the file.** A PDF holds no paragraphs, and
+by the look of its lines alone the next reading would see others than these:
+a short line in the middle of a text ends a paragraph, two that were split
+read on from each other. So each piece of text of such a paragraph is marked
+in the page's content:
+
+```
+/Palimpsest <</P 7311 /C 0 /W 264 /I 14 /L 13 /J true /F [0 264]>> BDC … EMC
+```
+
+with the paragraph's number, which of its parts it is, its width, how far its
+first line is set in, the distance between lines, whether it is justified,
+how its line reads on (`/H`, where the look of it would mislead) and the
+column it was made in, which stays the page's column whatever shape the
+paragraph takes. Marked content is part of PDF, and every other program
+passes over it. A paragraph nobody shaped is marked only when a change nearby,
+or its own, would make it read as another than it was.
 
 **Fonts.** Generated PDFs embed subsets, so a letter that was never used is not
 in the file. When the new text needs one, the engine looks for the same face on
@@ -148,7 +266,9 @@ for what it is, and nothing else tells the two apart. No certificate is
 involved, and the window says so where the signature is drawn.
 
 **Moving** (`move`). Lines and pictures are moved by an offset. Lines moved
-together (a paragraph) take along the rules drawn with them.
+together (a paragraph) take along the rules drawn with them, and lines and
+pictures the links and marks that lie over them. A paragraph is moved on its
+page, not to another.
 
 **A picture, saved** (`exportImage`). A picture of a page is written to a
 file as the PDF holds it, not as the page shows it: its own pixels, whatever
@@ -164,10 +284,11 @@ No assistant's tool does it: a tool that writes a file wherever it is told
 is not one to hand out.
 
 **Other edits.** A line or a picture can be removed, a picture replaced, a
-form field filled. Every edit is one step in a journal, so undo and redo are
-exact, also after a save. Each page has a revision number; an edit carries the
-revision it was based on and is refused as `stale` if the page has changed
-since.
+form field filled. Every edit is one step in a journal, however many pages it
+reaches, so undo and redo are exact, also after a save. Each page has a
+revision number; an edit carries the revision it was based on and is refused
+as `stale` if the page has changed since. An answer to a change names the
+pages it reached (`touched`), and the window reads and draws those again.
 
 **Saving.** Save writes the whole file from a snapshot (never an incremental
 append on a file whose text changed) and can subset the fonts it added.
@@ -236,22 +357,33 @@ are read through the same tools.
 
 ## Not built
 
-- Text never runs on to the next page: a paragraph at the foot of a full page
-  takes no more lines, and one that goes on overleaf is two paragraphs. A
-  paragraph is read across two columns of one page, not across three, and
-  not past a figure or a table that stands in the second column's head.
-- A moved word keeps its font, but not a colour of its own.
-
+- No page is added: a text that ends on a full last page takes no more lines.
+  A page before one that starts with a paragraph of its own is left up to two
+  lines short.
+- Text runs on past a picture only where a paragraph is cut there: a page
+  that starts with one, after a page that ends with a whole paragraph, gets
+  no lines from it.
+- Form fields, and the notes, boxes and drawings that a reader put on a page
+  with another program, stay where they are when the words under them move.
+  The page numbers printed in a list of contents are text like any other, and
+  stay as they were printed.
+- Words drawn as outlines do not go to another page. A note at the foot is set
+  as it stands: it is not cut in two when a page has room for a part of it.
+- A block gets no width of its own for each of its columns, and a line that
+  was centred is set from the left once its block is sized.
+- An empty paragraph does not exist: a split needs text on both sides.
 - Text inside a form XObject (a figure pasted as one object) is not editable in
   place; the figure can be moved, replaced or removed as a whole.
 - Vector drawings cannot be picked. Vertical text and Type 3 fonts are read
   but not edited.
-- No annotations or highlights, no page reorder or merge, no OCR for scans
-  (an assistant can read a scan from its picture).
+- No annotations or highlights are made here (those that are there go with
+  their words), no page reorder or merge, no OCR for scans (an assistant can
+  read a scan from its picture).
 - No signing with a certificate: a signature is a picture on the page and
   proves nothing by itself. A drawn signature is not kept for the next file.
 - New text is one paragraph in one font and one colour (black); a line break
-  cannot be typed into it in the window.
+  cannot be typed into it while it is new. Once it is on the page it can be
+  split like any other.
 - Bold or italic needs the font's family on this computer: a face is never
   faked by thickening or slanting.
 - Windows, Linux and macOS (Apple silicon). No phone or web version.

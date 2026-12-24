@@ -333,12 +333,79 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('side-view-SideView.changes')));
     await shot('6-suggestions');
 
-    // A locked file.
+    // A book: a paragraph that goes on on the next page is typed in, and
+    // its block has handles.
     session.pick(null);
     await session.save();
+    next = copyOf(tmp, 'pages.pdf');
+    await tester.tap(find.byKey(const ValueKey('side-open')));
+    await tester.pumpAndSettle();
+    final book = shell().session!;
+    for (var i = 0; i < 2; i++) {
+      await tester.tap(find.byTooltip('Smaller (Ctrl −)'));
+      await tester.pumpAndSettle();
+    }
+    await tester.tap(find.byKey(const ValueKey('tool-Tool.edit')));
+    await tester.pumpAndSettle();
+    book.goTo(0, y: 200);
+    await tester.pumpAndSettle();
+    Future<Offset> middleOf(int page, String words) async {
+      final b = (await book.model(
+        page,
+      )).lines.firstWhere((l) => l.text.startsWith(words)).quad.bounds;
+      return onPage(page, (b.left + b.right) / 2, (b.top + b.bottom) / 2);
+    }
+
+    await tester.tapAt(
+      await middleOf(0, 'Most of what follows'),
+      kind: PointerDeviceKind.mouse,
+    );
+    await tester.pumpAndSettle();
+    await shot('7-a-paragraph-over-two-pages');
+    final across = book.typing!;
+    book.moveCaret(across.para.at[1] + 12, across.para.at[2] + 30);
+    await shot('7b-selected-over-two-pages');
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+
+    // Its block is sized: the text follows the hand.
+    await tester.tap(find.byKey(const ValueKey('tool-Tool.move')));
+    await tester.pumpAndSettle();
+    book.goTo(1);
+    await tester.pumpAndSettle();
+    await tester.tapAt(
+      await middleOf(1, 'The boats had names'),
+      kind: PointerDeviceKind.mouse,
+    );
+    await tester.pumpAndSettle();
+    await shot('7c-a-block-with-its-handles');
+    final block = (book.picked! as PickedBlock).para!.parts.single.box;
+    final hand = await tester.startGesture(
+      await onPage(1, block.right, (block.top + block.bottom) / 2) +
+          const Offset(6, 0),
+      kind: PointerDeviceKind.mouse,
+    );
+    await hand.moveBy(const Offset(-40, 0));
+    await hand.moveBy(const Offset(-60, 0));
+    await tester.pumpAndSettle();
+    await shot('7d-the-block-made-narrower');
+    await hand.up();
+    await tester.pumpAndSettle();
+    // One line of it, to start a paragraph with.
+    final one = (book.picked! as PickedBlock).lines[4].quad.bounds;
+    await tester.tapAt(
+      await onPage(1, (one.left + one.right) / 2, (one.top + one.bottom) / 2),
+      kind: PointerDeviceKind.mouse,
+    );
+    await tester.pumpAndSettle();
+    await shot('7e-a-line-to-start-a-paragraph-with');
+
+    // A locked file.
+    book.pick(null);
+    await book.save();
     next = data('enc-user.pdf');
     await tester.tap(find.byKey(const ValueKey('side-open')));
-    await shot('7-locked');
+    await shot('8-locked');
     await closeShell(tester);
     bridge.dispose();
   });

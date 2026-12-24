@@ -9,9 +9,12 @@ import '../view_state.dart';
 import 'page_images.dart';
 import 'page_sheet.dart';
 import 'theme.dart';
+import 'typing_field.dart';
 
 /// The pages of the open file, one under the other, as large as the window
-/// lets them be or as the person set.
+/// lets them be or as the person set. The field that takes the keys while
+/// text is typed on them belongs to all of them together: a paragraph may
+/// go on from one page to the next.
 class DocViewer extends StatefulWidget {
   final DocSession session;
   final PageImages images;
@@ -20,6 +23,9 @@ class DocViewer extends StatefulWidget {
   final ValueChanged<Suggestion>? onSuggestion;
   final void Function(Typing typed, bool kept)? onTyped;
   final ValueChanged<PickedDrawing>? onSavePicture;
+
+  /// Undo and Redo by their keys, while text is typed.
+  final VoidCallback? onUndo, onRedo;
   const DocViewer({
     super.key,
     required this.session,
@@ -29,10 +35,12 @@ class DocViewer extends StatefulWidget {
     this.onSuggestion,
     this.onTyped,
     this.onSavePicture,
+    this.onUndo,
+    this.onRedo,
   });
 
   /// Room round the pages, and between them.
-  static const margin = 24.0, gap = 16.0;
+  static const margin = 24.0, gap = PageSheet.gap;
 
   @override
   State<DocViewer> createState() => _DocViewerState();
@@ -42,8 +50,9 @@ class _DocViewerState extends State<DocViewer> {
   final _vertical = ScrollController();
   final _horizontal = ScrollController();
   double _zoom = 1;
-  double _viewport = 0;
+  double _viewport = 0, _width = 0;
   List<double> _tops = const [];
+  Caret? _caret;
 
   DocSession get session => widget.session;
 
@@ -51,21 +60,33 @@ class _DocViewerState extends State<DocViewer> {
   void initState() {
     super.initState();
     _vertical.addListener(_scrolled);
+    _listen(session);
+  }
+
+  void _listen(DocSession session) {
     session.jump.addListener(_jump);
+    session.addListener(_followCaret);
+    session.caretMoves.addListener(_followCaret);
+  }
+
+  void _unlisten(DocSession session) {
+    session.jump.removeListener(_jump);
+    session.removeListener(_followCaret);
+    session.caretMoves.removeListener(_followCaret);
   }
 
   @override
   void didUpdateWidget(DocViewer old) {
     super.didUpdateWidget(old);
     if (old.session != session) {
-      old.session.jump.removeListener(_jump);
-      session.jump.addListener(_jump);
+      _unlisten(old.session);
+      _listen(session);
     }
   }
 
   @override
   void dispose() {
-    session.jump.removeListener(_jump);
+    _unlisten(session);
     _vertical.dispose();
     _horizontal.dispose();
     super.dispose();
@@ -122,6 +143,51 @@ class _DocViewerState extends State<DocViewer> {
     }
   }
 
+  /// Where [caret] is in the part of the window that shows the pages.
+  Rect _caretBox(Caret caret) {
+    final (page, (x0, y0, x1, y1)) = caret;
+    final sheet = Offset(
+      (_width - session.info.sizes[page].$1 * _zoom) / 2 -
+          (_horizontal.hasClients ? _horizontal.offset : 0),
+      _tops[page] - (_vertical.hasClients ? _vertical.offset : 0),
+    );
+    final foot = Offset(x0, y0) * _zoom, head = Offset(x1, y1) * _zoom;
+    return Rect.fromCenter(
+      center: sheet + (foot + head) / 2,
+      width: 24,
+      height: math.max(4, (foot - head).distance),
+    );
+  }
+
+  /// The view follows the caret: its words move when they are set anew, also
+  /// to the next page.
+  void _followCaret() {
+    final caret = session.caret;
+    if (caret == _caret) return;
+    final started = _caret == null;
+    _caret = caret;
+    // Where the typing starts was clicked, so it is in view.
+    if (caret == null || started) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || _caret != caret || caret.$1 >= _tops.length) return;
+      final box = _caretBox(caret);
+      _reveal(_vertical, box.top, box.bottom);
+      _reveal(_horizontal, box.left, box.right);
+    });
+  }
+
+  /// Scrolls as little as brings what is from [from] to [to] into view.
+  void _reveal(ScrollController scroll, double from, double to) {
+    if (!scroll.hasClients) return;
+    const clear = 8.0;
+    final view = scroll.position;
+    final by = from < clear
+        ? from - clear
+        : math.max(0.0, to + clear - view.viewportDimension);
+    if (by == 0) return;
+    scroll.jumpTo((view.pixels + by).clamp(0.0, view.maxScrollExtent));
+  }
+
   /// Sets the zoom and keeps what was in the middle of the window there.
   void _zoomBy(double factor) {
     final old = _zoom;
@@ -172,6 +238,7 @@ class _DocViewerState extends State<DocViewer> {
           constraints.maxWidth,
           widest * zoom + 2 * DocViewer.margin,
         );
+        _width = width;
         final sizes = session.info.sizes;
         final pages = SizedBox(
           width: width,
@@ -204,16 +271,47 @@ class _DocViewerState extends State<DocViewer> {
           onPointerSignal: _signal,
           child: ColoredBox(
             color: context.chrome,
-            child: width > constraints.maxWidth + 0.5
-                ? Scrollbar(
-                    controller: _horizontal,
-                    child: SingleChildScrollView(
-                      controller: _horizontal,
-                      scrollDirection: Axis.horizontal,
-                      child: pages,
-                    ),
-                  )
-                : pages,
+            child: Stack(
+              children: [
+                Positioned.fill(
+                  child: width > constraints.maxWidth + 0.5
+                      ? Scrollbar(
+                          controller: _horizontal,
+                          child: SingleChildScrollView(
+                            controller: _horizontal,
+                            scrollDirection: Axis.horizontal,
+                            child: pages,
+                          ),
+                        )
+                      : pages,
+                ),
+                // Where the caret is, so that an input method opens there.
+                ListenableBuilder(
+                  listenable: Listenable.merge([
+                    session,
+                    session.caretMoves,
+                    _vertical,
+                    _horizontal,
+                  ]),
+                  builder: (context, _) {
+                    final caret = session.caret;
+                    final box = caret == null || caret.$1 >= _tops.length
+                        ? const Rect.fromLTWH(0, 0, 24, 12)
+                        : _caretBox(caret);
+                    return Positioned.fromRect(
+                      rect: box,
+                      child: TypingField(
+                        session: session,
+                        height: box.height,
+                        onTyped: widget.onTyped,
+                        onUndo: widget.onUndo,
+                        onRedo: widget.onRedo,
+                      ),
+                    );
+                  },
+                ),
+              ],
+            ),
           ),
         );
       },

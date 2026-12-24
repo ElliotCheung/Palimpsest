@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
 import 'package:palimpsest_core/palimpsest_core.dart';
@@ -15,6 +16,9 @@ enum Tool { read, edit, move }
 /// The author of a change the person made themselves.
 const you = 'you';
 
+/// A place in the text of the paragraph that [line] of [page] is in.
+typedef TextPlace = ({int page, int line, int at});
+
 /// One step taken on the document, as the window words it.
 class StepNote {
   /// What was done: "Changed text".
@@ -23,7 +27,18 @@ class StepNote {
   /// [you], or the name of the assistant that suggested it.
   final String by;
   final int? page;
-  const StepNote(this.what, {this.by = you, this.page});
+
+  /// For a step taken while typing: where the caret was, on the pages as they
+  /// were before it and as they are with it. The typing goes on there when
+  /// the step is taken back, or put back.
+  final TextPlace? before, after;
+  const StepNote(
+    this.what, {
+    this.by = you,
+    this.page,
+    this.before,
+    this.after,
+  });
 
   /// "Changed text on page 3".
   String get words => page == null ? what : '$what on page ${page! + 1}';
@@ -50,8 +65,8 @@ class PickedDrawing extends Picked {
   PickedDrawing(this.page, this.drawing);
 }
 
-/// Lines of text picked together, to be moved or removed: a paragraph, or
-/// one line of it.
+/// Lines of text picked together, to be moved, removed or set to another
+/// width and height: a paragraph, or one line of it.
 class PickedBlock extends Picked {
   @override
   final int page;
@@ -60,25 +75,70 @@ class PickedBlock extends Picked {
   /// The line that was clicked: the one that stays picked when the
   /// paragraph is narrowed to a line.
   final PageLine at;
-  PickedBlock(this.page, this.lines, this.at);
 
-  bool get whole => lines.length > 1;
+  /// Whether it is one line picked out of a longer paragraph.
+  final bool narrowed;
+
+  /// All of the paragraph, over its columns and pages, with the blocks it
+  /// is set to. Null until the engine has said ([DocSession.pick] asks).
+  final PagePara? para;
+
+  /// What the person should know about the shape it was given.
+  final String? note;
+
+  PickedBlock(
+    this.page,
+    this.lines,
+    this.at, {
+    this.narrowed = false,
+    this.para,
+    this.note,
+  });
+
+  /// The paragraph [line] of page [m] is in. Of one that goes on in the next
+  /// column, the part in the column of [line]: the two stand apart, and move
+  /// apart.
+  factory PickedBlock.of(PageModel m, PageLine line) {
+    final lines = [
+      if (m.paraOf(line) case final para?)
+        for (final i in para.partOf(line.line))
+          if (i < m.lines.length) m.lines[i],
+    ];
+    return PickedBlock(m.page, lines.isEmpty ? [line] : lines, line);
+  }
+
+  /// Whether it is a paragraph of several lines, here or elsewhere.
+  bool get whole =>
+      !narrowed && (lines.length > 1 || (para?.lines.length ?? 1) > 1);
+
+  /// Which line of [para] was clicked, counted from 0; -1 when that is not
+  /// known.
+  int get slot {
+    if (para case final para?) {
+      for (final (slot, line) in para.on(page)) {
+        if (line == at.line) return slot;
+      }
+    }
+    return -1;
+  }
+
+  /// Which of the paragraph's parts this is: a block that can be given
+  /// another width and height. -1 when it cannot, or is not known to.
+  int get part => narrowed || slot < 0 ? -1 : para!.partAt(slot);
 
   /// The upright box around all of it.
-  Box get box {
-    var b = lines.first.quad.bounds;
-    for (final l in lines.skip(1)) {
-      final o = l.quad.bounds;
-      b = Box(
-        o.left < b.left ? o.left : b.left,
-        o.top < b.top ? o.top : b.top,
-        o.right > b.right ? o.right : b.right,
-        o.bottom > b.bottom ? o.bottom : b.bottom,
-      );
-    }
-    return b;
-  }
+  Box get box => boxAround([for (final l in lines) l.quad.bounds]);
 }
+
+/// The box around all of [boxes], of which there is at least one.
+Box boxAround(Iterable<Box> boxes) => boxes.reduce(
+  (a, b) => Box(
+    math.min(a.left, b.left),
+    math.min(a.top, b.top),
+    math.max(a.right, b.right),
+    math.max(a.bottom, b.bottom),
+  ),
+);
 
 /// Something chosen to be put on a page, which waits for the click that
 /// says where.
@@ -147,28 +207,47 @@ class PickedText extends Picked {
   PickedText(this.page, this.quads, this.text);
 }
 
-/// Text being typed into a paragraph, where it stands on the page. The page
-/// follows every keystroke; all of it is one step when the typing ends.
-class Typing {
-  final int page;
+/// Where a caret is drawn: its page, and its foot and its head there, in
+/// points.
+typedef Caret = (int page, (double, double, double, double));
 
-  /// A line of the paragraph, as the page numbered its lines when the
-  /// typing began: every keystroke starts again from the page as it was.
+/// Text being typed into a paragraph, where it stands. The page follows
+/// every keystroke, and so do the next ones when the paragraph goes on
+/// there; all of it is one step when the typing ends. Splitting the
+/// paragraph, joining it with another or giving it another shape is a step
+/// of its own, and the typing goes on after it in a new [Typing].
+class Typing {
+  /// A line of the paragraph and the page it is on, as they were numbered
+  /// when the typing began: every keystroke starts again from the pages as
+  /// they were.
+  final int page;
   int line;
+
+  /// The paragraph when the typing began.
+  final PagePara start;
 
   /// Set when the text is new on the page ([DocSession.putText]): every
   /// keystroke puts all of it there again.
   final NewText? fresh;
 
-  /// What is selected of the text, for the font controls: places in [want].
-  int from = 0, to = 0;
+  final Caret _head;
 
-  /// Whether the keys may go elsewhere for a moment (to the font controls
-  /// under the page) without the typing ending.
+  /// What is selected of the text, with the caret at [extent]: places in
+  /// [want]. The keys, the pages and the controls under them all go by it;
+  /// [DocSession.moveCaret] sets it.
+  int base = 0, extent = 0;
+  int get from => math.min(base, extent);
+  int get to => math.max(base, extent);
+
+  /// Whether the keys may go elsewhere for a moment (to the controls under
+  /// the page) without the typing ending.
   bool held = false;
 
-  /// Set when the keys should come back to the page (the font was set):
-  /// the page takes them, and clears this.
+  /// Whether the paragraph is just being split, or joined with another.
+  bool busy = false;
+
+  /// Set when the keys should come back to the page
+  /// ([DocSession.takeKeys]): the text field takes them, and clears this.
   bool refocus = false;
 
   /// Whether the page has to be set again though the text is the same (the
@@ -176,11 +255,15 @@ class Typing {
   bool stale = false;
 
   /// The paragraph's text when the typing began.
-  final String original;
+  String get original => start.text;
 
-  /// What has been typed so far, and what the page shows of it.
+  /// What has been typed so far, and what the page was last set to.
   String want;
   String shown;
+
+  /// The last text there was room for: what the page keeps showing when it
+  /// could not follow ([trouble]).
+  String good;
 
   /// The paragraph as the page has it now.
   PagePara para;
@@ -195,21 +278,101 @@ class Typing {
   /// in, a paragraph that grew.
   String? note;
 
-  Typing(this.page, this.line, this.para)
-    : original = para.text,
-      want = para.text,
-      shown = para.text,
+  Typing(this.page, this.line, this.start, this._head)
+    : want = start.text,
+      shown = start.text,
+      good = start.text,
+      para = start,
       fresh = null;
 
   Typing.fresh(this.page, NewText this.fresh)
     : line = -1,
-      original = '',
+      start = PagePara.none,
       want = '',
       shown = '',
-      para = const PagePara(lines: [], text: '', at: [], len: [], wraps: false);
+      good = '',
+      para = PagePara.none,
+      _head = (page, (0, 0, 0, 0));
 
   /// Whether what was typed is on the page.
   bool get settled => want == shown && !stale;
+
+  /// Where the caret stands while the page shows nothing of the text.
+  Caret get head => switch (fresh) {
+    null => _head,
+    final f => (page, (f.x, f.y + f.size * 1.2, f.x, f.y)),
+  };
+
+  /// Whether the paragraph can be split, joined with another and given
+  /// another shape. The engine says why not ([PagePara.fixed]).
+  bool get shapes => fresh == null && start.fixed == null;
+}
+
+/// A paragraph's block being given another width or height by hand. The page
+/// follows the hand, with the text set to the block again; all of it is one
+/// step when the hand lets go.
+class Shaping {
+  /// The paragraph as it was, and which of its parts was taken hold of:
+  /// every move of the hand starts again from there.
+  final PagePara start;
+  final int part;
+
+  /// The edges as they are wanted, in points of the part's page; null for
+  /// one that was not taken hold of.
+  double? left, right, bottom;
+
+  /// The edges the page shows, and the last ones there was room for.
+  (double?, double?, double?) shown = asItWas, good = asItWas;
+
+  /// Whether the page differs from what it was (a step stands for it).
+  bool live = false;
+
+  /// Why the page could not follow the hand, when it could not.
+  String? trouble;
+
+  Shaping(this.start, this.part);
+
+  static const (double?, double?, double?) asItWas = (null, null, null);
+  (double?, double?, double?) get want => (left, right, bottom);
+  bool get settled => want == shown;
+}
+
+/// Where [now] is not the same as [was]: from the first letter that differs
+/// up to the end of the last one, in [now].
+(int, int) _differs(String was, String now) {
+  var from = 0, same = 0;
+  while (from < was.length && from < now.length && was[from] == now[from]) {
+    from++;
+  }
+  while (same < was.length - from &&
+      same < now.length - from &&
+      was[was.length - 1 - same] == now[now.length - 1 - same]) {
+    same++;
+  }
+  return (from, now.length - same);
+}
+
+/// The place in [to] that place [at] of [from] is: the two are the same text,
+/// but one may have lost a space where a line ends.
+int samePlace(String from, int at, String to) {
+  if (from == to) return math.min(at, to.length);
+  var letters = 0, spaces = 0;
+  for (var i = 0; i < at && i < from.length; i++) {
+    if (from[i] == ' ') {
+      spaces++;
+    } else {
+      letters++;
+      spaces = 0;
+    }
+  }
+  var i = 0;
+  for (; i < to.length && letters > 0; i++) {
+    if (to[i] != ' ') letters--;
+  }
+  for (; i < to.length && spaces > 0 && to[i] == ' '; i++) {
+    spaces--;
+  }
+  return i;
 }
 
 /// A place the viewer is asked to bring into view.
@@ -282,6 +445,10 @@ class Refused implements Exception {
   String toString() => message;
 }
 
+class _Bell extends ChangeNotifier {
+  void ring() => notifyListeners();
+}
+
 /// One open PDF: what the window shows of it, what is picked, what was
 /// searched for, the steps taken and what assistants suggest. Every change
 /// goes through here to the engine, one at a time.
@@ -318,6 +485,7 @@ class DocSession extends ChangeNotifier {
     _letGo();
     jump.dispose();
     busy.dispose();
+    _caretMoves.dispose();
     // The engine lets go of the file; nothing waits for it.
     unawaited(
       engine.call('close', {'doc': doc}).catchError((_) => <String, dynamic>{}),
@@ -376,6 +544,45 @@ class DocSession extends ChangeNotifier {
   /// What is being done to the file that takes a while: "Saving".
   final busy = ValueNotifier<String?>(null);
 
+  // The pages that changes reached and that were not let go of yet.
+  final _reached = <int>{};
+  bool _reachedAll = false, _reachedLeads = false;
+
+  /// Asks the engine for a change, and remembers which pages it reached:
+  /// words that find no room go on to the next page, or come back from it.
+  Future<Json> _ask(String op, [Json args = const {}]) async {
+    final r = await engine.call(op, {'doc': doc, ...args});
+    if (touchedPages(r) case final pages?) {
+      _reached.addAll(pages);
+    } else {
+      _reachedAll = true;
+    }
+    if (leadsMoved(r)) _reachedLeads = true;
+    return r;
+  }
+
+  /// Lets go of what was read of the pages the last changes reached, and of
+  /// [also], so that they are read and drawn again. Those in [need] are read
+  /// first, so that the window is never without their lines.
+  Future<void> _renew({Iterable<int> need = const [], int? also}) async {
+    final all = _reachedAll, pages = {..._reached, ?also};
+    final leads = _reachedLeads || all;
+    _reachedAll = _reachedLeads = false;
+    _reached.clear();
+    final read = <int, PageModel>{};
+    try {
+      for (final page in need.toSet()) {
+        if (all || pages.contains(page) || !_models.containsKey(page)) {
+          read[page] = await _readModel(page);
+        }
+      }
+    } finally {
+      all ? _touchedAll() : pages.forEach(_touched);
+      if (leads) _touchedLeads();
+      _models.addAll(read);
+    }
+  }
+
   // -------------------------------------------------------------------
   // Pages: what can be edited on each, its form fields and its links.
 
@@ -415,6 +622,39 @@ class DocSession extends ChangeNotifier {
     await engine.call('model', {'doc': doc, 'page': page, 'carets': true}),
   );
 
+  /// The same as [model], for work that has its turn already ([_serial]).
+  Future<PageModel> _have(int page) async =>
+      _models[page] ??= await _readModel(page);
+
+  /// Line [line] of [page] as it is now, if that page is read.
+  PageLine? lineNow(int page, int line) {
+    final lines = _models[page]?.lines ?? const [];
+    return line >= 0 && line < lines.length ? lines[line] : null;
+  }
+
+  /// All of the paragraph that [line] of [page] is in, over its columns and
+  /// pages, with the blocks it is set to.
+  Future<PagePara> paragraph(int page, int line) =>
+      _serial(() => _paragraph(page, line));
+
+  Future<PagePara> _paragraph(int page, int line) async {
+    final r = await engine.call('paragraph', {
+      'doc': doc,
+      'page': page,
+      'line': line,
+    });
+    return PagePara.fromJson(r['para'] as Json);
+  }
+
+  /// The paragraph an answer to a change tells of, with its blocks: those
+  /// are only told when it is asked for by itself.
+  Future<PagePara> _inBlocks(Json answer) async {
+    final para = PagePara.fromJson(answer);
+    return para.lines.isEmpty
+        ? para
+        : para.inBlocksOf(await _paragraph(para.pages.first, para.lines.first));
+  }
+
   /// Reads [page]'s form fields and links, once, for the viewer.
   Future<void> extras(int page) {
     if (_fields.containsKey(page) && _links.containsKey(page)) {
@@ -446,35 +686,50 @@ class DocSession extends ChangeNotifier {
       _serial(() => engine.call('text', {'doc': doc, 'page': page}));
 
   List<OutlineItem>? _outline;
+  Future<List<OutlineItem>>? _outlineWork;
+  bool _outlineOld = false;
 
   /// The document's own table of contents; empty when it has none.
   List<OutlineItem>? get outlineNow => _outline;
-  Future<List<OutlineItem>> outline() async {
+  Future<List<OutlineItem>> outline() {
     final have = _outline;
-    if (have != null) return have;
-    return _serial(() async {
-      final items = [
-        for (final o
-            in (await engine.call('outline', {'doc': doc}))['outline'] as List)
-          OutlineItem.fromJson(o as Json),
-      ];
-      _outline = items;
-      _changed();
-      return items;
+    if (have != null && !_outlineOld) return Future.value(have);
+    return _outlineWork ??= _serial(() async {
+      try {
+        final r = await engine.call('outline', {'doc': doc});
+        final items = [
+          for (final o in r['outline'] as List) OutlineItem.fromJson(o as Json),
+        ];
+        _outline = items;
+        _outlineOld = false;
+        _changed();
+        return items;
+      } finally {
+        _outlineWork = null;
+      }
     });
   }
 
   void _touched(int page) {
     _models.remove(page);
     _fields.remove(page);
+    _links.remove(page);
     _stamps[page] = (_stamps[page] ?? 0) + 1;
   }
 
   void _touchedAll() {
     _models.clear();
     _fields.clear();
-    _links.clear();
     _allStamp++;
+  }
+
+  /// What links and the contents lead to went elsewhere. The contents that
+  /// are shown stay until they are read again.
+  void _touchedLeads() {
+    _links.clear();
+    if (_outline == null) return;
+    _outlineOld = true;
+    unawaited(outline().then((_) {}, onError: (_) {}));
   }
 
   // -------------------------------------------------------------------
@@ -487,7 +742,7 @@ class DocSession extends ChangeNotifier {
     _tool = value;
     _picked = null;
     _letGo();
-    if (_typing != null) unawaited(endTyping().catchError((_) => null));
+    unawaited(_finish().catchError((_) {}));
     _changed();
   }
 
@@ -516,10 +771,29 @@ class DocSession extends ChangeNotifier {
   void pick(Picked? value) {
     _picked = value;
     _letGo();
-    if (value != null && _typing != null) {
-      unawaited(endTyping().catchError((_) => null));
-    }
+    if (value != null) unawaited(_finish().catchError((_) {}));
     _changed();
+    if (value is PickedBlock) unawaited(_askAbout(value));
+  }
+
+  /// Asks how the paragraph that was picked stands over its columns and
+  /// pages, and whether it can be given another shape.
+  Future<void> _askAbout(PickedBlock picked) async {
+    if (picked.para != null) return;
+    try {
+      final para = await paragraph(picked.page, picked.at.line);
+      if (!identical(_picked, picked)) return;
+      _picked = PickedBlock(
+        picked.page,
+        picked.lines,
+        picked.at,
+        narrowed: picked.narrowed,
+        para: para,
+      );
+      _changed();
+    } catch (_) {
+      // It can still be moved and removed.
+    }
   }
 
   Placing? _placing;
@@ -544,9 +818,16 @@ class DocSession extends ChangeNotifier {
     _placing = value;
     if (value != null) {
       _picked = null;
-      if (_typing != null) unawaited(endTyping().catchError((_) => null));
+      unawaited(_finish().catchError((_) {}));
     }
     _changed();
+  }
+
+  /// Ends what follows the hand: a block being sized, text being typed. What
+  /// was done so far is kept.
+  Future<void> _finish() async {
+    if (_shaping != null) await endShaping();
+    if (_typing != null) await endTyping();
   }
 
   // -------------------------------------------------------------------
@@ -557,33 +838,78 @@ class DocSession extends ChangeNotifier {
   /// The paragraph being typed in, if one is.
   Typing? get typing => _typing;
 
-  /// Starts typing in the paragraph [line] of [page] is in. What was being
-  /// typed elsewhere is kept first.
-  Future<Typing?> startTyping(int page, PageLine line) async {
-    await endTyping();
-    _mayChange();
-    final m = await model(page);
-    if (_disposed || line.line >= m.lines.length) return null;
-    final para =
-        m.paraOf(m.lines[line.line]) ??
-        PagePara(
-          lines: [line.line],
-          text: line.text,
-          at: const [0],
-          len: [line.text.length],
-          wraps: false,
-        );
-    _picked = null;
-    _typing = Typing(page, para.lines.first, para);
-    _changed();
-    return _typing;
+  final _caretMoves = _Bell();
+
+  /// Tells when the caret, or what is selected of the text being typed, has
+  /// moved ([moveCaret]). Every page that shows some of the paragraph draws
+  /// it.
+  Listenable get caretMoves => _caretMoves;
+
+  /// Puts the caret before place [extent] of the text being typed, and
+  /// selects what is between it and [base].
+  void moveCaret(int base, int extent) {
+    final t = _typing;
+    if (t == null || _disposed) return;
+    base = base.clamp(0, t.want.length);
+    extent = extent.clamp(0, t.want.length);
+    if (t.base == base && t.extent == extent) return;
+    t
+      ..base = base
+      ..extent = extent;
+    _caretMoves.ring();
   }
+
+  /// Where the caret stands. Null when nothing is typed in, or while its page
+  /// is not read.
+  Caret? get caret {
+    final t = _typing;
+    if (t == null) return null;
+    if (t.para.lines.isEmpty) return t.head;
+    final (slot, index) = t.para.placeOf(t.extent);
+    final page = t.para.pages[slot];
+    final line = lineNow(page, t.para.lines[slot]);
+    return line == null ? null : (page, line.caret(index));
+  }
+
+  /// Gives the keys back to the text that is typed, after they were
+  /// elsewhere for a moment ([Typing.held]).
+  void takeKeys() {
+    _typing?.refocus = true;
+    _changed();
+  }
+
+  /// Starts typing in the paragraph [line] of [page] is in, all of it, over
+  /// its columns and pages. What was being typed elsewhere is kept first.
+  Future<Typing?> startTyping(int page, PageLine line) async {
+    await _finish();
+    _mayChange();
+    return _serial(() async {
+      final para = await _paragraph(page, line.line);
+      await _renew(need: para.pages);
+      final t = Typing(page, line.line, para, _headOf(para));
+      _picked = null;
+      _typing = t;
+      _changed();
+      return t;
+    });
+  }
+
+  /// Where a caret before the first letter of [para] stands.
+  Caret _headOf(PagePara para) {
+    final page = para.pages.first;
+    return (page, lineNow(page, para.lines.first)?.caret(0) ?? (0, 0, 0, 0));
+  }
+
+  /// Place [at] of the text of [para], as its pages are numbered now.
+  static TextPlace? _placeOn(PagePara para, int at) => para.lines.isEmpty
+      ? null
+      : (page: para.pages.first, line: para.lines.first, at: at);
 
   /// Starts new text on [page] with its top left corner at ([x], [y]); with
   /// a [width] its words are set to it. Nothing is on the page until
   /// something is typed.
   Future<Typing?> putText(int page, double x, double y, {double? width}) async {
-    await endTyping();
+    await _finish();
     _mayChange();
     final m = await model(page);
     if (_disposed) return null;
@@ -609,20 +935,30 @@ class DocSession extends ChangeNotifier {
     final t = _typing;
     if (t == null || t.want == text) return;
     t.want = text;
-    unawaited(_follow(t).catchError((_) {}));
+    unawaited(_follow().catchError((_) {}));
   }
 
   bool _following = false;
 
-  /// Brings the page up to what was typed. Keystrokes that arrive while the
-  /// engine works are taken together.
-  Future<void> _follow(Typing t) async {
+  /// Brings the pages up to what was typed, or to how the hand holds a
+  /// block. Keystrokes and moves that arrive while the engine works are
+  /// taken together.
+  Future<void> _follow() async {
     if (_following) return;
     _following = true;
     try {
       await _serial(() async {
-        while (!t.settled && !_disposed) {
-          await _retype(t);
+        while (!_disposed) {
+          final typing = _typing, shaping = _shaping;
+          if (shaping != null) {
+            // What is typed meanwhile waits for the hand to let go.
+            if (shaping.settled) break;
+            await _reshape(shaping);
+          } else if (typing != null && !typing.settled) {
+            await _retype(typing);
+          } else {
+            break;
+          }
           _changed();
         }
       });
@@ -631,120 +967,291 @@ class DocSession extends ChangeNotifier {
     }
   }
 
-  /// Sets the paragraph to what was typed, from the page as it was when the
-  /// typing began: the step taken for the keystrokes before goes first.
+  /// Sets the paragraph to what was typed, from the pages as they were when
+  /// the typing began: the step taken for the keystrokes before goes first.
+  /// Where there is no room for it, the page keeps the last there was.
   Future<void> _retype(Typing t) async {
     final want = t.want;
-    final args = {'doc': doc};
-    PagePara? para;
-    try {
-      if (t.live) {
-        await engine.call('undo', args);
-        t.live = false;
-      }
-      t.note = null;
-      t.stale = false;
+    var para = t.start;
+    final notes = <String>[];
+    Future<void> put(String text) async {
       if (t.fresh case final fresh?) {
-        if (want.trim().isNotEmpty) {
-          final r = await engine.call('insertText', {
-            'doc': doc,
-            'page': t.page,
-            'x': fresh.x,
-            'y': fresh.y,
-            'text': want,
-            'size': fresh.size,
-            'width': ?fresh.width,
-            'font': ?fresh.font,
-            if (fresh.bold) 'bold': true,
-            if (fresh.italic) 'italic': true,
-          });
-          t.live = r['changed'] == true;
-          t.line = r['line'] as int? ?? -1;
-        }
-      } else if (want != t.original) {
-        final r = await engine.call('type', {
-          'doc': doc,
+        if (text.trim().isEmpty) return;
+        final r = await _ask('insertText', {
           'page': t.page,
-          'line': t.line,
-          'text': want,
+          'x': fresh.x,
+          'y': fresh.y,
+          'text': text,
+          'size': fresh.size,
+          'width': ?fresh.width,
+          'font': ?fresh.font,
+          if (fresh.bold) 'bold': true,
+          if (fresh.italic) 'italic': true,
         });
-        t.live = r['changed'] == true;
-        if (r['para'] case final Json p) para = PagePara.fromJson(p);
-        if (r['font'] case final Json font) {
-          final name = font['name'] as String? ?? 'another font';
-          t.note = font['same'] == false
-              ? 'Some of it is set in $name: this file\'s own font has no such letters, and no font of the same design is on this computer.'
-              : 'The letters this file\'s font lacked come from $name on this computer.';
-        }
+        t
+          ..live = r['changed'] == true
+          ..line = r['line'] as int? ?? -1;
+        return;
       }
-      t.trouble = null;
-    } on EngineError catch (e) {
-      t.trouble = e.message;
-    } finally {
-      _touched(t.page);
-      await _refreshHistory();
-      final at = _history.position;
-      if (t.live) {
-        // One step for all of it, whatever was typed before.
-        if (_notes.length >= at) _notes.removeRange(at - 1, _notes.length);
-        while (_notes.length < at - 1) {
-          _notes.add(const StepNote('Changed the file'));
-        }
-        _notes.add(
-          StepNote(
-            t.fresh == null ? 'Changed text' : 'Added text',
-            page: t.page,
-          ),
+      if (text == t.original) return;
+      final r = await _ask('type', {
+        'page': t.page,
+        'line': t.line,
+        'text': text,
+      });
+      t.live = r['changed'] == true;
+      // Not told, the numbers its lines had are no longer to go by.
+      para = switch (r['para']) {
+        final Json p => await _inBlocks(p),
+        _ => PagePara.none,
+      };
+      if (r['font'] case final Json font) {
+        final name = font['name'] as String? ?? 'another font';
+        notes.add(
+          font['same'] == false
+              ? 'Some of it is set in $name: this file\'s own font has no such letters, and no font of the same design is on this computer.'
+              : 'The letters this file\'s font lacked come from $name on this computer.',
         );
       }
-      final m = await _readModel(t.page);
-      _models[t.page] = m;
-      final on = t.fresh == null || t.live;
-      final line = on && t.line >= 0 && t.line < m.lines.length
-          ? m.lines[t.line]
-          : null;
-      t.para =
-          para ??
-          (line == null ? null : m.paraOf(line)) ??
-          (line == null || t.fresh == null
-              ? const PagePara(
-                  lines: [],
-                  text: '',
-                  at: [],
-                  len: [],
-                  wraps: false,
-                )
-              : PagePara(
-                  lines: [line.line],
-                  text: line.text,
-                  at: const [0],
-                  len: [line.text.length],
-                  wraps: false,
-                ));
-      t.shown = want;
+      if (r['touches'] == true) notes.add(_touches);
     }
+
+    t
+      ..stale = false
+      ..trouble = null;
+    try {
+      if (t.live) {
+        await _ask('undo');
+        t.live = false;
+      }
+      try {
+        await put(want);
+        t.good = want;
+      } on EngineError catch (e) {
+        t.trouble = e.message;
+        try {
+          if (t.good != want) await put(t.good);
+        } on EngineError {
+          // Not in this font either: the page is as it was.
+          t.good = t.original;
+        }
+      }
+    } finally {
+      await _renew(need: {t.page, ...para.pages}, also: t.page);
+      await _refreshHistory();
+      if (t.fresh != null && t.live) {
+        para = _paraOn(_models[t.page]!, t.line) ?? para;
+      }
+      if (t.live) {
+        // One step for all of it, whatever was typed before.
+        final (from, to) = _differs(t.original, t.good);
+        _noteStep(
+          t.fresh != null
+              ? StepNote('Added text', page: t.page)
+              : StepNote(
+                  'Changed text',
+                  page: t.page,
+                  before: (page: t.page, line: t.line, at: from),
+                  after: _placeOn(para, to),
+                ),
+        );
+      }
+      t
+        ..para = para
+        ..note = notes.isEmpty ? null : notes.join(' ')
+        ..shown = want;
+    }
+  }
+
+  static const _touches = 'It now reaches over something else on the page.';
+
+  /// The paragraph line [line] of page [m] is in, as that page by itself has
+  /// it.
+  static PagePara? _paraOn(PageModel m, int line) {
+    if (line < 0 || line >= m.lines.length) return null;
+    final own = m.lines[line], para = m.paraOf(own);
+    return PagePara(
+      lines: para?.lines ?? [line],
+      pages: List.filled(para?.lines.length ?? 1, m.page),
+      text: para?.text ?? own.text,
+      at: para?.at ?? const [0],
+      len: para?.len ?? [own.text.length],
+      wraps: para?.wraps ?? false,
+    );
   }
 
   /// Ends the typing. With [keep] false the paragraph goes back to what it
-  /// was. Answers what was typed, to tell the person about it.
+  /// was when the typing in it began. Answers what was typed, to tell the
+  /// person about it; null when it had ended already.
   Future<Typing?> endTyping({bool keep = true}) async {
-    final t = _typing;
+    var t = _typing;
     if (t == null) return null;
-    if (!keep) t.want = t.original;
+    if (_shaping != null) await endShaping();
+    var ended = false;
     try {
-      await _follow(t);
-      // A follow that was already running has to finish too.
-      await _serial(() async {});
-      if (!t.settled) await _follow(t);
+      while (_typing != null) {
+        // A paragraph that was split or joined meanwhile is typed in anew:
+        // then that is what ends.
+        t = _typing!;
+        if (!keep) t.want = t.original;
+        await _follow();
+        // A follow that was already running has to finish too.
+        await _serial(() async {});
+        if (identical(_typing, t) && t.settled) break;
+      }
     } finally {
-      if (identical(_typing, t)) _typing = null;
+      ended = identical(_typing, t);
+      if (ended) _typing = null;
       if (_query.isNotEmpty) unawaited(search(_query, go: false));
       _changed();
     }
-    return t;
+    return ended ? t : null;
+  }
+
+  /// The typing goes on in [para], from a step that was just taken on it. It
+  /// now reads [want], with what was typed while the engine was at it.
+  void _goOn(
+    Typing t,
+    PagePara para,
+    String want, {
+    required int base,
+    required int extent,
+    String? note,
+  }) {
+    final next = Typing(para.pages.first, para.lines.first, para, _headOf(para))
+      ..want = want
+      ..base = base.clamp(0, want.length)
+      ..extent = extent.clamp(0, want.length)
+      ..held = t.held
+      ..refocus = t.refocus
+      ..note = note;
+    _typing = next;
+    if (!next.settled) unawaited(_follow().catchError((_) {}));
+  }
+
+  /// Runs [change] on the paragraph being typed in, once its page shows what
+  /// was typed ([text]). What is typed while it runs is not lost.
+  Future<void> _onTyped(
+    Future<void> Function(Typing t, String text) change,
+  ) async {
+    final t = _typing;
+    if (t == null || t.busy || t.fresh != null || _shaping != null) return;
+    t.busy = true;
+    try {
+      await _serial(() async {
+        if (!identical(t, _typing)) return;
+        _mayChange();
+        try {
+          while (!t.settled) {
+            await _retype(t);
+          }
+          if (t.trouble case final why?) throw Refused(why);
+          if (t.para.lines.isNotEmpty) await change(t, t.want);
+        } finally {
+          _changed();
+        }
+      });
+    } finally {
+      t.busy = false;
+    }
+  }
+
+  /// Makes two of the paragraph being typed in: the second starts with what
+  /// stands at place [at] of its text, and the typing goes on in it. What
+  /// was typed before is a step of its own.
+  Future<void> splitTyping(int at) {
+    final first = _typing?.want.substring(0, at) ?? '';
+    return _onTyped((t, text) async {
+      // Taken out again meanwhile: then there is nothing to split.
+      if (!text.startsWith(first)) return;
+      final page = t.para.pages.first, line = t.para.lines.first;
+      final read = await _paragraph(page, line);
+      final place = samePlace(text, at, read.text);
+      final r = ParaChange.fromJson(
+        await _ask('split', {'page': page, 'line': line, 'at': place}),
+      );
+      await _renew(need: r.para.pages);
+      await _refreshHistory();
+      _noteStep(
+        StepNote(
+          'Split a paragraph',
+          page: r.para.pages.first,
+          before: (page: page, line: line, at: place),
+          after: _placeOn(r.para, 0),
+        ),
+      );
+      final typed = t.want;
+      _goOn(
+        t,
+        r.para,
+        typed == text || !typed.startsWith(first)
+            ? r.para.text
+            : typed.substring(at),
+        base: t.base - at,
+        extent: t.extent - at,
+        note: _said(r),
+      );
+    });
+  }
+
+  /// Makes one of the paragraph being typed in and the one after it ([next])
+  /// or before it. The typing goes on in both, with the caret where it was.
+  Future<void> joinTyping({required bool next}) => _onTyped((t, text) async {
+    final page = t.para.pages.first, line = t.para.lines.first;
+    final r = ParaChange.fromJson(
+      await _ask('join', {
+        'page': page,
+        'line': line,
+        'with': next ? 'next' : 'previous',
+      }),
+    );
+    await _renew(need: r.para.pages);
+    await _refreshHistory();
+    final all = r.para.text, typed = t.want, note = _said(r);
+    // Up to the last letter of the first.
+    final end = all.substring(0, r.at).trimRight().length;
+    _noteStep(
+      StepNote(
+        'Joined two paragraphs',
+        page: page,
+        before: (page: page, line: line, at: next ? text.length : 0),
+        after: _placeOn(r.para, next ? end : r.at),
+      ),
+    );
+    if (next) {
+      // With what was typed after it meanwhile.
+      final want = typed == text ? all : typed + all.substring(end);
+      final most = typed == text ? end : typed.length;
+      _goOn(
+        t,
+        r.para,
+        want,
+        base: math.min(t.base, most),
+        extent: math.min(t.extent, most),
+        note: note,
+      );
+    } else {
+      _goOn(
+        t,
+        r.para,
+        typed == text ? all : all.substring(0, r.at) + typed,
+        base: t.base + r.at,
+        extent: t.extent + r.at,
+        note: note,
+      );
+    }
+  });
+
+  /// What the person should know about a change to a paragraph.
+  static String? _said(ParaChange r) {
+    final all = [?r.note, if (r.touches) _touches];
+    return all.isEmpty ? null : all.join(' ');
   }
 
   static List<String>? _families;
+
+  /// The font families of this computer, once they have been read.
+  static List<String> get familiesNow => _families ?? const [];
 
   /// The font families of this computer that text can be set in.
   Future<List<String>> fontFamilies() async {
@@ -774,49 +1281,264 @@ class DocSession extends ChangeNotifier {
       if (bold != null) fresh.bold = bold;
       if (italic != null) fresh.italic = italic;
       t.stale = true;
-      await _follow(t);
-      t.refocus = true;
-      _changed();
+      await _follow();
       if (t.trouble case final trouble?) throw Refused(trouble);
       return;
     }
-    final page = t.page, line = t.line;
-    final from = t.from < t.to ? t.from : t.to,
-        to = t.from < t.to ? t.to : t.from;
-    await endTyping();
-    try {
-      await _stepNow(
-        StepNote('Changed the font', page: page),
-        () => engine.call('style', {
-          'doc': doc,
-          'page': page,
-          'line': line,
-          if (to > from) ...{'from': from, 'to': to},
-          'font': ?font,
-          'size': ?size,
-          'bold': ?bold,
-          'italic': ?italic,
+    await _onTyped((t, text) async {
+      final page = t.para.pages.first, line = t.para.lines.first;
+      final read = await _paragraph(page, line);
+      final from = samePlace(text, t.from, read.text);
+      final to = samePlace(text, t.to, read.text);
+      final steps = _history.position;
+      final r = await _ask('style', {
+        'page': page,
+        'line': line,
+        if (to > from) ...{'from': from, 'to': to},
+        'font': ?font,
+        'size': ?size,
+        'bold': ?bold,
+        'italic': ?italic,
+      });
+      final para = switch (r['para']) {
+        final Json p => await _inBlocks(p),
+        _ => PagePara.none,
+      };
+      await _renew(need: para.pages, also: page);
+      await _refreshHistory();
+      if (_history.position > steps) {
+        _noteStep(
+          StepNote(
+            'Changed the font',
+            page: page,
+            before: (page: page, line: line, at: to),
+            after: _placeOn(para, to),
+          ),
+        );
+      }
+      if (para.lines.isEmpty) {
+        // It is not told where it stands now, so the typing ends here.
+        _typing = null;
+        return;
+      }
+      // The typing goes on where it was, with the same text selected.
+      _goOn(
+        t,
+        para,
+        t.want == text ? para.text : t.want,
+        base: t.base,
+        extent: t.extent,
+        note: r['touches'] == true ? _touches : null,
+      );
+    });
+  }
+
+  // -------------------------------------------------------------------
+  // The shape of a paragraph: how wide and how high its block is, and where
+  // one ends and the next begins.
+
+  Shaping? _shaping;
+
+  /// The block being sized, while a hand holds it.
+  Shaping? get shaping => _shaping;
+
+  /// Takes hold of part number [part] of [para], the paragraph that is
+  /// picked or typed in, to give it another width or height. False when it
+  /// cannot be now.
+  bool startShaping(PagePara para, int part) {
+    if (locked || _shaping != null || part < 0 || part >= para.parts.length) {
+      return false;
+    }
+    // Not before the page shows what was typed, nor while it is being split.
+    if (_typing case final t? when !t.settled || t.busy) return false;
+    _shaping = Shaping(para, part);
+    return true;
+  }
+
+  /// The edges the hand wants, in points of the part's page; null for one it
+  /// does not hold. The page follows, a moment later.
+  void shapeTo({double? left, double? right, double? bottom}) {
+    final s = _shaping;
+    if (s == null) return;
+    s
+      ..left = left
+      ..right = right
+      ..bottom = bottom;
+    if (!s.settled) unawaited(_follow().catchError((_) {}));
+  }
+
+  /// Sets the block to the edges that are wanted now, from the pages as they
+  /// were when the hand took hold of it.
+  Future<void> _reshape(Shaping s) async {
+    final want = s.want;
+    final at = s.start.parts[s.part];
+    ParaChange? made;
+    Future<void> set((double?, double?, double?) edges) async {
+      final (left, right, bottom) = edges;
+      final r = ParaChange.fromJson(
+        await _ask('shape', {
+          'page': at.page,
+          'line': s.start.lines[at.from],
+          'left': ?left,
+          'right': ?right,
+          'bottom': ?bottom,
         }),
       );
+      made = r;
+      s
+        ..live = r.changed
+        ..good = edges;
+    }
+
+    s.trouble = null;
+    try {
+      if (s.live) {
+        await _ask('undo');
+        s.live = false;
+      }
+      if (want == Shaping.asItWas) {
+        s.good = want;
+      } else {
+        await set(want);
+      }
+    } on EngineError catch (e) {
+      // There is no room for it like that: it stays as it last was.
+      s.trouble = e.message;
+      if (s.good != Shaping.asItWas) await set(s.good);
     } finally {
-      // The typing goes on where it was, with the same text selected.
-      final m = await model(page);
-      if (!_disposed &&
-          _typing == null &&
-          line < m.lines.length &&
-          m.lines[line].editable) {
-        final again = await startTyping(page, m.lines[line]);
-        if (again != null) {
-          final end = again.want.length;
-          again
-            ..from = from > end ? end : from
-            ..to = to > end ? end : to
-            ..held = true
-            ..refocus = true;
-          _changed();
+      final para = made?.para ?? s.start;
+      await _renew(need: para.pages, also: at.page);
+      await _refreshHistory();
+      final note = switch (made) {
+        null => null,
+        final r => _said(r),
+      };
+      final t = _typing;
+      if (s.live) {
+        _noteStep(
+          StepNote(
+            'Resized a paragraph',
+            page: at.page,
+            before: t == null ? null : _placeOn(s.start, t.extent),
+            after: t == null
+                ? null
+                : _placeOn(para, samePlace(t.want, t.extent, para.text)),
+          ),
+        );
+      }
+      if (t != null) {
+        t
+          ..para = para
+          ..note = note;
+      } else {
+        _picked = await _pickPart(para, s.part, note: note);
+      }
+      s.shown = want;
+    }
+  }
+
+  /// The hand lets go of the block. With [keep] false the paragraph goes
+  /// back to the shape it had. Answers what was done, to tell the person
+  /// about it.
+  Future<Shaping?> endShaping({bool keep = true}) async {
+    final s = _shaping;
+    if (s == null) return null;
+    if (!keep) {
+      s
+        ..left = null
+        ..right = null
+        ..bottom = null;
+    }
+    try {
+      while (identical(_shaping, s)) {
+        await _follow();
+        await _serial(() async {});
+        if (s.settled) break;
+      }
+    } finally {
+      if (identical(_shaping, s)) {
+        _shaping = null;
+        final t = _typing;
+        if (t != null && s.live) {
+          // The typing goes on from the paragraph as it stands now, with
+          // what was typed while the hand held it.
+          final want = t.want == t.shown ? t.para.text : t.want;
+          _goOn(
+            t,
+            t.para,
+            want,
+            base: samePlace(t.want, t.base, want),
+            extent: samePlace(t.want, t.extent, want),
+            note: t.note,
+          );
+        } else if (t != null && !t.settled) {
+          unawaited(_follow().catchError((_) {}));
         }
       }
+      _changed();
     }
+    return s;
+  }
+
+  /// Part number [part] of [para], to be picked; the last one when there are
+  /// not so many any more. For work that has its turn already.
+  Future<PickedBlock?> _pickPart(
+    PagePara para,
+    int part, {
+    String? note,
+  }) async {
+    if (part < 0 || para.parts.isEmpty) return null;
+    part = math.min(part, para.parts.length - 1);
+    final m = await _have(para.parts[part].page);
+    final (from, to) = para.linesOf(part);
+    final lines = [
+      for (final i in para.lines.sublist(from, to))
+        if (i < m.lines.length) m.lines[i],
+    ];
+    return lines.isEmpty
+        ? null
+        : PickedBlock(m.page, lines, lines.first, para: para, note: note);
+  }
+
+  /// Makes two of the paragraph that the picked line is in: the second
+  /// starts with that line, and is what is picked then.
+  Future<void> splitPicked() async {
+    final picked = _picked;
+    if (picked is! PickedBlock || picked.slot < 1) return;
+    await _step(
+      StepNote('Split a paragraph', page: picked.page),
+      () async => ParaChange.fromJson(
+        await _ask('split', {
+          'page': picked.page,
+          'line': picked.at.line,
+          'at': picked.para!.at[picked.slot],
+        }),
+      ),
+      repick: (r, _) => _pickPart(r.para, 0, note: _said(r)),
+    );
+  }
+
+  /// Makes one of the picked paragraph and the one after it ([next]) or
+  /// before it, and picks it.
+  Future<void> joinPicked({required bool next}) async {
+    final picked = _picked;
+    if (picked is! PickedBlock) return;
+    await _step(
+      StepNote('Joined two paragraphs', page: picked.page),
+      () async => ParaChange.fromJson(
+        await _ask('join', {
+          'page': picked.page,
+          'line': picked.at.line,
+          'with': next ? 'next' : 'previous',
+        }),
+      ),
+      // The part of it that was in hand: where the two meet.
+      repick: (r, _) {
+        final joint = next ? math.max(0, r.at - 1) : r.at;
+        final (slot, _) = r.para.placeOf(joint);
+        return _pickPart(r.para, r.para.partAt(slot), note: _said(r));
+      },
+    );
   }
 
   /// Selects the text between two points of [page] (in points), by
@@ -969,22 +1691,35 @@ class DocSession extends ChangeNotifier {
     if (locked) throw const Refused('This file needs its password first.');
   }
 
-  /// Runs one change on [page] and notes it as a step.
+  /// Words for the step that was taken last.
+  void _noteStep(StepNote note) {
+    final at = _history.position;
+    if (at < 1) return;
+    if (_notes.length >= at) _notes.removeRange(at - 1, _notes.length);
+    while (_notes.length < at - 1) {
+      _notes.add(const StepNote('Changed the file'));
+    }
+    _notes.add(note);
+  }
+
+  /// Runs one change and notes it as a step. What is picked stays picked, or
+  /// is what [repick] makes of it: found before the window hears of the
+  /// change, so that it does not let go of it for a moment.
   Future<T> _step<T>(
     StepNote note,
     Future<T> Function() change, {
     bool Function(T result)? made,
-    bool keepPicked = true,
+    Future<Picked?> Function(T result, Picked? had)? repick,
   }) async {
-    await endTyping();
-    return _stepNow(note, change, made: made, keepPicked: keepPicked);
+    await _finish();
+    return _stepNow(note, change, made: made, repick: repick);
   }
 
   Future<T> _stepNow<T>(
     StepNote note,
     Future<T> Function() change, {
     bool Function(T result)? made,
-    bool keepPicked = true,
+    Future<Picked?> Function(T result, Picked? had)? repick,
   }) => _serial(() async {
     _mayChange();
     final before = _history.position;
@@ -992,28 +1727,26 @@ class DocSession extends ChangeNotifier {
     try {
       result = await change();
     } finally {
-      if (note.page case final page?) {
-        _touched(page);
-      } else {
-        _touchedAll();
-      }
+      await _renew(also: note.page);
       await _refreshHistory();
     }
     if (_history.position > before && (made?.call(result) ?? true)) {
-      if (_notes.length > before) _notes.removeRange(before, _notes.length);
-      while (_notes.length < _history.position - 1) {
-        _notes.add(const StepNote('Changed the file'));
-      }
-      _notes.add(note);
+      _noteStep(note);
     }
-    _afterChange(keepPicked: keepPicked);
+    if (repick != null) {
+      _picked = await repick(result, _picked);
+    } else {
+      _pickAgain();
+    }
+    if (_query.isNotEmpty) unawaited(search(_query, go: false));
+    _changed();
     return result;
   });
 
-  void _afterChange({bool keepPicked = true}) {
-    // What was picked may have moved or gone: it is picked again from the
-    // page as it is now.
-    final picked = keepPicked ? _picked : null;
+  /// What was picked may have moved or gone: it is picked again from the
+  /// page as it is now.
+  void _pickAgain() {
+    final picked = _picked;
     _picked = null;
     if (picked is PickedDrawing) {
       unawaited(
@@ -1035,10 +1768,15 @@ class DocSession extends ChangeNotifier {
               picked.lines.any((l) => l.line >= m.lines.length)) {
             return;
           }
-          _picked = PickedBlock(picked.page, [
-            for (final l in picked.lines) m.lines[l.line],
-          ], m.lines[picked.at.line]);
+          final again = PickedBlock(
+            picked.page,
+            [for (final l in picked.lines) m.lines[l.line]],
+            m.lines[picked.at.line],
+            narrowed: picked.narrowed,
+          );
+          _picked = again;
           _changed();
+          unawaited(_askAbout(again));
         }, onError: (_) {}),
       );
     }
@@ -1065,8 +1803,6 @@ class DocSession extends ChangeNotifier {
         }, onError: (_) {}),
       );
     }
-    if (_query.isNotEmpty) unawaited(search(_query, go: false));
-    _changed();
   }
 
   /// Changes the text of line [line] on [page] to [text]. [fit] is `auto`
@@ -1085,8 +1821,7 @@ class DocSession extends ChangeNotifier {
       page: page,
     ),
     () async => EditResult.fromJson(
-      await engine.call('editLine', {
-        'doc': doc,
+      await _ask('editLine', {
         'page': page,
         'line': line,
         'text': text,
@@ -1110,13 +1845,12 @@ class DocSession extends ChangeNotifier {
       by: by,
       page: page,
     ),
-    () => engine.call('remove', {
-      'doc': doc,
+    () => _ask('remove', {
       'page': page,
       if (lines.isNotEmpty) 'lines': lines,
       if (drawings.isNotEmpty) 'drawings': drawings,
     }),
-    keepPicked: false,
+    repick: (_, _) async => null,
   );
 
   /// Moves lines or drawings of [page] by ([dx], [dy]) points.
@@ -1127,28 +1861,33 @@ class DocSession extends ChangeNotifier {
     required double dx,
     required double dy,
     String by = you,
-  }) async {
-    final had = _picked;
-    await _step(
-      StepNote(
-        drawings.isNotEmpty && lines.isEmpty ? 'Moved a picture' : 'Moved text',
-        by: by,
-        page: page,
-      ),
-      () => engine.call('move', {
-        'doc': doc,
-        'page': page,
-        if (lines.isNotEmpty) 'lines': lines,
-        if (drawings.isNotEmpty) 'drawings': drawings,
-        'dx': dx,
-        'dy': dy,
-      }),
-      // Lines are numbered as they stand on the page, so a moved line may
-      // have another number now: it is found again where it went.
-      keepPicked: lines.isEmpty,
-    );
-    if (lines.isEmpty || had == null || had.page != page || _disposed) return;
-    final m = await model(page);
+  }) => _step(
+    StepNote(
+      drawings.isNotEmpty && lines.isEmpty ? 'Moved a picture' : 'Moved text',
+      by: by,
+      page: page,
+    ),
+    () => _ask('move', {
+      'page': page,
+      if (lines.isNotEmpty) 'lines': lines,
+      if (drawings.isNotEmpty) 'drawings': drawings,
+      'dx': dx,
+      'dy': dy,
+    }),
+    repick: lines.isEmpty ? null : (_, had) => _movedPick(had, page, dx, dy),
+  );
+
+  /// What was picked, after lines of [page] were moved by ([dx], [dy]).
+  /// Lines are numbered as they stand on the page, so a moved line may have
+  /// another number now: it is found again where it went.
+  Future<Picked?> _movedPick(
+    Picked? had,
+    int page,
+    double dx,
+    double dy,
+  ) async {
+    if (had == null || had.page != page) return had;
+    final m = await _have(page);
     PageLine? moved(PageLine was) {
       final from = was.quad.bounds;
       for (final l in m.lines) {
@@ -1162,17 +1901,23 @@ class DocSession extends ChangeNotifier {
       return null;
     }
 
-    if (_picked != null) return;
     if (had is PickedBlock) {
       final now = [for (final l in had.lines) ?moved(l)];
       final at = moved(had.at);
-      if (now.length == had.lines.length && at != null) {
-        _picked = PickedBlock(page, now, at);
-      }
-    } else if (had is PickedLine) {
-      if (moved(had.line) case final line?) _picked = PickedLine(page, line);
+      if (now.length != had.lines.length || at == null) return null;
+      return PickedBlock(
+        page,
+        now,
+        at,
+        narrowed: had.narrowed,
+        para: await _paragraph(page, at.line),
+      );
     }
-    _changed();
+    if (had is PickedLine) {
+      final line = moved(had.line);
+      return line == null ? null : PickedLine(page, line);
+    }
+    return null;
   }
 
   /// Puts the picture in [file] on [page] with its top left corner at
@@ -1194,8 +1939,7 @@ class DocSession extends ChangeNotifier {
         by: by,
         page: page,
       ),
-      () => engine.call('insertImage', {
-        'doc': doc,
+      () => _ask('insertImage', {
         'page': page,
         'path': file,
         'x': x,
@@ -1203,7 +1947,7 @@ class DocSession extends ChangeNotifier {
         'width': ?width,
         if (signature) 'as': 'signature',
       }),
-      keepPicked: false,
+      repick: (_, _) async => null,
     );
     if (_placing case PlacingPicture(
       file: final waiting,
@@ -1235,8 +1979,7 @@ class DocSession extends ChangeNotifier {
     String by = you,
   }) => _step(
     StepNote('Added text', by: by, page: page),
-    () => engine.call('insertText', {
-      'doc': doc,
+    () => _ask('insertText', {
       'page': page,
       'x': x,
       'y': y,
@@ -1249,7 +1992,9 @@ class DocSession extends ChangeNotifier {
     }),
   );
 
-  /// The paragraph [line] of [page] is in now reads [text].
+  /// What stands on [page] of the paragraph [line] is in now reads [text].
+  /// An assistant reads page by page: what stands on another one is not its
+  /// to leave out.
   Future<void> setParagraph(
     int page,
     int line,
@@ -1257,17 +2002,17 @@ class DocSession extends ChangeNotifier {
     String by = you,
   }) => _step<Json>(
     StepNote('Changed text', by: by, page: page),
-    () => engine.call('type', {
-      'doc': doc,
+    () => _ask('type', {
       'page': page,
       'line': line,
       'text': text,
+      'within': 'page',
     }),
     made: (r) => r['changed'] == true,
   );
 
-  /// Sets the paragraph [line] of [page] is in, or the part of it between
-  /// [from] and [to], in another font.
+  /// Sets what stands on [page] of the paragraph [line] is in, or the part
+  /// of that between [from] and [to], in another font.
   Future<void> setFont(
     int page,
     int line, {
@@ -1280,8 +2025,7 @@ class DocSession extends ChangeNotifier {
     String by = you,
   }) => _step(
     StepNote('Changed the font', by: by, page: page),
-    () => engine.call('style', {
-      'doc': doc,
+    () => _ask('style', {
       'page': page,
       'line': line,
       if (from != null && to != null && to > from) ...{'from': from, 'to': to},
@@ -1289,6 +2033,7 @@ class DocSession extends ChangeNotifier {
       'size': ?size,
       'bold': ?bold,
       'italic': ?italic,
+      'within': 'page',
     }),
   );
 
@@ -1296,8 +2041,7 @@ class DocSession extends ChangeNotifier {
   Future<void> resize(int page, int drawing, Box box, {String by = you}) =>
       _step(
         StepNote('Resized a picture', by: by, page: page),
-        () => engine.call('place', {
-          'doc': doc,
+        () => _ask('place', {
           'page': page,
           'drawing': drawing,
           'box': box.toJson(),
@@ -1312,12 +2056,8 @@ class DocSession extends ChangeNotifier {
     String by = you,
   }) => _step(
     StepNote('Replaced a picture', by: by, page: page),
-    () => engine.call('replaceImage', {
-      'doc': doc,
-      'page': page,
-      'drawing': drawing,
-      'path': file,
-    }),
+    () =>
+        _ask('replaceImage', {'page': page, 'drawing': drawing, 'path': file}),
   );
 
   /// The picture [drawing] of [page] as the file holds it: 'jpg' when it is
@@ -1351,8 +2091,7 @@ class DocSession extends ChangeNotifier {
     String by = you,
   }) => _step(
     StepNote('Filled in a field', by: by, page: page),
-    () => engine.call('field', {
-      'doc': doc,
+    () => _ask('field', {
       'page': page,
       'widget': widget,
       'value': ?value,
@@ -1364,24 +2103,41 @@ class DocSession extends ChangeNotifier {
   Future<StepNote?> redo() => _undoRedo('redo');
 
   /// Takes the last step back, or puts it back; answers which step it was.
+  /// What was typed last is a step like any other. Typing goes on where the
+  /// step was taken; it ends when that was not in a paragraph's text.
   Future<StepNote?> _undoRedo(String op) async {
-    await endTyping();
-    return _undoRedoNow(op);
+    if (_shaping != null) await endShaping();
+    return _serial(() async {
+      _mayChange();
+      final t = _typing;
+      while (t != null && !t.settled) {
+        await _retype(t);
+      }
+      final undo = op == 'undo';
+      final note = undo ? lastStep : nextStep;
+      final steps = _history.position;
+      await _ask(op);
+      final place = undo ? note?.before : note?.after;
+      final para = t == null || place == null
+          ? null
+          : await _paragraph(place.page, place.line);
+      await _renew(need: para?.pages ?? const []);
+      await _refreshHistory();
+      if (_history.position == steps) {
+        _changed();
+        return null;
+      }
+      _picked = null;
+      if (t != null && para != null) {
+        _goOn(t, para, para.text, base: place!.at, extent: place.at);
+      } else {
+        _typing = null;
+      }
+      if (_query.isNotEmpty) unawaited(search(_query, go: false));
+      _changed();
+      return note ?? const StepNote('A change');
+    });
   }
-
-  Future<StepNote?> _undoRedoNow(String op) => _serial(() async {
-    _mayChange();
-    final note = op == 'undo' ? lastStep : nextStep;
-    final before = _history.position;
-    await engine.call(op, {'doc': doc});
-    _touchedAll();
-    await _refreshHistory();
-    _picked = null;
-    if (_query.isNotEmpty) unawaited(search(_query, go: false));
-    _changed();
-    if (_history.position == before) return null;
-    return note ?? const StepNote('A change');
-  });
 
   /// Writes the document to its own file, or to [to]. [protect] is `keep`
   /// (as the file was), `none`, or `password` with [password].
@@ -1390,7 +2146,7 @@ class DocSession extends ChangeNotifier {
     String protect = 'keep',
     String? password,
   }) async {
-    await endTyping();
+    await _finish();
     return _saveNow(to: to, protect: protect, password: password);
   }
 
@@ -1419,7 +2175,7 @@ class DocSession extends ChangeNotifier {
   /// Writes a copy to [to] and leaves this window on the file it has, with
   /// whatever is not saved there yet.
   Future<String> saveCopy(String to) async {
-    await endTyping();
+    await _finish();
     return _saveCopyNow(to);
   }
 

@@ -82,6 +82,9 @@ abstract final class AppIcons {
   /// text-italic
   static const italic = IconData(0xe5c0, fontFamily: _font);
 
+  /// arrows-in-line-vertical
+  static const join = IconData(0xe532, fontFamily: _font);
+
   /// key
   static const key = IconData(0xe2d6, fontFamily: _font);
 
@@ -109,6 +112,9 @@ abstract final class AppIcons {
   /// files
   static const pages = IconData(0xe710, fontFamily: _font);
 
+  /// paragraph
+  static const paragraph = IconData(0xe960, fontFamily: _font);
+
   /// cursor-text
   static const read = IconData(0xe7d8, fontFamily: _font);
 
@@ -132,6 +138,9 @@ abstract final class AppIcons {
 
   /// signature
   static const signature = IconData(0xebac, fontFamily: _font);
+
+  /// split-vertical
+  static const split = IconData(0xe876, fontFamily: _font);
 
   /// swap
   static const swap = IconData(0xe83c, fontFamily: _font);

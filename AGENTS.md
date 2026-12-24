@@ -22,9 +22,19 @@ that work.
   answered in `native/`, never again in Dart. The window and the assistant link
   only pass the answer on.
 - **A change moves as little as it can.** Typing sets its paragraph again
-  (`native/src/para.cpp`); lines the change does not reach are not rewritten,
-  and the page below only makes room. What cannot be done cleanly is refused
-  and said, not approximated.
+  (`native/src/para.cpp`), and so does another shape, a split or a join
+  (`lay.cpp`); lines the change does not reach are not rewritten, and what
+  follows only makes room, whole lines at a time, from page to page where the
+  text runs on (`flow.cpp`). What cannot be done cleanly is refused and said,
+  not approximated.
+- **What belongs to words goes with them.** A change says where each letter went
+  (`Anew` and `Flow` in `para.h`), and the rules drawn with them (`along.cpp`),
+  the links, what those lead to and a reader's marks (`links.cpp`) and the
+  notes at the foot (`flow.cpp`) go by that. A new kind of change has to say it
+  too, and nothing is left behind without a word.
+- **What the person made of a paragraph is in the file** (the `/Palimpsest`
+  marks, [docs/design.md](docs/design.md)). A change that writes text anew
+  keeps the marks, and a mark wins over what the lines look like.
 - **A substitution is said.** When a font, a width or a position is not exactly
   what the file had, the result carries a `note`, and the window shows it.
 - **MuPDF errors travel by longjmp.** Keep C++ objects with destructors out of
@@ -116,5 +126,6 @@ use when, and how the apps speak. Build on it before building anything here.
    not vendor or fork the package to get round it.
 
 Still Palimpsest's own, until a second app needs them: the page sheet and its marks
-(`app/lib/ui/page_sheet.dart`), the dialogs in `app/lib/ui/dialogs.dart` (built on `PaperDialog`),
-and the assistant pieces in `app/lib/ui/assistant.dart`, which began as Folio's.
+(`app/lib/ui/page_sheet.dart`), the unseen field that takes the keys for all sheets
+(`app/lib/ui/typing_field.dart`), the dialogs in `app/lib/ui/dialogs.dart` (built on
+`PaperDialog`), and the assistant pieces in `app/lib/ui/assistant.dart`, which began as Folio's.

@@ -25,13 +25,26 @@ See "What is tested" below. The design is in [docs/design.md](docs/design.md).
 - **Edit text**: click into a paragraph and type, as in Word. The paragraph
   sets itself again as you go, justified lines stay justified, and when it
   needs another line what is under it makes room. A paragraph with indices,
-  exponents or a formula in its lines is set again like any other. The
-  columns of a page are read apart, and a paragraph cut by the foot of one
-  column goes on at the head of the next: words you add in the first move
-  over into the second. Double-spaced text is read as paragraphs too. Text
-  does not run on to the next page. A letter the file's subset font lacks
-  comes from the same or a similar font on your computer, and Palimpsest
-  tells you when it did that.
+  exponents or a formula in its lines is set again like any other, and so is
+  double-spaced text; the items of a list are paragraphs of their own. A
+  letter the file's subset font lacks comes from the same or a similar font
+  on your computer, and Palimpsest tells you when it did that.
+- **Shape paragraphs**: the paragraph you type in, or pick with the Move tool,
+  has a frame. Drag its sides to make it narrower or wider, and its foot to
+  make it higher or lower: the text sets itself again inside it. Enter splits
+  a paragraph at the cursor; Backspace at its start or Delete at its end joins
+  it with the one there, and the bar under the page has buttons for both. The
+  file remembers what you made of a paragraph.
+- **Text over columns and pages**: a paragraph cut by the foot of a column or
+  a page is one with its rest at the head of the next. Lines that find no room
+  any more go on there, and come back when there is room again; running heads
+  and page numbers stay where they are, and a footnote goes to the page that
+  has its mark. No page is added: where the last one is full, Palimpsest says
+  so.
+- **What belongs to words goes with them**: links such as citations,
+  underlines, and the highlights and comments you put on with a PDF reader stay
+  on their words when these move, also to another page, and links and the
+  contents still lead to the right place.
 - **Fonts**: while you type, the bar under the page sets what is selected (or
   the whole paragraph) in another font family of your computer, another size,
   bold or italic.
@@ -175,19 +188,25 @@ By the checks on GitHub, on Windows (x64), Linux (x64) and macOS (Apple
 silicon), against the sample files in `testdata/` (pdfLaTeX, XeLaTeX with
 Chinese, LibreOffice Writer, a form, AES-256 and RC4 protection, an outline
 with links and a picture, two columns, a font with an incomplete list of
-widths, a made-up journal page and a double-spaced page):
+widths, a made-up journal page and a double-spaced page, a made-up book of
+five pages, a list over three, a made-up paper with citations, notes and
+underlined words):
 
 - the engine through `core/test` (open, locked and restricted files, text
   edits and their layout, paragraphs with formulas, two columns and a
-  paragraph that runs from one into the other, squeezed lines, double
-  spacing, letter widths, fonts and sizes, new text, pictures, their size
-  and their saving to a file, forms, undo, save and protection);
+  paragraph that runs from one into the other, text and lists that run from
+  page to page, paragraphs made narrower, higher, two of one and one of two,
+  links and what they lead to, underlines, notes and a reader's marks that go
+  with their words, squeezed lines, double spacing, letter widths, fonts and
+  sizes, new text, pictures, their size and their saving to a file, forms,
+  undo, save and protection);
 - the window through `app/test` (open, password, find, select and copy, type
   into a paragraph on the page, a paragraph that grows, typing across two
-  columns, set words in another size, add text, a picture and a signature,
-  move a paragraph, move, size and remove a picture, save a picture to a
-  file, fill a form, save, close with changes, accept and dismiss an
-  assistant's suggestions);
+  columns and from page to page, links and contents after that, size a
+  paragraph by its handles, split and join paragraphs, set words in another
+  size, add text, a picture and a signature, move a paragraph, move, size and
+  remove a picture, save a picture to a file, fill a form, save, close with
+  changes, accept and dismiss an assistant's suggestions);
 - the assistant link through `app/test/agent*` (permission, every tool, the MCP
   protocol itself), and on Linux and macOS the socket itself
   (`core/test/agent_socket_test.dart`);

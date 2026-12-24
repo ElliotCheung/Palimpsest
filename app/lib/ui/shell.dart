@@ -392,6 +392,9 @@ class AppShellState extends State<AppShell> {
       showToast(
         context,
         switch (picked) {
+          PickedBlock(whole: true, :final para, :final lines)
+              when para != null && lines.length < para.lines.length =>
+            'Removed the part of the paragraph on page ${picked.page + 1}',
           PickedBlock(whole: true) =>
             'Removed the paragraph from page ${picked.page + 1}',
           PickedLine() ||
@@ -953,8 +956,14 @@ class AppShellState extends State<AppShell> {
           command(LogicalKeyboardKey.digit0): _view.fit,
           const SingleActivator(LogicalKeyboardKey.f2): () =>
               session.tool = session.tool == Tool.read ? Tool.edit : Tool.read,
-          const SingleActivator(LogicalKeyboardKey.escape): () =>
-              session.pick(null),
+          const SingleActivator(LogicalKeyboardKey.escape): () {
+            // A block that is just being sized goes back to what it was.
+            session.shaping == null
+                ? session.pick(null)
+                : unawaited(
+                    session.endShaping(keep: false).catchError((_) => null),
+                  );
+          },
           const SingleActivator(LogicalKeyboardKey.delete): () {
             switch (session.picked) {
               case final PickedDrawing picked:
