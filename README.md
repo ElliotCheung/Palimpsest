@@ -10,9 +10,9 @@ waits for you.
 A palimpsest is a page that was written on again while the first writing still
 shows. The icon is that: a slip of clay and its outline in pen, a step apart.
 
-Status: **0.2.0. It builds, passes its tests and starts on Windows, Linux and
-macOS on GitHub's build machines. Its author has tried it by hand on Windows;
-nobody has used it on macOS yet.**
+Status: **0.2.1. GitHub's build machines build it, run its tests and start it on
+Windows, Linux and macOS. Its author has tried 0.2.0 by hand on Windows; nobody
+has used it on macOS yet.**
 See "What is tested" below. The design is in [docs/design.md](docs/design.md).
 
 ## What it does
@@ -218,7 +218,8 @@ underlined words):
 
 By hand: on Linux, opening a file and typing into a paragraph with real key
 presses; on Windows, the author tried what is new in 0.2.0 with an installer
-that the Windows check built.
+that the Windows check built. What is new in 0.2.1 the tests try with simulated
+mouse and keys, on the made-up samples.
 
 Not tested yet:
 

@@ -1,6 +1,6 @@
 ; The installer for Palimpsest, built with Inno Setup 6 (jrsoftware.org).
 ;
-;   ISCC.exe /DAppVersion=0.2.0 installer\palimpsest.iss
+;   ISCC.exe /DAppVersion=0.2.1 installer\palimpsest.iss
 ;
 ; or, with the folder and the version worked out, tool\installer.ps1.
 ;
