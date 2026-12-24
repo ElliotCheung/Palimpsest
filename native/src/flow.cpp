@@ -1017,7 +1017,6 @@ class Bodies {
         a++;
         continue;
       }
-      if (page > 0 && carriesOn(page - 1, m, row, column.left)) break;
       int text = 0, head = 0;
       float usual = 1e9f;  // where the first text of the pages near it stands, or stood
       for (int on = page - kNear; on <= page + kNear; on++) {
@@ -1044,6 +1043,12 @@ class Bodies {
           }
         }
       if (text > 0) break;
+      // A row where the pages near have their heads, or over where their
+      // text starts, is a head, whatever it says: one that changes from page
+      // to page stands there too. Only a row at the height of the text may
+      // be the last line of what the page before did not finish.
+      const bool over = head > 0 || row.em < 0.92f * em || (usual < 1e8f && row.y < usual - 0.5f * leading);
+      if (!over && page > 0 && carriesOn(page - 1, m, row, column.left)) break;
       if (row.heading) {
         // A bold running head, or the heading of a part that starts here?
         if (usual < 1e8f && row.y < usual - 1.2f * leading) {
@@ -1053,7 +1058,7 @@ class Bodies {
         }
         break;
       }
-      if (head > 0 || row.em < 0.92f * em || (usual < 1e8f && row.y < usual - 0.5f * leading)) {
+      if (over) {
         a++;
         continue;
       }
@@ -2125,6 +2130,11 @@ struct Flow::State {
     // Text that starts lower than on the other pages is an opening.
     const float top = usualHead(s.nextPage, s.body->em);
     if (top > 0 && head.y > top + 1.6f * s.body->leading) return;
+    // Full pages that each end with a whole paragraph, one after another: by
+    // chance that is rare, and by design it is a page for each letter or
+    // entry. With fewer of them to go by the text goes on, and that is said
+    // (onLooks).
+    if (standAlone(s.page)) return;
     s.on = true;
   }
 
@@ -2466,6 +2476,18 @@ struct Flow::State {
 
   // Whether a sign that may be the mark of a note, where the notes are not
   // clear, went to another column in a new row.
+  // The first page that lines went over to by the look of the pages alone:
+  // no paragraph near is cut by a page's foot. -1: there is none.
+  int onLooks() const {
+    for (size_t i = 0; i + 1 < stands.size(); i++) {
+      if (stands[i].linked || stands[i].page == stands[i + 1].page) continue;
+      bool over = false;
+      for (const Cell& cell : stands[i + 1].cells) over = over || cell.from <= static_cast<int>(i);
+      if (over && !const_cast<State*>(this)->runsNear(stands[i].page)) return stands[i + 1].page;
+    }
+    return -1;
+  }
+
   bool strayed() const {
     for (const Stand& s : stands)
       for (const Cell& cell : s.cells) {
@@ -2593,6 +2615,25 @@ struct Flow::State {
       before = static_cast<int>(r);
     }
     if (!s.cells.empty()) s.tail = s.cells.back().y;
+  }
+
+  // Whether the pages near one look like each other but stand each for
+  // itself: at least three of them are full to the foot, and none hands on a
+  // paragraph.
+  bool standAlone(int page) {
+    if (runsNear(page)) return false;
+    int whole = 0;
+    for (int on = std::max(0, page - kNear); on <= page + kNear && on < bodies.count(); on++) {
+      const Body& body = bodies.at(on);
+      for (size_t c = 0; c < body.columns.size(); c++) {
+        const Body::Column& column = body.columns[c];
+        int next = 0, there = 0;
+        if (column.rows.size() < 6 || !bodies.next(on, static_cast<int>(c), &next, &there)) continue;
+        const fz_rect& sheet = body.m->bounds;
+        if (column.rows.back().y >= sheet.y0 + 0.68f * (sheet.y1 - sheet.y0)) whole++;
+      }
+    }
+    return whole >= 3;
   }
 
   // Whether text is known to run on from column to column near a page: a
@@ -3214,6 +3255,7 @@ Flow::Call Flow::calls(const Anew::Name& letter) const {
 }
 
 bool Flow::strayed() const { return state_->strayed(); }
+int Flow::onLooks() const { return state_->onLooks(); }
 
 const std::vector<Flow::Row>& Flow::rows() const { return state_->fresh; }
 

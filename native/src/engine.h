@@ -191,6 +191,7 @@ struct Run {
   std::shared_ptr<const Paint> fill;
   Mark mark;                     // the paragraph of the person's it is written as part of
   int sheet = 0;                 // which page, in a model of several
+  std::vector<int> clips;        // the clips it is drawn inside of (PageModel::clips), on its own page
 };
 
 // An image, form XObject or inline image drawn by the page.
@@ -202,6 +203,7 @@ struct Drawing {
   fz_quad quad{};
   int width = 0, height = 0;
   int sheet = 0;
+  std::vector<int> clips;  // see Run
 };
 
 // How a thin rule is drawn: all it takes to draw it again, as long as its
@@ -230,6 +232,7 @@ struct PathInfo {
   // The line of text it is drawn with, where it is an underline, a line
   // through words, the bar of a root or of a fraction (along.cpp).
   int line = -1;
+  std::vector<int> clips;  // see Run
 };
 
 struct LineAtom {
@@ -328,6 +331,7 @@ struct PageModel {
   std::vector<Run> runs;
   std::vector<Drawing> drawings;
   std::vector<PathInfo> paths;
+  std::vector<fz_rect> clips;  // the box on the page of each clip its content sets, in order; of one page's own model
   std::vector<Line> lines;
   std::vector<Block> blocks;
   std::vector<Para> paras;
@@ -404,10 +408,18 @@ struct PathMod {
   fz_matrix place = fz_identity;
 };
 
+// A clip that what is drawn inside of it would be cut off by after a change.
+struct ClipMod {
+  bool moved = false;     // all of it moves by `delta`, and so does the clip
+  fz_point delta{0, 0};   // PDF user space at the page's top level
+  fz_quad quad{};         // else it is this instead, in the same space
+};
+
 struct Mods {
   std::map<int, ShowMod> shows;
   std::map<int, DrawMod> draws;
   std::map<int, PathMod> paths;
+  std::map<int, ClipMod> clips;  // set by rewritePage itself
   // Content to draw after everything the page has, written in PDF user
   // space at the page's top level (a new text block, a new picture, a rule).
   std::string append;

@@ -617,6 +617,25 @@ Pieces piecesOf(const PageModel& m, const Para& para) {
   out.natural = median(lastGaps.size() >= 2 ? lastGaps : allGaps);
   return out;
 }
+
+// Marks that no line of Chinese or Japanese starts with: they close what
+// stands before them.
+bool startsNoLine(char32_t ch) {
+  static const std::u32string marks =
+      U"\u3001\u3002\uFF0C\uFF0E\uFF1A\uFF1B\uFF01\uFF1F\uFF09\uFF3D\uFF5D\u3009\u300B\u300D\u300F\u3011\u3015\u3017\u3019"
+      U"\u301E\u301F\u2019\u201D\u2026\u2014\u00B7\u30FB\u30FC\uFF05\u2030\uFF5E\u301C\u3005\u309D\u309E\u30FD\u30FE"
+      U"\u3041\u3043\u3045\u3047\u3049\u3063\u3083\u3085\u3087\u308E\u30A1\u30A3\u30A5\u30A7\u30A9\u30C3\u30E3\u30E5\u30E7\u30EE\u30F5\u30F6"
+      U",.:;!?)]}%";
+  return marks.find(ch) != std::u32string::npos;
+}
+
+// And those that no line ends with, since they open what follows.
+bool endsNoLine(char32_t ch) {
+  static const std::u32string marks =
+      U"\uFF08\uFF3B\uFF5B\u3008\u300A\u300C\u300E\u3010\u3014\u3016\u3018\u301D\u2018\u201C\uFFE5\uFF04\u00A5([{";
+  return marks.find(ch) != std::u32string::npos;
+}
+
 std::vector<Token> tokensOf(const std::vector<Piece>& seq, int from, float natural) {
   std::vector<Token> tokens;
   bool open = false;       // a word is being read
@@ -746,7 +765,9 @@ std::vector<Token> tokensOf(const std::vector<Piece>& seq, int from, float natur
         for (const Piece& q : tokens.back().pieces) hyphens += (q.kind == LineAtom::G && q.text == U"-") ? 1 : 0;
         afterHyphen = afterHyphen && hyphens >= 2;
       }
-      if (before && (afterHyphen || ((ideograph || wasIdeograph) && (ideograph != wasIdeograph || ideograph)))) {
+      const bool between = before && (ideograph || wasIdeograph) && !p.text.empty() && !before->text.empty() &&
+                           !startsNoLine(p.text[0]) && !endsNoLine(before->text.back());
+      if (before && (afterHyphen || between)) {
         open = false;
         Token z;
         z.kind = Token::Zero;
@@ -792,6 +813,11 @@ size_t fillRow(const std::vector<Token>& tokens, size_t t, float measure, bool j
     }
   }
   return best > tokens.size() ? tokens.size() : best;
+}
+
+std::string onLooksNote(int page) {
+  return "Lines went on to page " + std::to_string(page + 1) +
+         ", which looks like the next page of this text. If that page stands for itself, undo this and make room here.";
 }
 
 std::string joinedNote(const std::vector<Token>& tokens, const std::vector<std::pair<size_t, size_t>>& rows) {
@@ -858,6 +884,29 @@ std::vector<Piece> rowOf(const std::vector<Token>& tokens, size_t t0, size_t e, 
   return out;
 }
 
+// The places between two ideographs of a row, where a line that has too few
+// spaces takes its white: the letter before each. Those set by a kern that an
+// earlier line had for that are counted, and the kern is given back (`reset`).
+std::vector<size_t> seamsOf(std::vector<Piece>& row, size_t inked, bool reset) {
+  std::vector<size_t> seams;
+  size_t last = row.size();  // the letter before
+  for (size_t i = 0; i < inked; i++) {
+    const Piece& p = row[i];
+    if (isRoom(p)) last = row.size();
+    if (p.kind != LineAtom::G || p.text.empty() || isRoom(p)) continue;
+    if (last < row.size() && isCjk(p.text[0]) && isCjk(row[last].text.back())) {
+      // The white in a full-width mark is the mark's own.
+      const bool plain = !startsNoLine(p.text[0]) && !startsNoLine(row[last].text.back()) &&
+                         !endsNoLine(p.text[0]) && !endsNoLine(row[last].text.back());
+      for (size_t k = last + 1; k < i && reset && plain; k++)
+        if (row[k].kind == LineAtom::K && std::fabs(row[k].w) < 0.25f * p.em) row[k].w = row[k].extra = 0;
+      seams.push_back(last);
+    }
+    last = i;
+  }
+  return seams;
+}
+
 void spaceRow(std::vector<Piece>& out, float measure, float natural, bool reset, bool full) {
   if (reset) {
     // Its spaces at their natural width first.
@@ -873,6 +922,7 @@ void spaceRow(std::vector<Piece>& out, float measure, float natural, bool reset,
   // Spaces at the line's end are past its edge and take no share.
   size_t inked = out.size();
   while (inked > 0 && isRoom(out[inked - 1])) inked--;
+  const std::vector<size_t> seams = full ? seamsOf(out, inked, reset) : std::vector<size_t>();
   if (!reset && full) {
     // One that was typed is as wide as the others of its line are.
     float white = 0;
@@ -919,6 +969,18 @@ void spaceRow(std::vector<Piece>& out, float measure, float natural, bool reset,
   }
   // The last line of a paragraph took a word its spaces were to make room for.
   const bool over = reset && have > measure + 0.01f;
+  if (full && seams.size() >= 6) {
+    // Chinese and Japanese are set to the margin by a little white between
+    // all their letters.
+    const float share = (measure - have) / static_cast<float>(seams.size() + static_cast<size_t>(n));
+    if (share > 0.2f * out[seams.front()].em || share < -0.1f * out[seams.front()].em) return;  // left as it falls
+    for (size_t i : seams) out[i].extra += share;
+    for (size_t i = 0; i < inked; i++) {
+      if (!isRoom(out[i])) continue;
+      (out[i].kind == LineAtom::G ? out[i].extra : out[i].w) += share;
+    }
+    return;
+  }
   if (n == 0 || (!full && !over)) return;
   const float each = (measure - have) / static_cast<float>(n);
   if (each > 2.2f * natural || each < -0.5f * natural) return;  // left as it falls
@@ -1234,6 +1296,7 @@ json setParagraph(Doc& doc, const json& request, const Restyle* restyle) {
   bool wrapped = true, flowed = false;
   std::optional<Error> stuck;  // why the text after it could not move on, which says more than that its page is full
   bool strayed = false;        // a sign that may call for a note went to another page (see kStrayed)
+  int onLooks = -1;            // a page that lines went to by its look alone (Flow::onLooks)
   std::string joined;          // a word lost a hyphen that was only guessed to be a line break's (joinedNote)
   // The paragraph as it is to be read, whatever the page looks like now.
   // `columns`: of its parts, as they were (columnsOf).
@@ -1804,7 +1867,7 @@ json setParagraph(Doc& doc, const json& request, const Restyle* restyle) {
         const std::vector<std::vector<Piece>> set = rows;
         const std::vector<std::pair<float, float>> columns = columnsOf(doc, reading);
         const int upTo = rest ? plans.back().slot : slots - 1;
-        const std::vector<Place> places = layAnew(doc, reading, k0, upTo, std::move(rows), ends, &strayed);
+        const std::vector<Place> places = layAnew(doc, reading, k0, upTo, std::move(rows), ends, &strayed, &onLooks);
         size_t n = 0;
         auto stays = [&](int k, int by) {
           out.push_back({places[n++], para.at[k] + by, para.len[k], widthAt(k), endsOf(para, static_cast<size_t>(k))});
@@ -1912,6 +1975,7 @@ json setParagraph(Doc& doc, const json& request, const Restyle* restyle) {
             flow->settle(m.lines[li].origin.y, std::vector<float>(fresh.size(), para.leading),
                          reading.number(para.lines[lastThere]), without, reading, std::move(signs));
             strayed = strayed || flow->strayed();
+            onLooks = flow->onLooks();
           } catch (const Error& e) {
             if (e.code != "no-room") throw;
             flow.reset();
@@ -2019,8 +2083,12 @@ json setParagraph(Doc& doc, const json& request, const Restyle* restyle) {
   }
   if (all)
     result["para"] = {{"lines", lines}, {"pages", pages}, {"text", utf8(want)}, {"at", at}, {"len", length}, {"wraps", para.wraps}};
-  if (strayed) result["note"] = kStrayed;
-  if (!joined.empty()) result["note"] = strayed ? std::string(kStrayed) + " " + joined : joined;
+  {
+    std::string note = strayed ? kStrayed : "";
+    if (onLooks >= 0) note += (note.empty() ? "" : " ") + onLooksNote(onLooks);
+    if (!joined.empty()) note += (note.empty() ? "" : " ") + joined;
+    if (!note.empty()) result["note"] = note;
+  }
   if (grew > 0) result["grew"] = grew;
   if (grew > 0 || para.mark.id != 0) {
     // Whether the new lines reach what stands below the paragraph, or a block

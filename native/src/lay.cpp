@@ -191,6 +191,7 @@ struct Work {
   std::map<int, float> limits;          // how low text may go in a column, by its number from the first line's on
   int leadsTo = -1;                     // the line it goes on with in another column, whatever that looks like
   std::optional<Error> stuck;           // why the text after it could not move on, which says more than that its page is full
+  int onLooks = -1;                     // a page that lines went to by its look alone (Flow::onLooks)
   bool strayed = false;                 // a sign that may call for a note went to another page (see kStrayed)
 
   // What came of it.
@@ -277,6 +278,7 @@ struct Work {
     for (const auto& limit : limits) flow->limit(limit.first, limit.second);
     if (leadsTo >= 0) flow->lead(reading.page(leadsTo), reading.number(leadsTo));
     strayed = false;
+    onLooks = -1;
     if (flow->runs()) {
       try {
         Flow::Signs signs;
@@ -284,6 +286,7 @@ struct Work {
         flow->settle(y, pitch, reading.number(last), without, reading, std::move(signs));
         for (const Flow::Row& row : flow->rows()) spots.push_back({row.page, row.y, row.dx, row.on});
         strayed = flow->strayed();
+        onLooks = flow->onLooks();
         return flow;
       } catch (const Error& e) {
         if (e.code != "no-room") throw;
@@ -567,7 +570,7 @@ bool standsOnOthers(Doc& doc, const std::vector<std::pair<int, int>>& lines) {
 }
 
 std::vector<Place> layAnew(Doc& doc, const Reading& reading, int from, int to, std::vector<std::vector<Piece>> rows,
-                           const std::vector<int>& ends, bool* strayed) {
+                           const std::vector<int>& ends, bool* strayed, int* onLooks) {
   const PageModel& m = *reading.model;
   const Para& para = reading.get();
   if (const char* why = fixed(m, para)) refuse(why);
@@ -609,6 +612,7 @@ std::vector<Place> layAnew(Doc& doc, const Reading& reading, int from, int to, s
     out.push_back(place);
   }
   *strayed = work.strayed;
+  *onLooks = work.onLooks;
   work.write("Edit text", std::move(flow));
   return out;
 }
@@ -790,6 +794,7 @@ json shapeParagraph(Doc& doc, const json& request) {
   if (tight) notes.push_back("The lines are as close together as the letters allow.");
   if (sticksOut) notes.push_back("A word is wider than the block and reaches out of it.");
   if (work.strayed) notes.push_back(kStrayed);
+  if (work.onLooks >= 0) notes.push_back(onLooksNote(work.onLooks));
   if (const std::string joined = joinedNote(tokens, rows); !joined.empty()) notes.push_back(joined);
   if (!notes.empty()) {
     std::string note;
@@ -948,6 +953,7 @@ json splitParagraph(Doc& doc, const json& request) {
   });
   result["at"] = 0;
   if (work.strayed) result["note"] = kStrayed;
+  else if (work.onLooks >= 0) result["note"] = onLooksNote(work.onLooks);
   result["revision"] = doc.pageRev(page);
   return result;
 }
@@ -1047,6 +1053,7 @@ json joinParagraphs(Doc& doc, const json& request) {
     result["at"] = units16(now, i);
   });
   if (work.strayed) result["note"] = kStrayed;
+  else if (work.onLooks >= 0) result["note"] = onLooksNote(work.onLooks);
   result["revision"] = doc.pageRev(page);
   return result;
 }

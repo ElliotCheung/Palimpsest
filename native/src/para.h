@@ -335,6 +335,9 @@ class Flow {
   // Whether one that is not clear went to another column in a new row, away
   // from what may be its note.
   bool strayed() const;
+  // The page that lines went over to though nothing near shows that the text
+  // runs on from page to page; -1 when there is none (see onLooksNote).
+  int onLooks() const;
 
   // The paragraph changed. `y`: where the last of its lines that stay in
   // this column stands (when none does: a row above its first new one).
@@ -408,6 +411,9 @@ inline constexpr const char* kTooFarOut =
 inline constexpr const char* kStrayed =
     "A small raised figure went to another page. If it is the mark of a note, the note stayed where it was.";
 
+// Said when lines went to another page by the look of the pages alone.
+std::string onLooksNote(int page);
+
 // ---------------------------------------------------------- lay.cpp ------
 
 // Typing that takes the mark of a note to another column or page: the lines
@@ -416,7 +422,7 @@ inline constexpr const char* kStrayed =
 // reads on in the next one (see Mark). Where each line of the paragraph
 // stands then: those before, the rows, and those after.
 std::vector<Place> layAnew(Doc& doc, const Reading& reading, int from, int to, std::vector<std::vector<Piece>> rows,
-                           const std::vector<int>& ends, bool* strayed);
+                           const std::vector<int>& ends, bool* strayed, int* onLooks);
 
 // Whether the lines of a paragraph, by page and number in the order they are
 // read, stand on something else now, or in one column on those of another.

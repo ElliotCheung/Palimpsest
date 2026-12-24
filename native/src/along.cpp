@@ -333,8 +333,10 @@ bool setRules(Doc& doc, const Anew& anew, Changes& changes, Names& names) {
         }
         const Anew::Letter& letter = anew.letters[static_cast<size_t>(at.first)];
         const Anew::Row& row = anew.rows[static_cast<size_t>(letter.row)];
+        // One that was typed over it stands where the first of those did.
+        const Anew::Name& stood = letter.name.page >= 0 ? letter.name : letter.over;
         float was = 0;
-        for (int i = 0; i < letter.name.atom; i++) was += line.atoms[static_cast<size_t>(i)].w;
+        for (int i = 0; i < stood.atom; i++) was += line.atoms[static_cast<size_t>(i)].w;
         const float dx = row.origin.x + letter.x0 - (line.origin.x - reading.sheet(lines[k]).dx + was);
         const float dy = row.origin.y - line.origin.y;
         if (row.page == page) {
@@ -425,8 +427,8 @@ bool setRules(Doc& doc, const Anew& anew, Changes& changes, Names& names) {
       // It reaches past the letters as far as it did.
       float before = 0, after = 0, grown = 1;
       for (const Rule& rule : stretch) {
-        if (a.name == nameOf(rule, rule.from)) before = rule.start - rule.x0;
-        if (z.name == nameOf(rule, rule.to)) after = rule.x1 - rule.end;
+        if ((a.name.page >= 0 ? a.name : a.over) == nameOf(rule, rule.from)) before = rule.start - rule.x0;
+        if ((z.name.page >= 0 ? z.name : z.over) == nameOf(rule, rule.to)) after = rule.x1 - rule.end;
       }
       for (int i = part.first; i <= part.last; i++) {
         const Anew::Letter& letter = anew.letters[static_cast<size_t>(i)];

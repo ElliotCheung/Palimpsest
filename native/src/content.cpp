@@ -39,6 +39,7 @@ struct GState {
   // Transparency, a blend with what is under it, or a mask.
   float fillAlpha = 1, strokeAlpha = 1;
   bool blended = false, masked = false;
+  std::vector<int> clips;  // by their numbers on the page
 };
 
 struct Walk {
@@ -48,7 +49,7 @@ struct Walk {
   std::vector<GState> stack{GState{}};
   fz_matrix tm = fz_identity, tlm = fz_identity;
   bool explicitPos = true;
-  int shows = 0, draws = 0, paints = 0;
+  int shows = 0, draws = 0, paints = 0, clips = 0;
   // The path being built: held back until it is painted, so that it can be
   // moved as a whole.
   std::vector<Shape::Step> path;
@@ -470,7 +471,10 @@ void showText(fz_context* c, pdf_processor* p, char kind, pdf_obj* array, const 
 
   w->tm = after;
   w->explicitPos = false;
-  if (w->model) w->model->runs.push_back(std::move(run));
+  if (w->model) {
+    run.clips = w->gs().clips;
+    w->model->runs.push_back(std::move(run));
+  }
 }
 
 fz_quad unitQuad(fz_matrix m) {
@@ -522,6 +526,7 @@ void drawThing(fz_context* c, pdf_processor* p, char kind, const char* name, fz_
         d.height = pdf_dict_get_int(c, x, PDF_NAME(Height));
       }
     }
+    d.clips = w->gs().clips;
     w->model->drawings.push_back(std::move(d));
   }
 
@@ -892,16 +897,36 @@ std::vector<Shape::Step> changedBy(const std::vector<Shape::Step>& steps, const 
 
 // Writes the held path and the operator that ends it. `paint` is S s f F * B
 // b n, with '1' '2' '3' for f* B* b*.
+void paintPath(fz_context* c, pdf_processor* p, char paint) {
+  switch (paint) {
+    case 'S': PASS(p, op_S); break;
+    case 's': PASS(p, op_s); break;
+    case 'f': PASS(p, op_f); break;
+    case 'F': PASS(p, op_F); break;
+    case '1': PASS(p, op_fstar); break;
+    case 'B': PASS(p, op_B); break;
+    case '2': PASS(p, op_Bstar); break;
+    case 'b': PASS(p, op_b); break;
+    case '3': PASS(p, op_bstar); break;
+    default: PASS(p, op_n); break;
+  }
+}
+
 void endPath(fz_context* c, pdf_processor* p, char paint) {
   Walk* w = walkOf(p);
   const bool painted = paint != 'n';
   const int index = painted ? w->paints++ : -1;
-  if (painted && w->model && !w->path.empty()) {
+  const int clipIndex = w->clip ? w->clips++ : -1;
+  if ((painted || w->clip) && w->model && (!w->path.empty() || w->clip)) {
     const GState& gs = w->gs();
     const fz_matrix toPage = fz_concat(gs.ctm, w->model->pageCtm);
-    fz_rect box = fz_empty_rect;
+    fz_rect box = fz_make_rect(0, 0, 0, 0);
+    bool begun = false;
     auto add = [&](float x, float y) {
-      box = fz_include_point_in_rect(box, fz_transform_point(fz_make_point(x, y), toPage));
+      const fz_point at = fz_transform_point(fz_make_point(x, y), toPage);
+      if (!begun) box = fz_make_rect(at.x, at.y, at.x, at.y);
+      begun = true;
+      box = fz_make_rect(std::min(box.x0, at.x), std::min(box.y0, at.y), std::max(box.x1, at.x), std::max(box.y1, at.y));
     };
     for (const Shape::Step& s : w->path) {
       if (s.kind == 'r') {
@@ -911,7 +936,9 @@ void endPath(fz_context* c, pdf_processor* p, char paint) {
       }
       for (int i = 0; i + 1 < numbersOf(s.kind); i += 2) add(s.v[i], s.v[i + 1]);
     }
+    if (w->clip) w->model->clips.push_back(box);
     PathInfo info;
+    info.clips = gs.clips;
     info.op = index;
     info.box = box;
     if (!w->clip && box.y1 - box.y0 < 6.0f && w->path.size() <= 12) {
@@ -930,8 +957,9 @@ void endPath(fz_context* c, pdf_processor* p, char paint) {
       shape->loose = gs.fillAlpha > 0.999f && gs.strokeAlpha > 0.999f && !gs.blended && !gs.masked;
       info.shape = std::move(shape);
     }
-    w->model->paths.push_back(std::move(info));
+    if (painted && !w->path.empty()) w->model->paths.push_back(std::move(info));
   }
+  if (clipIndex >= 0) w->gs().clips.push_back(clipIndex);
   const PathMod* mod = nullptr;
   if (painted && w->mods && !w->clip) {
     const auto found = w->mods->paths.find(index);
@@ -951,31 +979,57 @@ void endPath(fz_context* c, pdf_processor* p, char paint) {
     const fz_matrix m = shiftedBy(w->gs().ctm, mod->delta);
     PASS(p, op_cm, m.a, m.b, m.c, m.d, m.e, m.f);
   }
-  for (const Shape::Step& s : w->path) {
-    switch (s.kind) {
-      case 'm': PASS(p, op_m, s.v[0], s.v[1]); break;
-      case 'l': PASS(p, op_l, s.v[0], s.v[1]); break;
-      case 'c': PASS(p, op_c, s.v[0], s.v[1], s.v[2], s.v[3], s.v[4], s.v[5]); break;
-      case 'v': PASS(p, op_v, s.v[0], s.v[1], s.v[2], s.v[3]); break;
-      case 'y': PASS(p, op_y, s.v[0], s.v[1], s.v[2], s.v[3]); break;
-      case 'h': PASS(p, op_h); break;
-      default: PASS(p, op_re, s.v[0], s.v[1], s.v[2], s.v[3]); break;
+  auto writePath = [&](const std::vector<Shape::Step>& steps) {
+    for (const Shape::Step& s : steps) {
+      switch (s.kind) {
+        case 'm': PASS(p, op_m, s.v[0], s.v[1]); break;
+        case 'l': PASS(p, op_l, s.v[0], s.v[1]); break;
+        case 'c': PASS(p, op_c, s.v[0], s.v[1], s.v[2], s.v[3], s.v[4], s.v[5]); break;
+        case 'v': PASS(p, op_v, s.v[0], s.v[1], s.v[2], s.v[3]); break;
+        case 'y': PASS(p, op_y, s.v[0], s.v[1], s.v[2], s.v[3]); break;
+        case 'h': PASS(p, op_h); break;
+        default: PASS(p, op_re, s.v[0], s.v[1], s.v[2], s.v[3]); break;
+      }
     }
+  };
+  const ClipMod* cut = nullptr;
+  if (clipIndex >= 0 && w->mods) {
+    const auto found = w->mods->clips.find(clipIndex);
+    if (found != w->mods->clips.end()) cut = &found->second;
   }
+  if (cut) {
+    // What is drawn inside goes elsewhere, and the clip with it. A path that
+    // is painted as well stays where it is.
+    const std::vector<Shape::Step> was = w->path;
+    const char how = w->clip;
+    const fz_matrix& ctm = w->gs().ctm;
+    std::vector<Shape::Step> steps;
+    if (cut->moved) {
+      const fz_matrix by = fz_concat(fz_concat(ctm, fz_translate(cut->delta.x, cut->delta.y)), fz_invert_matrix(ctm));
+      steps = changedBy(was, by);
+    } else {
+      const fz_quad q = fz_transform_quad(cut->quad, fz_invert_matrix(ctm));
+      steps = {{'m', {q.ul.x, q.ul.y, 0, 0, 0, 0}}, {'l', {q.ur.x, q.ur.y, 0, 0, 0, 0}}, {'l', {q.lr.x, q.lr.y, 0, 0, 0, 0}},
+               {'l', {q.ll.x, q.ll.y, 0, 0, 0, 0}}, {'h', {0, 0, 0, 0, 0, 0}}};
+    }
+    w->clip = 0;
+    if (painted) {
+      writePath(was);
+      paintPath(c, p, paint);
+    }
+    writePath(steps);
+    if (how == '*' && cut->moved)
+      PASS(p, op_Wstar);
+    else
+      PASS(p, op_W);
+    PASS(p, op_n);
+    w->path.clear();
+    return;
+  }
+  writePath(w->path);
   if (w->clip == 'W') PASS(p, op_W);
   if (w->clip == '*') PASS(p, op_Wstar);
-  switch (paint) {
-    case 'S': PASS(p, op_S); break;
-    case 's': PASS(p, op_s); break;
-    case 'f': PASS(p, op_f); break;
-    case 'F': PASS(p, op_F); break;
-    case '1': PASS(p, op_fstar); break;
-    case 'B': PASS(p, op_B); break;
-    case '2': PASS(p, op_Bstar); break;
-    case 'b': PASS(p, op_b); break;
-    case '3': PASS(p, op_bstar); break;
-    default: PASS(p, op_n); break;
-  }
+  paintPath(c, p, paint);
   if (moved) PASS(p, op_Q);
   w->path.clear();
   w->clip = 0;
@@ -1078,6 +1132,13 @@ void placeRun(Run& run, const fz_matrix& pageCtm) {
   fz_point along = fz_transform_vector(vertical ? fz_make_point(0, 1) : fz_make_point(1, 0), m);
   fz_point across = fz_transform_vector(vertical ? fz_make_point(-1, 0) : fz_make_point(0, 1), m);
   run.sx = len(along);
+  if (run.sx > 1e-6f) {
+    // Letters slanted by their matrix (an italic that the font does not have)
+    // lean along their line, and stand on it like any other: how high they are
+    // and which way is up is measured square to the line.
+    const float lean = dot(across, along) / (run.sx * run.sx);
+    across = fz_make_point(across.x - lean * along.x, across.y - lean * along.y);
+  }
   const float sy = len(across);
   if (run.sx < 1e-6f || sy < 1e-6f) {
     run.sx = 0;
@@ -1932,6 +1993,38 @@ bool labelAlone(const PageModel& model, const Line& line) {
 }
 
 // Which lines read on from one to the next.
+// Whether two lines, one over the other, are cells of two rows of a table and
+// not running text: a rule as wide as more than the upper one is drawn between
+// them, or each has figures of its own beside it, on its baseline.
+bool rowsOfTable(const PageModel& model, const Line& a, const Line& b, bool flush) {
+  if (!upright(a) || !upright(b)) return false;
+  const float start = startOf(a), end = start + a.x1;
+  for (const PathInfo& path : model.paths) {
+    if (path.box.y1 - path.box.y0 > 2.0f || path.box.x0 > start + 0.5f * a.em || path.box.x1 < end + a.em) continue;
+    const float y = 0.5f * (path.box.y0 + path.box.y1);
+    if (y > a.origin.y + 0.27f * a.em && y < b.origin.y - 0.6f * b.em) return true;
+  }
+  if (flush) return false;  // set to its margin, beside a column of something else
+  auto figures = [&](const Line& line) {
+    const float right = startOf(line) + line.x1;
+    const Line* beside = nullptr;
+    for (const Line& other : model.lines) {
+      if (&other == &line || !upright(other) || other.text.empty()) continue;
+      if (std::fabs(other.origin.y - line.origin.y) > 0.1f * line.em || startOf(other) < right + 0.5f * line.em) continue;
+      if (!beside || startOf(other) < startOf(*beside)) beside = &other;
+    }
+    if (!beside) return false;
+    // A figure, an amount, a dash: digits, and hardly any letters.
+    int digits = 0, letters = 0;
+    for (char32_t ch : beside->text) {
+      digits += ch >= U'0' && ch <= U'9' ? 1 : 0;
+      letters += letter(ch) || isCjk(ch) ? 1 : 0;
+    }
+    return letters <= 2 && (digits > 0 || beside->text.size() <= 2);
+  };
+  return figures(a) && figures(b);
+}
+
 void buildParas(PageModel& model) {
   collectWords(model);
   std::vector<Para> marked = markedParas(model);
@@ -2152,6 +2245,7 @@ void buildParas(PageModel& model) {
         const bool full = flush ||
                           (prose && startOf(a) + a.x1 + space + firstWord(b) > right + 0.02f * a.em);
         if (!full) break;
+        if (rowsOfTable(model, a, b, flush)) break;
         // Prose has words. The pieces of a formula, set one over the other
         // and by chance as wide as each other, have letters and signs.
         if (!wordy(a)) break;
@@ -2172,6 +2266,14 @@ void buildParas(PageModel& model) {
       }
       const Line& head = model.lines[para.lines.front()];
       para.wraps = wrappable(head);
+      if (para.wraps && para.lines.size() == 1) {
+        // The cell of a table grows at its end, not into the row under it.
+        const auto row = [&](size_t up, size_t down) {
+          const Line &a = model.lines[block.lines[up]], &b = model.lines[block.lines[down]];
+          return pitchOf(a, b) > 0.6f * a.em && rowsOfTable(model, a, b, false) && !a.flushRight;
+        };
+        if ((k > 0 && row(k - 1, k)) || (k + 1 < block.lines.size() && row(k, k + 1))) para.wraps = false;
+      }
       para.justified = false;
       for (size_t i = 0; i + 1 < para.lines.size(); i++)
         para.justified = para.justified || model.lines[para.lines[i]].flushRight;
@@ -2683,7 +2785,133 @@ void ensureOwnResources(Doc& doc, pdf_page* pg) {
   }
 }
 
-void rewritePage(Doc& doc, int page, const Mods& mods) {
+// The clips that would cut off what the change moves or makes longer, and
+// what they have to be instead. A clip goes along when all that is drawn in it
+// moves by the same; else it is drawn as wide and high as it takes.
+static void fitClips(Doc& doc, int page, Mods& mods) {
+  const std::shared_ptr<PageModel> model = modelOf(doc, page);
+  if (model->clips.empty()) return;
+  const fz_matrix toPage = model->pageCtm, toUser = fz_invert_matrix(toPage);
+  struct Need {
+    bool any = false, stays = false, mixed = false, outside = false, seen = false;
+    fz_point delta{0, 0};
+    fz_rect box{};  // on the page
+  };
+  std::vector<Need> needs(model->clips.size());
+  auto inside = [](const fz_rect& a, const fz_rect& b) {
+    return a.x0 >= b.x0 - 0.05f && a.y0 >= b.y0 - 0.05f && a.x1 <= b.x1 + 0.05f && a.y1 <= b.y1 + 0.05f;
+  };
+  // `box`: where a thing drawn in these clips is to be seen, of which it
+  // showed what lay inside them. `by`: how it moved; null when it is written
+  // anew. `stays`: it did not.
+  auto take = [&](const std::vector<int>& clips, fz_rect box, const fz_point* by, bool stays) {
+    for (int k : clips) {
+      if (k < 0 || static_cast<size_t>(k) >= needs.size()) continue;
+      Need& need = needs[static_cast<size_t>(k)];
+      const fz_rect& clip = model->clips[static_cast<size_t>(k)];
+      if (stays) {
+        need.stays = true;
+        continue;
+      }
+      if (!by) {
+        need.mixed = true;
+      } else {
+        const bool same = std::fabs(by->x - need.delta.x) < 0.02f && std::fabs(by->y - need.delta.y) < 0.02f;
+        if (need.any && !same) need.mixed = true;
+        need.delta = *by;
+        // No more of it shows than did.
+        const fz_point d = fz_transform_vector(*by, toPage);
+        box = fz_translate_rect(fz_intersect_rect(fz_translate_rect(box, -d.x, -d.y), clip), d.x, d.y);
+      }
+      need.any = true;
+      if (fz_is_empty_rect(box)) continue;
+      if (!inside(box, clip)) need.outside = true;
+      need.box = need.seen ? fz_union_rect(need.box, box) : box;
+      need.seen = true;
+    }
+  };
+  // About as long as a stretch of new text can get.
+  auto written = [&](const std::vector<Segment>& segments, const Run& run, fz_point at) {
+    size_t codes = 0;
+    for (const Segment& s : segments)
+      for (const Segment::Item& item : s.items) codes += item.bytes.size();
+    float em = run.em;
+    for (const Segment& s : segments)
+      if (s.size > 0 && std::fabs(run.size) > 1e-6f) em = std::max(em, run.em * s.size / std::fabs(run.size));
+    const float wide = 1.1f * em * static_cast<float>(codes);
+    const float x = at.x + run.dir.x * wide, y = at.y + run.dir.y * wide;
+    const fz_rect box = fz_make_rect(std::min(at.x, x), std::min(at.y, y), std::max(at.x, x), std::max(at.y, y));
+    return fz_intersect_rect(fz_expand_rect(box, 1.1f * em), model->bounds);
+  };
+  for (const Run& run : model->runs) {
+    if (run.clips.empty()) continue;
+    const auto found = mods.shows.find(run.op);
+    const fz_rect box = fz_rect_from_quad(run.quad);
+    if (found == mods.shows.end()) {
+      if (run.glyphs > 0) take(run.clips, box, nullptr, true);
+      continue;
+    }
+    const ShowMod& mod = found->second;
+    const fz_point d = fz_transform_vector(mod.delta, toPage);
+    if (!mod.remove && !mod.replace && run.glyphs > 0) {
+      if (mod.move)
+        take(run.clips, fz_translate_rect(box, d.x, d.y), &mod.delta, false);
+      else
+        take(run.clips, box, nullptr, true);
+    } else if (mod.replace && !mod.segments.empty()) {
+      fz_point at = run.origin;
+      if (mod.move) at = fz_make_point(at.x + d.x, at.y + d.y);
+      take(run.clips, written(mod.segments, run, at), nullptr, false);
+    }
+    for (const ShowMod::Tail& tail : mod.tails)
+      take(run.clips, written(tail.segments, run, fz_transform_point(fz_make_point(0, 0), fz_concat(fz_concat(tail.tm, run.ctm), toPage))),
+           nullptr, false);
+  }
+  for (const Drawing& drawing : model->drawings) {
+    if (drawing.clips.empty()) continue;
+    const auto found = mods.draws.find(drawing.op);
+    const fz_rect box = fz_rect_from_quad(drawing.quad);
+    if (found == mods.draws.end() || (!found->second.remove && !found->second.move && !found->second.placed)) {
+      take(drawing.clips, box, nullptr, true);
+    } else if (found->second.placed) {
+      // Another size: what the clip hid of it shows then, rather than less.
+      const fz_matrix by = fz_concat(fz_concat(toUser, found->second.place), toPage);
+      take(drawing.clips, fz_rect_from_quad(fz_transform_quad(drawing.quad, by)), nullptr, false);
+    } else if (found->second.move) {
+      const fz_point d = fz_transform_vector(found->second.delta, toPage);
+      take(drawing.clips, fz_translate_rect(box, d.x, d.y), &found->second.delta, false);
+    }
+  }
+  for (const PathInfo& path : model->paths) {
+    if (path.clips.empty()) continue;
+    const auto found = mods.paths.find(path.op);
+    if (found == mods.paths.end()) {
+      take(path.clips, path.box, nullptr, true);
+    } else if (found->second.fitted) {
+      const fz_matrix by = fz_concat(fz_concat(toUser, found->second.place), toPage);
+      take(path.clips, fz_expand_rect(fz_transform_rect(path.box, by), 1), nullptr, false);
+    } else if (!found->second.remove) {
+      const fz_point d = fz_transform_vector(found->second.delta, toPage);
+      take(path.clips, fz_translate_rect(fz_expand_rect(path.box, 1), d.x, d.y), &found->second.delta, false);
+    }
+  }
+  for (size_t k = 0; k < needs.size(); k++) {
+    const Need& need = needs[k];
+    if (!need.outside) continue;
+    ClipMod mod;
+    if (!need.stays && !need.mixed) {
+      mod.moved = true;
+      mod.delta = need.delta;
+    } else {
+      mod.quad = fz_transform_quad(fz_quad_from_rect(fz_union_rect(model->clips[k], need.box)), toUser);
+    }
+    mods.clips[static_cast<int>(k)] = mod;
+  }
+}
+
+void rewritePage(Doc& doc, int page, const Mods& asked) {
+  Mods mods = asked;
+  fitClips(doc, page, mods);
   fz_buffer* out = nullptr;
   guard([&] { out = fz_new_buffer(ctx(), 4096); });
   try {
