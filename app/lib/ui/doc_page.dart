@@ -1,17 +1,22 @@
 import 'dart:async';
 
 import 'package:fluent_ui/fluent_ui.dart';
+import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/services.dart';
 import 'package:palimpsest_core/palimpsest_core.dart';
 import 'package:paper_clay/tokens.dart';
 
+import '../agent/doing.dart';
+import '../findings.dart';
 import '../host.dart';
 import '../session.dart';
 import '../view_state.dart';
 import 'comments.dart';
 import 'dialogs.dart';
+import 'findings.dart';
 import 'page_images.dart';
 import 'page_sheet.dart' show runOnItems;
+import 'review.dart';
 import 'theme.dart';
 import 'viewer.dart';
 import 'widgets/common.dart';
@@ -37,6 +42,9 @@ class DocActions {
   /// it already, or [at] names one, that one is changed.
   final Future<void> Function({(int, PageLink)? at}) link;
   final ValueChanged<Suggestion> showSuggestion;
+
+  /// Copies what an assistant took out of the file, or asks where to save it.
+  final Future<void> Function(Finding finding) copyFinding, saveFinding;
 
   /// Marks the words in hand, or those the next drags go over: highlight,
   /// underline or strike. With write, to say something about them.
@@ -72,6 +80,8 @@ class DocActions {
     required this.openAddress,
     required this.link,
     required this.showSuggestion,
+    required this.copyFinding,
+    required this.saveFinding,
     required this.mark,
     required this.note,
     required this.bookmark,
@@ -90,6 +100,9 @@ class DocPage extends StatelessWidget {
 
   /// Changes whether the pages are on dark paper; null in the light theme.
   final VoidCallback? onPaper;
+
+  /// What the assistant is on now, shown on the pages it is about.
+  final ValueListenable<AgentDoing?>? doing;
   const DocPage({
     super.key,
     required this.session,
@@ -97,6 +110,7 @@ class DocPage extends StatelessWidget {
     required this.view,
     required this.actions,
     this.onPaper,
+    this.doing,
   });
 
   @override
@@ -113,6 +127,9 @@ class DocPage extends StatelessWidget {
         );
       }
       final info = session.info;
+      final finding = session.findings
+          .where((f) => f.id == view.finding)
+          .firstOrNull;
       void typed(Typing t, bool kept) => _typed(context, t, kept);
       return Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -146,21 +163,41 @@ class DocPage extends StatelessWidget {
               ),
             ),
           Expanded(
-            child: DocViewer(
-              session: session,
-              images: images,
-              view: view,
-              onAddress: actions.openAddress,
-              actions: actions,
-              onSavePicture: actions.savePicture,
-              onLink: (page, link) => unawaited(actions.link(at: (page, link))),
-              onAddLink: () => unawaited(actions.link()),
-              onSuggestion: actions.showSuggestion,
-              onTyped: typed,
-              onUndo: actions.undo,
-              onRedo: actions.redo,
+            child: SplitWithPanel(
+              initial: 420,
+              min: 280,
+              panel: finding == null
+                  ? null
+                  : FindingPanel(
+                      key: ValueKey('panel-${finding.id}'),
+                      session: session,
+                      view: view,
+                      finding: finding,
+                      actions: actions,
+                    ),
+              child: DocViewer(
+                doing: doing,
+                reviewing: view.review,
+                session: session,
+                images: images,
+                view: view,
+                onAddress: actions.openAddress,
+                actions: actions,
+                onSavePicture: actions.savePicture,
+                onLink: (page, link) =>
+                    unawaited(actions.link(at: (page, link))),
+                onAddLink: () => unawaited(actions.link()),
+                onSuggestion: actions.showSuggestion,
+                onTyped: typed,
+                onUndo: actions.undo,
+                onRedo: actions.redo,
+              ),
             ),
           ),
+          if (session.picked == null &&
+              session.typing == null &&
+              session.placing == null)
+            ReviewBar(session: session, view: view),
           _PickedPanel(session: session, actions: actions, onTyped: typed),
         ],
       );

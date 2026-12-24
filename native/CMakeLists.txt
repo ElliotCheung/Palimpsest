@@ -31,6 +31,7 @@ set(SOURCES
   src/lay.cpp
   src/links.cpp
   src/para.cpp
+  src/tables.cpp
   src/view.cpp)
 # The assistant connection and the file dialogs are each platform's own.
 if(WIN32)

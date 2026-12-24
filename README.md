@@ -19,6 +19,11 @@ See "What is tested" below. The design is in [docs/design.md](docs/design.md).
 
 - **View**: any PDF MuPDF reads, damaged ones repaired on the way; pages,
   contents, links, search, zoom, text selection and copy.
+- **Dark pages**: in the dark theme pages turn dark too, with light words on
+  dark paper. Other colours keep their hue, scans and charts go dark with the
+  page, and photographs and maps keep their colours. Only the window shows it:
+  the file, what you save and what you export stay as they are. The sun beside
+  the zoom, or Ctrl+Shift+L, shows pages in their own colours.
 - **Contents**: the file's own outline beside the pages, with the entry you
   are at marked. Add a place to it, by the heading you selected or the line at
   the top of the window; rename, move, nest and remove entries. It is the PDF's
@@ -89,10 +94,17 @@ See "What is tested" below. The design is in [docs/design.md](docs/design.md).
   page shows it at. A JPEG is written byte for byte, anything else as a PNG.
   A figure drawn with lines and shapes is not a picture and has no such
   menu. A file whose owner does not allow copying keeps its pictures.
-- **Assistants**: Palimpsest serves 12 tools over MCP (`palimpsest.exe --mcp`
-  on Windows, the helper `palimpsest-mcp` beside the app elsewhere). Changes arrive
-  as suggestions you accept or dismiss, and an assistant can only save a copy.
-  [How to set one up](docs/assistants.md).
+- **Assistants**: Palimpsest serves 14 tools over MCP (`palimpsest.exe --mcp`
+  on Windows, the helper `palimpsest-mcp` beside the app elsewhere), and shows on
+  the page what the assistant is at. [How to set one up](docs/assistants.md).
+  - It **reads** the text, the comments, the links and the contents.
+  - It **extracts** tables, texts and pictures, and opens them beside the pages.
+    Each row of a table says where it was read and takes you there, and one
+    whose words are not on that page is marked. You copy or save them; nothing
+    is written by itself.
+  - It **suggests** changes to the text, the pictures, the form, comments,
+    links and contents. You go through them one after another under the page,
+    each at its place, and accept or dismiss. It can only save a copy.
 
 Not in it: making PDFs from other formats, drawing on a page, answering
 somebody's comment, page reorder or merge, signing with a certificate, OCR.

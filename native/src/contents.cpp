@@ -87,15 +87,9 @@ std::string titleOf(const json& request) {
   return out;
 }
 
-}  // namespace
-
-// Changes the contents as one step. An entry is named by the number outlineOf
-// tells, and 0 is the list itself:
-//   {add: {title, to: {page, y}, under?, after?}}
-//   {entry, title?, to?: {page, y}}
-//   {entry, move: {under?, after?}}   {entry, remove: true}
-// `after` 0 is the first place under `under`.
-json editContents(Doc& doc, const json& request) {
+// One change of the contents: a step by itself, or `within` one that makes
+// several.
+json change(Doc& doc, const json& request, bool within) {
   fz_context* c = ctx();
   // The entry of a number, held on to; the list itself for 0.
   auto entryOf = [&](int num) {
@@ -144,12 +138,12 @@ json editContents(Doc& doc, const json& request) {
       parent = entryOf(spot.value("under", 0));
     }
     if (!adds) {
-      bool within = false;
+      bool itself = false;
       guard([&] {
         for (pdf_obj* at : {parent.get(), before.get()})
-          for (int i = 0; at && i < 64; i++, at = pdf_dict_get(c, at, PDF_NAME(Parent))) within = within || pdf_objcmp(c, at, item.get()) == 0;
+          for (int i = 0; at && i < 64; i++, at = pdf_dict_get(c, at, PDF_NAME(Parent))) itself = itself || pdf_objcmp(c, at, item.get()) == 0;
       });
-      if (within) throw Error("bad-request", "An entry cannot stand under itself.");
+      if (itself) throw Error("bad-request", "An entry cannot stand under itself.");
     }
   }
 
@@ -173,7 +167,7 @@ json editContents(Doc& doc, const json& request) {
                            : request.value("remove", false) ? "Remove from the contents"
                            : goes                           ? "Move in the contents"
                                                             : "Change the contents";
-  operation(doc, step, [&] {
+  const auto run = [&] {
     guard([&] {
       pdf_obj *made = nullptr, *ref = nullptr, *head = nullptr;
       fz_var(made);
@@ -236,8 +230,57 @@ json editContents(Doc& doc, const json& request) {
     forgetLeads(doc, -1);
     doc.revision++;
     doc.running.leads = doc.led = true;
-  });
+  };
+  if (within)
+    run();
+  else
+    operation(doc, step, run);
   return {{"changed", true}, {"entry", number}, {"revision", doc.revision}};
+}
+}  // namespace
+
+// Changes the contents as one step. An entry is named by the number outlineOf
+// tells, and 0 is the list itself:
+//   {add: {title, to: {page, y}, under?, after?}}
+//   {entry, title?, to?: {page, y}}
+//   {entry, move: {under?, after?}}   {entry, remove: true}
+//   {list: [{title, to, level?}], anew?}   several after what is there, or in
+//        its place; one of level 2 stands under the last of level 1
+// `after` 0 is the first place under `under`.
+json editContents(Doc& doc, const json& request) {
+  if (!request.contains("list")) return change(doc, request, false);
+  const json& list = request["list"];
+  if (!list.is_array() || list.empty() || list.size() > 2000)
+    throw Error("bad-request", "The entries of the contents are missing, or too many.");
+  const bool anew = request.value("anew", false);
+  json made = json::array();
+  operation(doc, anew ? "Make the contents" : "Add to the contents", [&] {
+    int last = 0;
+    const json now = outlineOf(doc)["outline"];
+    for (const json& one : now) {
+      const int entry = one.value("entry", 0);
+      if (anew)
+        change(doc, {{"entry", entry}, {"remove", true}}, true);
+      else
+        last = entry;
+    }
+    // The entry that came last on each level: the next one of that level goes
+    // after it, and one deeper under it.
+    std::vector<int> on = {last};
+    for (const json& one : list) {
+      const size_t depth = std::min<size_t>(std::max(1, one.value("level", 1)) - 1, on[0] ? on.size() : 0);
+      json add = {{"title", one.value("title", "")}, {"to", one.value("to", json::object())}};
+      if (depth < on.size() && on[depth])
+        add["after"] = on[depth];
+      else if (depth > 0)
+        add["under"] = on[depth - 1];
+      const int entry = change(doc, {{"add", add}}, true)["entry"];
+      on.resize(depth);
+      on.push_back(entry);
+      made.push_back(entry);
+    }
+  });
+  return {{"changed", true}, {"made", std::move(made)}, {"revision", doc.revision}};
 }
 
 }  // namespace palimpsest

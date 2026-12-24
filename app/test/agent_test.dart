@@ -8,92 +8,22 @@ import 'package:palimpsest/agent/bridge.dart';
 import 'package:palimpsest/agent/contract.dart';
 import 'package:palimpsest/agent/doing.dart';
 import 'package:palimpsest/agent/mcp.dart';
-import 'package:palimpsest/app_settings.dart';
-import 'package:palimpsest/engine.dart';
 import 'package:palimpsest/session.dart';
 import 'package:palimpsest_core/palimpsest_core.dart';
 import 'package:paper_clay/agent_task.dart';
 import 'package:path/path.dart' as p;
 
+import 'rig.dart';
 import 'support.dart';
 
 late Directory tmp;
-
-/// A window's worth of state without the window: settings, the bridge and
-/// one open file.
-class Rig {
-  final settings = AppSettings.memory();
-  final engine = DirectEngine();
-  final pipe = NoPipe();
-  late final AgentBridge bridge;
-  DocSession? session;
-
-  Rig() {
-    bridge = AgentBridge(
-      settings,
-      transport: () => pipe,
-      tick: const Duration(hours: 1),
-    )..start();
-  }
-
-  Future<DocSession> open(String name, {String? password}) async {
-    final s = await DocSession.open(engine, copyOf(tmp, name));
-    if (password != null) await s.unlock(password);
-    session?.dispose();
-    session = s;
-    bridge.session = s;
-    return s;
-  }
-
-  /// Opens the file at [path] itself.
-  Future<DocSession> openAt(String path) async {
-    session?.dispose();
-    return bridge.session = session = await DocSession.open(engine, path);
-  }
-
-  /// One call from the helper [client], as the pipe would deliver it.
-  Future<Map<String, dynamic>> call(
-    String tool, [
-    Map<String, dynamic> arguments = const {},
-    int client = 1,
-    String? key,
-    String? document,
-  ]) => bridge.handle(
-    client,
-    jsonEncode({
-      'tool': tool,
-      'arguments': arguments,
-      'key': ?key,
-      'document': ?document,
-    }),
-  );
-
-  /// Connects [client] as "Claude Code" and lets it in.
-  Future<void> connect([int client = 1]) async {
-    await call('palimpsest_connect', {'client': 'Claude Code'}, client);
-    bridge.allow();
-  }
-
-  void dispose() {
-    bridge.dispose();
-    session?.dispose();
-  }
-}
-
-Matcher refusesWith(String words) => throwsA(
-  predicate(
-    (Object e) =>
-        '$e'.contains(words) || (e is StateError && e.message.contains(words)),
-    'says "$words"',
-  ),
-);
 
 void main() {
   setUpAll(() => tmp = Directory.systemTemp.createTempSync('palimpsest_agent'));
   tearDownAll(() => tmp.deleteSync(recursive: true));
 
   late Rig r;
-  setUp(() => r = Rig());
+  setUp(() => r = Rig(tmp));
   tearDown(() => r.dispose());
 
   group('connection', () {
@@ -308,6 +238,8 @@ void main() {
         final status = await r.call('palimpsest_status');
         expect(status['document']['ownerAllows'], {
           'changes': false,
+          'comments': false,
+          'contents': false,
           'copyingText': false,
           'fillingForm': false,
         });
@@ -1190,6 +1122,8 @@ void main() {
         'palimpsest_open',
         'palimpsest_read',
         'palimpsest_search',
+        'palimpsest_extract',
+        'palimpsest_give',
         'palimpsest_page',
         'palimpsest_edit',
         'palimpsest_undo',

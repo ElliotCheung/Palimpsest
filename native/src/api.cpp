@@ -14,6 +14,7 @@
 //   info {doc}                    close {doc}
 //   model {doc, page, detail?}    -> lines of text, drawings and blocks to edit
 //   text {doc, page}              -> the page as it reads, in blocks and lines
+//   tables {doc, page}            -> tables: box, rows of cells
 //   picture {doc, page, scale?, clip?}        -> {png (base64), width, height}
 //   search {doc, query, from?, to?, limit?}   -> hits, each with its quads
 //   select {doc, page, a, b, unit?}           -> quads and the text between two points
@@ -62,6 +63,7 @@
 //   editContents {doc, add: {title, to: {page, y}, under?, after?} |
 //        entry, title?, to? | entry, move: {under?, after?} | entry,
 //        remove: true}            -> entry
+//        {list: [{title, to, level?}], anew?}   -> made: several at once
 //        An entry is named by its number; under 0 is the list itself, after 0
 //        the first place there. What stands under an entry goes with it.
 //   addComment {doc, kind, parts: [{page, boxes | quads, revision?}] |
@@ -156,6 +158,7 @@ json dispatch(const json& request) {
                          request.value("carets", false));
   if (op == "paragraph") return paragraphAt(doc, request);
   if (op == "text") return pageText(doc, request);
+  if (op == "tables") return tablesOf(doc, request);
   if (op == "picture") return pagePicture(doc, request);
   if (op == "exportImage") {
     requirePermission(doc, PDF_PERM_COPY,

@@ -1,12 +1,15 @@
 import 'dart:math' as math;
 
 import 'package:fluent_ui/fluent_ui.dart';
+import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/gestures.dart';
 import 'package:palimpsest_core/palimpsest_core.dart';
 
+import '../agent/doing.dart';
 import '../host.dart';
 import '../session.dart';
 import '../view_state.dart';
+import 'assistant.dart' show AssistantOnPage, AssistantTag;
 import 'doc_page.dart' show DocActions;
 import 'page_images.dart';
 import 'page_sheet.dart';
@@ -26,6 +29,12 @@ class DocViewer extends StatefulWidget {
   final DocActions? actions;
   final ValueChanged<String>? onAddress;
   final ValueChanged<Suggestion>? onSuggestion;
+
+  /// The suggestion that is gone through now, by its id: its place stands out.
+  final String? reviewing;
+
+  /// What the assistant is on now.
+  final ValueListenable<AgentDoing?>? doing;
   final void Function(Typing typed, bool kept)? onTyped;
   final ValueChanged<PickedDrawing>? onSavePicture;
 
@@ -43,6 +52,8 @@ class DocViewer extends StatefulWidget {
     this.actions,
     this.onAddress,
     this.onSuggestion,
+    this.reviewing,
+    this.doing,
     this.onTyped,
     this.onSavePicture,
     this.onLink,
@@ -298,17 +309,22 @@ class _DocViewerState extends State<DocViewer> {
                 sizes[index].$2 * zoom + DocViewer.gap,
             itemBuilder: (context, index) => Align(
               alignment: Alignment.topCenter,
-              child: PageSheet(
-                session: session,
-                images: widget.images,
+              child: AssistantOnPage(
+                doing: widget.doing,
                 page: index,
-                zoom: zoom,
-                actions: widget.actions,
-                onAddress: widget.onAddress,
-                onSuggestion: widget.onSuggestion,
-                onTyped: widget.onTyped,
-                onSavePicture: widget.onSavePicture,
-                onLink: widget.onLink,
+                child: PageSheet(
+                  reviewing: widget.reviewing,
+                  session: session,
+                  images: widget.images,
+                  page: index,
+                  zoom: zoom,
+                  actions: widget.actions,
+                  onAddress: widget.onAddress,
+                  onSuggestion: widget.onSuggestion,
+                  onTyped: widget.onTyped,
+                  onSavePicture: widget.onSavePicture,
+                  onLink: widget.onLink,
+                ),
               ),
             ),
           ),
@@ -334,6 +350,11 @@ class _DocViewerState extends State<DocViewer> {
                             ),
                           )
                         : pages,
+                  ),
+                  Positioned(
+                    top: 10,
+                    right: 16,
+                    child: AssistantTag(doing: widget.doing),
                   ),
                   // Where the caret is, so that an input method opens there.
                   ListenableBuilder(

@@ -8,6 +8,7 @@ import 'package:path/path.dart' as p;
 
 import 'bookmarks.dart';
 import 'engine.dart';
+import 'findings.dart';
 
 /// What a click on the page does: [read] selects text, follows links and
 /// fills in forms; [edit] puts a caret in the text to type there; [move]
@@ -525,8 +526,8 @@ class Suggestion {
   final String by;
   final int page;
 
-  /// text, paragraph, font, add, place, remove, move, resize, picture or
-  /// field.
+  /// text, paragraph, font, add, place, remove, move, resize, picture, field,
+  /// comment, link, contents or block.
   final String kind;
 
   /// What it would do, in a line: "Change “teh” to “the”".
@@ -538,6 +539,9 @@ class Suggestion {
 
   /// Where on the page it is, as it was when suggested.
   final Box? where;
+
+  /// Its lines, when it is about words that run over more than one.
+  final List<Box> boxes;
 
   /// Why, in the assistant's words.
   final String? reason;
@@ -564,6 +568,7 @@ class Suggestion {
     this.before,
     this.after,
     this.where,
+    this.boxes = const [],
     this.reason,
   });
 
@@ -1255,7 +1260,7 @@ class DocSession extends ChangeNotifier {
 
   /// Links what stands at [places]. The links that lie there already give way
   /// to it.
-  Future<void> putLink(List<LinkPlace> places, LinkAim to) {
+  Future<void> putLink(List<LinkPlace> places, LinkAim to, {String by = you}) {
     final gone = <Json>[
       for (final place in places)
         for (final link in linksNow(place.page))
@@ -1276,7 +1281,7 @@ class DocSession extends ChangeNotifier {
       ],
       'drop': gone,
       ..._aimed(to),
-    });
+    }, by: by);
   }
 
   /// Lets [link] of [page] lead elsewhere.
@@ -1289,18 +1294,26 @@ class DocSession extends ChangeNotifier {
       });
 
   /// Takes [link] off [page]. Its words stay.
-  Future<void> removeLink(int page, PageLink link) =>
+  Future<void> removeLink(int page, PageLink link, {String by = you}) =>
       _linkStep('Removed a link', page, {
         'drop': [
           {'page': page, 'link': link.link},
         ],
-      });
+      }, by: by);
 
-  Future<void> _linkStep(String what, int page, Json args) async {
+  Future<void> _linkStep(
+    String what,
+    int page,
+    Json args, {
+    String by = you,
+  }) async {
     _mayType();
     final typing = _typing;
-    if (typing == null || typing.fresh != null) {
-      await _step(StepNote(what, page: page), () => _ask('editLinks', args));
+    if (by != you || typing == null || typing.fresh != null) {
+      await _step(
+        StepNote(what, by: by, page: page),
+        () => _ask('editLinks', args),
+      );
       await extras(page);
       return;
     }
@@ -2233,11 +2246,7 @@ class DocSession extends ChangeNotifier {
     }
     final going = _placing is PlacingMark;
     await _addComment(
-      switch (kind) {
-        'highlight' => 'Highlighted text',
-        'underline' => 'Underlined text',
-        _ => 'Struck text out',
-      },
+      _marked(kind),
       parts.first['page'] as int,
       {'kind': kind, 'parts': parts, 'color': _rgb(_colors[kind]!)},
       write: write,
@@ -2266,21 +2275,83 @@ class DocSession extends ChangeNotifier {
     }, write: true);
   }
 
+  static String _marked(String kind) => switch (kind) {
+    'highlight' => 'Highlighted text',
+    'underline' => 'Underlined text',
+    _ => 'Struck text out',
+  };
+
+  /// Marks the words at [quads] of [page], with what an assistant says about
+  /// them. The comment carries its name, as others who read the file see it.
+  Future<void> markWords(
+    int page,
+    List<Quad> quads, {
+    required String kind,
+    String? text,
+    required String by,
+  }) {
+    _mayComment();
+    return _addComment(
+      _marked(kind),
+      page,
+      {
+        'kind': kind,
+        'parts': [
+          {
+            'page': page,
+            'quads': [for (final q in quads) q.points],
+          },
+        ],
+        'color': _rgb(_colors[kind]!),
+        if (text != null && text.isNotEmpty) 'text': text,
+      },
+      pick: false,
+      by: by,
+    );
+  }
+
+  /// Puts an assistant's note at a point of [page].
+  Future<void> noteAt(
+    int page,
+    double x,
+    double y,
+    String text, {
+    required String by,
+  }) {
+    _mayComment();
+    return _addComment(
+      'Added a note',
+      page,
+      {
+        'kind': 'note',
+        'page': page,
+        'x': x,
+        'y': y,
+        'text': text,
+        'color': _rgb(_colors['note']!),
+      },
+      pick: false,
+      by: by,
+    );
+  }
+
   Future<void> _addComment(
     String what,
     int page,
     Json args, {
     bool write = false,
     bool pick = true,
+    String by = you,
   }) async {
-    final all = {...args, if (author.isNotEmpty) 'author': author};
-    if (_typing != null && _typing!.fresh == null) {
+    final signed = by == you ? author : by;
+    final all = {...args, if (signed.isNotEmpty) 'author': signed};
+    if (by == you && _typing != null && _typing!.fresh == null) {
       // The typing goes on; its words are marked under it.
       await _besideTyping(what, page, () => _ask('addComment', all));
       return;
     }
     await _step(
-      StepNote(what, page: page),
+      StepNote(what, by: by, page: page),
       () => _ask('addComment', all),
       repick: (r, _) async {
         final made = (r['made'] as List).first as Json;
@@ -2298,12 +2369,14 @@ class DocSession extends ChangeNotifier {
     String? text,
     (double, double, double)? color,
     (double, double)? at,
+    String by = you,
   }) async {
     _mayComment();
     if (color != null) _colors[was.kind] = color;
     await _step(
       StepNote(
         at == null ? 'Changed a comment' : 'Moved a note',
+        by: by,
         page: was.page,
       ),
       () => _onComment('changeComment', was, {
@@ -2315,11 +2388,11 @@ class DocSession extends ChangeNotifier {
     await extras(was.page);
   }
 
-  Future<void> removeComment(PageComment was) async {
+  Future<void> removeComment(PageComment was, {String by = you}) async {
     _mayComment();
     if (_picked case final PickedComment picked) picked._kept = true;
     await _step(
-      StepNote('Removed a comment', page: was.page),
+      StepNote('Removed a comment', by: by, page: was.page),
       () => _onComment('removeComment', was, const {}),
       repick: (_, _) async => null,
     );
@@ -2359,9 +2432,23 @@ class DocSession extends ChangeNotifier {
     }
   }
 
-  Future<Json> _contentsStep(String what, Json args) {
+  Future<Json> _contentsStep(String what, Json args, {String by = you}) {
     _mayArrange();
-    return _step(StepNote(what), () => _ask('editContents', args));
+    return _step(StepNote(what, by: by), () => _ask('editContents', args));
+  }
+
+  /// Puts several entries in the contents as one step: {title, level, to:
+  /// {page, y}} each, after what is there or, [anew], in its place.
+  Future<void> addEntries(
+    List<Json> list, {
+    bool anew = false,
+    String by = you,
+  }) async {
+    await _contentsStep(anew ? 'Made the contents' : 'Added to the contents', {
+      'list': list,
+      'anew': anew,
+    }, by: by);
+    await outline();
   }
 
   /// Puts an entry in the contents that leads to a height on [page]: after
@@ -2391,10 +2478,11 @@ class DocSession extends ChangeNotifier {
     await outline();
   }
 
-  Future<void> renameEntry(OutlineItem item, String title) => _contentsStep(
-    'Renamed an entry of the contents',
-    {'entry': item.entry, 'title': title},
-  );
+  Future<void> renameEntry(OutlineItem item, String title, {String by = you}) =>
+      _contentsStep('Renamed an entry of the contents', {
+        'entry': item.entry,
+        'title': title,
+      }, by: by);
 
   /// Lets [item] lead to another place.
   Future<void> leadEntry(OutlineItem item, int page, double y) =>
@@ -2403,10 +2491,11 @@ class DocSession extends ChangeNotifier {
         'to': {'page': page, 'y': y},
       });
 
-  Future<void> removeEntry(OutlineItem item) => _contentsStep(
-    'Removed an entry of the contents',
-    {'entry': item.entry, 'remove': true},
-  );
+  Future<void> removeEntry(OutlineItem item, {String by = you}) =>
+      _contentsStep('Removed an entry of the contents', {
+        'entry': item.entry,
+        'remove': true,
+      }, by: by);
 
   /// The entries whose own entries the window does not list, by their number.
   final closedEntries = <int>{};
@@ -3113,6 +3202,24 @@ class DocSession extends ChangeNotifier {
     }),
   );
 
+  /// Lets the block of the paragraph [line] is in reach from [left] to
+  /// [right]; its text is set anew to fit.
+  Future<void> setBlock(
+    int page,
+    int line, {
+    double? left,
+    double? right,
+    String by = you,
+  }) => _step(
+    StepNote('Resized a paragraph', by: by, page: page),
+    () => _ask('shape', {
+      'page': page,
+      'line': line,
+      'left': ?left,
+      'right': ?right,
+    }),
+  );
+
   /// Gives drawing [drawing] of [page] a new place and size.
   Future<void> resize(int page, int drawing, Box box, {String by = you}) =>
       _step(
@@ -3322,6 +3429,39 @@ class DocSession extends ChangeNotifier {
       if (s.waiting) s,
   ];
 
+  final _findings = <Finding>[];
+  int _findingSeq = 0;
+
+  /// What assistants took out of this file for the person, oldest first.
+  List<Finding> get findings => List.unmodifiable(_findings);
+  String nextFindingId() => 'f${++_findingSeq}';
+
+  void addFinding(Finding finding) {
+    _findings.add(finding);
+    _changed();
+  }
+
+  void removeFinding(Finding finding) {
+    if (_findings.remove(finding)) _changed();
+  }
+
+  /// The person opened [finding].
+  void sawFinding(Finding finding) {
+    if (finding.seen) return;
+    finding.seen = true;
+    _changed();
+  }
+
+  /// The tables of [page].
+  Future<List<PageTable>> tables(int page) => _serial(
+    () async => [
+      for (final t
+          in (await engine.call('tables', {'doc': doc, 'page': page}))['tables']
+              as List)
+        PageTable.fromJson(t as Json),
+    ],
+  );
+
   Suggestion? suggestion(String id) {
     for (final s in _suggestions) {
       if (s.id == id) return s;
@@ -3511,6 +3651,96 @@ class DocSession extends ChangeNotifier {
             on: s.change['on'] as bool?,
             by: s.by,
           );
+        case 'comment':
+          final was = s.change['was'] as PageComment?;
+          if (was != null) {
+            s.change['remove'] == true
+                ? await removeComment(was, by: s.by)
+                : await changeComment(was, text: s.after ?? '', by: s.by);
+          } else if (s.change['find'] case final String find) {
+            final quads = await _wordsFor(s, find);
+            if (quads == null) {
+              return stale('Those words are not there any more.');
+            }
+            await markWords(
+              s.page,
+              quads,
+              kind: s.change['kind'] as String,
+              text: s.after,
+              by: s.by,
+            );
+          } else {
+            await noteAt(
+              s.page,
+              number('x')!,
+              number('y')!,
+              s.after ?? '',
+              by: s.by,
+            );
+          }
+        case 'link':
+          if (s.change['was'] case final PageLink was) {
+            await extras(s.page);
+            final now = linksNow(s.page)
+                .where((l) => l.link >= 0 && _apart(l.box, was.box) < 2)
+                .firstOrNull;
+            if (now == null) return stale('That link is not there any more.');
+            await removeLink(s.page, now, by: s.by);
+          } else {
+            final quads = await _wordsFor(s, s.change['find'] as String);
+            if (quads == null) {
+              return stale('Those words are not there any more.');
+            }
+            await extras(s.page);
+            await putLink(
+              [
+                (page: s.page, boxes: [for (final q in quads) q.bounds]),
+              ],
+              (
+                uri: s.change['uri'] as String?,
+                page: s.change['to'] as int?,
+                y: number('y'),
+              ),
+              by: s.by,
+            );
+          }
+        case 'contents':
+          if (s.change['list'] case final List list) {
+            await addEntries(
+              list.cast<Json>(),
+              anew: s.change['anew'] == true,
+              by: s.by,
+            );
+          } else {
+            final entry = s.change['entry'] as int;
+            OutlineItem? found;
+            void look(List<OutlineItem> items) {
+              for (final o in items) {
+                if (o.entry == entry && o.title == s.before) found = o;
+                look(o.children);
+              }
+            }
+
+            look(await outline());
+            if (found == null) {
+              return stale('That entry has changed since.');
+            }
+            s.change['remove'] == true
+                ? await removeEntry(found!, by: s.by)
+                : await renameEntry(found!, s.after!, by: s.by);
+          }
+        case 'block':
+          final lines = _paraFor(m, s);
+          if (lines == null) {
+            return stale('The text there has changed since it was suggested.');
+          }
+          await setBlock(
+            s.page,
+            lines.first.line,
+            left: number('left'),
+            right: number('right'),
+            by: s.by,
+          );
         default:
           return stale('Palimpsest does not know this kind of change.');
       }
@@ -3524,11 +3754,31 @@ class DocSession extends ChangeNotifier {
     }
   }
 
+  /// The words [find] that [s] is about, as they stand on its page now: the
+  /// only ones, or those of several that stand where it was suggested for.
+  Future<List<Quad>?> _wordsFor(Suggestion s, String find) async {
+    final hits = await wordsOn(s.page, find);
+    if (hits.length == 1) return hits.single.quads;
+    final where = s.where;
+    if (where == null) return null;
+    return hits
+        .where((h) => _apart(h.quads.first.bounds, where) < 2)
+        .firstOrNull
+        ?.quads;
+  }
+
+  /// Every place [page] has the words [find], in the order they are read.
+  Future<List<SearchHit>> wordsOn(int page, String find) async => [
+    for (final hit in await this.find(find, from: page, limit: 400))
+      if (hit.page == page) hit,
+  ];
+
   /// Where [s] is on its page now: a box for each line it is about, or the
   /// place it was suggested for.
   List<Box> marksOf(Suggestion s) {
     final m = _models[s.page];
-    if (m != null && s.before != null && s.kind != 'field') {
+    if (s.boxes.isNotEmpty) return s.boxes;
+    if (m != null && s.before != null && s.change.containsKey('target')) {
       final lines = s.change['target'] == 'paragraph'
           ? _paraFor(m, s)
           : [?_lineFor(m, s)];

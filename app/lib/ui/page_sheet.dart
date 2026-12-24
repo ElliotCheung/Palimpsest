@@ -54,6 +54,9 @@ class PageSheet extends StatefulWidget {
   /// A place an assistant suggests to change was clicked.
   final ValueChanged<Suggestion>? onSuggestion;
 
+  /// The suggestion that is gone through now, by its id.
+  final String? reviewing;
+
   /// A click elsewhere has ended the typing: what was typed, and whether it
   /// was kept.
   final void Function(Typing typed, bool kept)? onTyped;
@@ -75,6 +78,7 @@ class PageSheet extends StatefulWidget {
     required this.zoom,
     this.onAddress,
     this.onSuggestion,
+    this.reviewing,
     this.onTyped,
     this.onSavePicture,
     this.onLink,
@@ -2122,6 +2126,11 @@ class _PageSheetState extends State<PageSheet> {
                         for (final s in session.waiting)
                           if (s.page == page) ...session.marksOf(s),
                       ],
+                      reviewed: [
+                        for (final s in session.waiting)
+                          if (s.page == page && s.id == widget.reviewing)
+                            ...session.marksOf(s),
+                      ],
                       hitColor: context.warnSoft,
                       hitNow: context.warn,
                       selectionColor: context.fluent.selectionColor,
@@ -2257,7 +2266,7 @@ class _Marks extends CustomPainter {
   final ui.Image? image;
   final Box? pickedField;
   final Offset drag;
-  final List<Box> fields, suggested, links;
+  final List<Box> fields, suggested, reviewed, links;
 
   /// The lines of the comment that is picked, or where a note is dragged to.
   final List<Box> comments;
@@ -2309,6 +2318,7 @@ class _Marks extends CustomPainter {
     required this.fields,
     required this.links,
     required this.suggested,
+    required this.reviewed,
     required this.hitColor,
     required this.hitNow,
     required this.selectionColor,
@@ -2405,6 +2415,15 @@ class _Marks extends CustomPainter {
       );
     }
     fill.blendMode = BlendMode.srcOver;
+    // The one that is decided now has a line all round it.
+    for (final b in reviewed) {
+      canvas.drawRRect(
+        RRect.fromRectAndRadius(_rect(b, 4), const Radius.circular(4)),
+        line
+          ..color = agent
+          ..strokeWidth = 1.5,
+      );
+    }
     for (final q in hover) {
       if (picked.any((p) => identical(p, q))) continue;
       canvas.drawPath(

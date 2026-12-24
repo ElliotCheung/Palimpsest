@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:math' as math;
 import 'dart:ui' show AppExitResponse;
 
 import 'package:fluent_ui/fluent_ui.dart';
@@ -12,13 +13,16 @@ import '../agent/bridge.dart';
 import '../app_settings.dart';
 import '../bookmarks.dart';
 import '../engine.dart';
+import '../findings.dart';
 import '../host.dart';
 import '../session.dart';
 import '../view_state.dart';
 import 'assistant.dart';
 import 'dialogs.dart';
 import 'doc_page.dart';
+import 'findings.dart';
 import 'page_images.dart';
+import 'review.dart';
 import 'settings_page.dart';
 import 'side_panes.dart';
 import 'signature.dart';
@@ -120,6 +124,7 @@ class AppShellState extends State<AppShell> {
         ? null
         : PageImages(session, keep: 60, maxPixels: 4e5);
     widget.bridge?.session = session;
+    _view.anotherFile();
     oldImages?.dispose();
     oldThumbs?.dispose();
     old?.dispose();
@@ -818,14 +823,109 @@ class AppShellState extends State<AppShell> {
   }
 
   void _showSuggestion(Suggestion s) {
-    _view.sidebarOpen = true;
-    _view.view = SideView.changes;
-    _session?.goTo(s.page, y: s.where?.top);
+    final session = _session;
+    if (session != null) reviewSuggestion(session, _view, s);
   }
 
+  /// Goes through them, from the one in view or the first there is.
   void _showSuggestions() {
+    final session = _session;
+    if (session != null) stepReview(session, _view, 0);
+  }
+
+  void _showFinding(Finding f) {
+    _session?.sawFinding(f);
+    _view.finding = f.id;
+  }
+
+  void _showFindings() {
     _view.sidebarOpen = true;
-    _view.view = SideView.changes;
+    _view.view = SideView.extracted;
+  }
+
+  Future<void> _copyFinding(Finding f) async {
+    await Clipboard.setData(ClipboardData(text: f.copied));
+    _session?.sawFinding(f);
+    if (mounted) showToast(context, 'Copied');
+  }
+
+  /// Where to write what an assistant took out of the file (tests).
+  Future<String?> Function(String suggested, String ending)? findingTarget;
+
+  /// Saves [f] where the person says: a table for a spreadsheet, a text as
+  /// Markdown, pictures as the file holds them, each under a number.
+  Future<void> _saveFinding(Finding f) async {
+    final session = _session;
+    if (session == null) return;
+    final ending = f.isTable
+        ? 'csv'
+        : f.isText
+        ? 'md'
+        : f.pictures.first.format;
+    final name = f.title
+        .replaceAll(RegExp(r'[<>:"/\\|?*\x00-\x1f]'), ' ')
+        .replaceAll(RegExp(r'\s+'), ' ')
+        .trim();
+    final suggested =
+        '${name.isEmpty ? 'Extracted' : name.substring(0, math.min(80, name.length)).trim()}.$ending';
+    final String? chosen;
+    if (findingTarget != null) {
+      chosen = await findingTarget!(suggested, ending);
+    } else {
+      final files = await attempt(
+        context,
+        () => widget.engine.pick(
+          'save',
+          title: f.pictures.length > 1
+              ? 'Save the pictures as'
+              : 'Save “${f.title}” as',
+          filters: [
+            switch (ending) {
+              'csv' => ('Table for a spreadsheet (CSV)', '*.csv'),
+              'md' => ('Text (Markdown)', '*.md'),
+              'jpg' => ('JPEG picture', '*.jpg;*.jpeg'),
+              _ => ('PNG picture', '*.png'),
+            },
+          ],
+          folder: p.dirname(session.path),
+          name: suggested,
+          extension: ending,
+        ),
+      );
+      chosen = files == null || files.isEmpty ? null : files.first;
+    }
+    if (chosen == null || !mounted || session.disposed) return;
+    final to = p.extension(chosen).toLowerCase() == '.$ending'
+        ? chosen
+        : '$chosen.$ending';
+    final said = await attempt(context, () async {
+      if (f.pictures.isEmpty) {
+        // The mark at the start tells Excel that it is UTF-8.
+        await File(
+          to,
+        ).writeAsString(f.isTable ? '\u{feff}${f.csv}' : f.text, flush: true);
+        return p.basename(to);
+      }
+      if (f.pictures.length == 1) {
+        final one = f.pictures.single;
+        await session.exportPicture(one.page, one.drawing.drawing, to: to);
+        return p.basename(to);
+      }
+      // No file that is there already is written over: its number is skipped.
+      final base = p.withoutExtension(to);
+      var number = 0;
+      for (final one in f.pictures) {
+        String target;
+        do {
+          target = '$base ${++number}.${one.format}';
+        } while (File(target).existsSync());
+        await session.exportPicture(one.page, one.drawing.drawing, to: target);
+      }
+      return plural(f.pictures.length, 'picture');
+    });
+    if (said == null) return;
+    session.sawFinding(f);
+    if (mounted) showToast(context, 'Saved $said');
   }
 
   Future<void> _ownerPassword() async {
@@ -918,6 +1018,8 @@ class AppShellState extends State<AppShell> {
     openAddress: _openAddress,
     link: _link,
     showSuggestion: _showSuggestion,
+    copyFinding: _copyFinding,
+    saveFinding: _saveFinding,
     mark: _markWords,
     note: _note,
     bookmark: _bookmark,
@@ -1073,11 +1175,20 @@ class AppShellState extends State<AppShell> {
             keywords: 'redo restore',
             onRun: _redo,
           ),
+        for (final f in session.findings)
+          PaletteItem(
+            group: 'Extracted',
+            icon: AppIcons.table,
+            label: f.title,
+            detail: findingFacts(f),
+            keywords: 'extracted table text pictures assistant',
+            onRun: () => _showFinding(f),
+          ),
         if (session.waiting.isNotEmpty)
           PaletteItem(
             group: 'Actions',
             icon: AppIcons.robot,
-            label: 'See what was suggested',
+            label: 'Go through what was suggested',
             detail: '${session.waiting.length} waiting',
             keywords: 'changes suggestions assistant',
             onRun: _showSuggestions,
@@ -1246,6 +1357,7 @@ class AppShellState extends State<AppShell> {
               view: _view,
               actions: _actions,
               onPaper: context.dark ? _paper : null,
+              doing: bridge?.doing,
             ),
           );
 
@@ -1289,6 +1401,19 @@ class AppShellState extends State<AppShell> {
           command(LogicalKeyboardKey.digit0): _view.fit,
           if (context.dark)
             command(LogicalKeyboardKey.keyL, shift: true): _paper,
+          // What is typed or picked has the keys before the suggestions do.
+          command(LogicalKeyboardKey.enter): () {
+            if (_view.review == null ||
+                session.picked != null ||
+                session.typing != null) {
+              return;
+            }
+            unawaited(decideReview(context, session, _view, accept: true));
+          },
+          const SingleActivator(LogicalKeyboardKey.arrowDown, alt: true): () =>
+              stepReview(session, _view, 1),
+          const SingleActivator(LogicalKeyboardKey.arrowUp, alt: true): () =>
+              stepReview(session, _view, -1),
           const SingleActivator(LogicalKeyboardKey.f2): () =>
               session.tool = session.tool == Tool.read ? Tool.edit : Tool.read,
           const SingleActivator(LogicalKeyboardKey.escape): () {
@@ -1368,6 +1493,8 @@ class AppShellState extends State<AppShell> {
           session: session,
           onSuggestion: _showSuggestion,
           onSuggestions: _showSuggestions,
+          onFinding: _showFinding,
+          onFindings: _showFindings,
         ),
       SideRow(
         'Settings',

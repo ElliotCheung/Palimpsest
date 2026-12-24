@@ -175,6 +175,9 @@ abstract final class AppIcons {
   /// swap
   static const swap = IconData(0xe83c, fontFamily: _font);
 
+  /// table
+  static const table = IconData(0xe476, fontFamily: _font);
+
   /// text-t
   static const text = IconData(0xe48a, fontFamily: _font);
 

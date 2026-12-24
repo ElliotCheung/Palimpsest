@@ -1,16 +1,86 @@
 import 'package:fluent_ui/fluent_ui.dart';
+import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:paper_clay/agent.dart';
 import 'package:paper_clay/agent_now.dart';
 import 'package:paper_clay/agent_setup.dart';
 import 'package:paper_clay/agent_task.dart';
 
 import '../agent/bridge.dart';
+import '../agent/doing.dart';
 import '../app_settings.dart';
+import '../findings.dart';
 import '../host.dart';
 import '../session.dart';
+import 'findings.dart' show findingFacts;
 import 'theme.dart';
 import 'widgets/common.dart';
 import 'widgets/kit.dart';
+
+/// Shows on a page that the assistant is at it: a light goes over what it
+/// reads, the edge glows of what it looks at.
+class AssistantOnPage extends StatelessWidget {
+  final ValueListenable<AgentDoing?>? doing;
+
+  /// The page, from 0.
+  final int page;
+  final Widget child;
+  const AssistantOnPage({
+    super.key,
+    required this.doing,
+    required this.page,
+    required this.child,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final doing = this.doing;
+    if (doing == null) return child;
+    return ValueListenableBuilder(
+      valueListenable: doing,
+      builder: (context, now, child) => AgentTouched(
+        active: now?.on(page) ?? false,
+        working: true,
+        task: now?.task,
+        picture: true,
+        child: child!,
+      ),
+      child: child,
+    );
+  }
+}
+
+/// What the assistant is on, in the corner of the pages. It stays there while
+/// the pages move under it.
+class AssistantTag extends StatelessWidget {
+  final ValueListenable<AgentDoing?>? doing;
+  const AssistantTag({super.key, required this.doing});
+
+  @override
+  Widget build(BuildContext context) {
+    final doing = this.doing;
+    if (doing == null) return const SizedBox.shrink();
+    return ValueListenableBuilder(
+      valueListenable: doing,
+      builder: (context, now, _) => now == null
+          ? const SizedBox.shrink()
+          : IgnorePointer(
+              // On a ground of its own: a page may lie under it.
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  color: context.card,
+                  borderRadius: Metrics.overlayRadius,
+                ),
+                child: AgentTag(
+                  [now.title, ?now.where].join(' · '),
+                  key: const ValueKey('assistant-tag'),
+                  working: true,
+                  task: now.task,
+                ),
+              ),
+            ),
+    );
+  }
+}
 
 /// Shown above everything while an assistant asks to connect.
 class AssistantApproval extends StatelessWidget {
@@ -27,9 +97,10 @@ class AssistantApproval extends StatelessWidget {
         child: AgentAsk(
           title: '${bridge.clientName} asks to work on your PDFs',
           description:
-              'It can read the open file, see pictures of its pages if you share them, '
-              'and suggest changes for you to accept or dismiss. Nothing in the file '
-              'changes without you, and it can only save a copy beside the original.',
+              'It can read the open file with its comments, see pictures of its pages if '
+              'you share them, take tables and texts out of it for you, and suggest '
+              'changes. Nothing in the file changes without you, and it can only save a '
+              'copy beside the original.',
           actions: [
             if (bridge.canRemember)
               FilledButton(
@@ -67,20 +138,40 @@ class AssistantRow extends StatelessWidget {
   /// Goes to a suggestion on its page, and to the list of them all.
   final ValueChanged<Suggestion> onSuggestion;
   final VoidCallback onSuggestions;
+
+  /// Opens what it took out of the file, or the list of all that.
+  final ValueChanged<Finding> onFinding;
+  final VoidCallback onFindings;
   const AssistantRow({
     super.key,
     required this.bridge,
     required this.session,
     required this.onSuggestion,
     required this.onSuggestions,
+    required this.onFinding,
+    required this.onFindings,
   });
+
+  /// What it took out of the file and nobody looked at yet.
+  AgentNeed _given(List<Finding> fresh) => fresh.length > 1
+      ? AgentNeed(
+          'Extracted for you',
+          count: fresh.length,
+          detail: 'Show them under Extracted',
+          onPressed: onFindings,
+        )
+      : AgentNeed(
+          fresh.single.title,
+          detail: findingFacts(fresh.single),
+          onPressed: () => onFinding(fresh.single),
+        );
 
   AgentNeed _need(List<Suggestion> waiting) {
     if (waiting.length > 1) {
       return AgentNeed(
         'Suggested changes',
         count: waiting.length,
-        detail: 'Show them under Changes',
+        detail: 'Go through them',
         onPressed: onSuggestions,
       );
     }
@@ -102,18 +193,27 @@ class AssistantRow extends StatelessWidget {
         _ => AgentPresence.off,
       };
       final waiting = session?.waiting ?? const <Suggestion>[];
+      final fresh = [
+        for (final f in session?.findings ?? const <Finding>[])
+          if (!f.seen) f,
+      ];
       final gone = presence == AgentPresence.off;
-      if (gone && waiting.isEmpty) return const SizedBox.shrink();
+      if (gone && waiting.isEmpty && fresh.isEmpty) {
+        return const SizedBox.shrink();
+      }
       final now = bridge.doing.value;
       return AgentNow(
-        gone ? waiting.last.by : bridge.clientName,
+        gone ? waiting.lastOrNull?.by ?? fresh.last.by : bridge.clientName,
         key: const ValueKey('assistant-row'),
         presence: presence,
         doing: now?.title,
         task: now?.task ?? AgentTask.working,
         on: now?.where,
         note: gone ? 'Not connected' : null,
-        needs: [if (waiting.isNotEmpty) _need(waiting)],
+        needs: [
+          if (fresh.isNotEmpty) _given(fresh),
+          if (waiting.isNotEmpty) _need(waiting),
+        ],
         tooltip: 'What the assistant did',
         onPressed: () => showAssistantActivity(context, bridge),
       );
@@ -168,8 +268,9 @@ class _Activity extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         Text(
-          'What it suggests waits under Changes in the sidebar for you to accept or dismiss. '
-          'Nothing in the file changes before that.',
+          'What it suggests waits under the pages and under Changes in the sidebar for '
+          'you to accept or dismiss. Nothing in the file changes before that. What it '
+          'took out for you is under Extracted.',
           style: context.caption,
         ),
         const SizedBox(height: 12),
@@ -241,8 +342,9 @@ Future<void> setUpAssistant(
     connected: () => bridge?.connectedKeyHash == hash,
     ask: 'Connect to Palimpsest and tell me which file is open.',
     note:
-        'It reads the open file and suggests changes. Each one waits for you to '
-        'accept or dismiss, and nothing in the file changes before that.',
+        'It reads the open file, takes tables and texts out of it, and suggests '
+        'changes. Each change waits for you to accept or dismiss, and nothing in '
+        'the file changes before that.',
   );
 }
 

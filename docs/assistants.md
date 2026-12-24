@@ -1,7 +1,7 @@
 # Set up an assistant
 
-An assistant such as Claude Code can read the PDF that is open in Palimpsest and suggest
-changes to it. Each one waits for you.
+An assistant such as Claude Code can read the PDF that is open in Palimpsest, take tables and
+texts out of it for you, and suggest changes to it. Each change waits for you.
 
 Setting one up takes a minute, and you do it once.
 
@@ -74,13 +74,22 @@ arguments. Palimpsest shows the right path.
 
 | It can | It cannot |
 |---|---|
-| Read and search the open file, and open another | Accept its own suggestions |
-| Suggest changes to text, pictures and form fields | Undo your edits |
+| Read and search the open file with its comments, and open another | Accept its own suggestions |
+| Take tables, texts and pictures out of it for you | Write those to a file by itself |
+| Suggest changes to text, pictures, form fields, comments, links and contents | Undo your edits |
 | Take back its own waiting suggestions | Save over your file |
-| Save a copy beside the file | Put a signature on a page |
+| Save a copy beside the file | Put a signature on a page, or see your bookmarks |
 
-Its suggestions wait under **Changes** in the sidebar, and nothing in the file changes before
-you accept one. It sees pages as pictures only while **Share pictures of pages** is on in
+**Its suggestions** wait under the page. Press **Go through them**: each is shown at its place, and
+**Accept** or **Dismiss** goes on to the next. They are listed under **Changes** in the sidebar too,
+and nothing in the file changes before you accept one.
+
+**What it takes out** opens beside the pages and is listed under **Extracted** in the sidebar. A
+press on the page number at the end of a row shows where the figure stands. A warning there means
+that its words were not found on that page, so check that row first. Copy it, or save it as a CSV,
+Markdown or picture file. It is kept only while the file is open.
+
+ It sees pages as pictures only while **Share pictures of pages** is on in
 **Settings › Assistants**; it can read the text either way. What an assistant reads may leave
 this computer through the company that runs it.
 
@@ -89,8 +98,11 @@ this computer through the company that runs it.
 - *Proofread pages 1 to 5 and suggest corrections.*
 - *Find every place that says 2025 and suggest 2026.*
 - *Fill in this form with what I tell you.*
-- In Claude Code, type `/` and look for `palimpsest`: `proofread` and `fill-form` are
-  ready-made requests.
+- *Give me every amount in this contract with its date, as a table.*
+- *Highlight what I need for the method section, and say why.*
+- *Make a table of contents from the headings.*
+- In Claude Code, type `/` and look for `palimpsest`: `proofread`, `extract`, `annotate`,
+  `make-contents` and `fill-form` are ready-made requests.
 
 ## Without a key
 

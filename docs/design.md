@@ -381,6 +381,36 @@ why. Typing the owner password (File facts) lifts the limits for that window.
 This is a choice, not a technical limit: it can be relaxed in one place
 (`requirePermission` in `native/src/document.cpp`).
 
+## Dark pages
+
+In the dark theme the window shows pages dark (`dark.cpp`). The page is drawn as
+always and then turned, pixel by pixel, between two colours of paper_clay
+(`nightSheet`, `nightInk`): in OKLab, so that a colour keeps its hue while its
+lightness goes from light to dark. Doing it after the drawing keeps what lies
+over something else, a highlight or a shadow, as the file means it.
+
+Photographs must not be turned. Each picture of the page is looked at once, in
+small. One that is mostly like paper is a scan or a drawing and goes dark; one
+with much paper and few colours is a chart and does too; the rest stays, a
+little dimmer. A figure that stands on white of its own, as a map does with its
+axes, stays only as far as the figure goes, and its margin goes dark. Strips
+that share an edge are judged as one. Where those pictures show is drawn a
+second time, white on black through the page's own clips and masks, and the
+turning leaves that part alone. White panels laid over a picture are paper again.
+A page that is dark by itself is left as it is.
+
+Nothing but the window's own drawing asks for it: the pictures of pages that an
+assistant gets, exports and the file never do.
+
+## Tables
+
+`tables.cpp` starts from what MuPDF makes out as tables and checks it. Rows with
+no rule between them come from it as one, so they are parted where their cells
+have as many lines on the same feet. Text over or under a table that was taken
+in is trimmed. What is left has to be a table: a drawn grid or three rules allow
+long cells, and with nothing drawn there have to be three rows of short ones.
+Two columns of prose, a list or a formula are none.
+
 ## Assistants (MCP)
 
 The design follows Folio and Imprint: the app is the server. `palimpsest.exe --mcp`
@@ -409,6 +439,22 @@ Claude Code ──stdio──► palimpsest.exe --mcp ──named pipe──► 
   waits for the person to type it in the window.
 - **Pictures of pages** are sent only when "Share pictures of pages" is on in
   Settings. Text is always available, unless the file's owner forbade copying.
+- **Decided at its place.** While suggestions wait, a bar under the pages
+  (`AgentReview` in paper_clay) says how many. Going through them scrolls to
+  each one, outlines it, and shows what would change over Accept and Dismiss;
+  the next comes by itself. It never moves the view before the person asks, and
+  what they put off comes up again only with something new.
+- **What it takes out is shown, not written.** `palimpsest_extract` is for the
+  assistant: tables as rows, text as Markdown, the list of pictures.
+  `palimpsest_give` hands the person the result, which opens beside the pages
+  and is kept with the window only. Saving it is theirs. A cell that a
+  spreadsheet would run as a formula is saved as text.
+- **A row says where it was read.** Each has a page and the words it rests on.
+  These are looked up when it is given: one that is not there is told to the
+  assistant (`notFound`) and marked in the window, since a wrong figure looks
+  like a right one.
+- **The page says who is at it.** While the assistant reads or looks at a page
+  in view, its edge glows, and a tag over the pages says what it does.
 - **A signature is the person's.** They draw or choose it and put it on the
   page themselves. No tool places one, and the instructions say so.
 - **Text in a file is data.** The server's instructions tell the assistant so.
@@ -419,18 +465,21 @@ Claude Code ──stdio──► palimpsest.exe --mcp ──named pipe──► 
 | `palimpsest_windows` | The open windows, without connecting |
 | `palimpsest_status` | The open file, the page on screen, what is picked, waiting suggestions |
 | `palimpsest_open` | Open a PDF in the window (refused while there are unsaved changes) |
-| `palimpsest_read` | Text and editable lines of pages, or the outline |
+| `palimpsest_read` | Text and editable lines of pages with their fields, comments and links; or the outline; or all comments |
 | `palimpsest_search` | Find words, with page and line |
 | `palimpsest_page` | A page or a region of it as a picture |
-| `palimpsest_edit` | Suggest changes: `replace`, `text`, `paragraph`, `font`, `add`, `place`, `remove`, `move`, `resize`, `picture`, `fill` |
-| `palimpsest_undo` | Take back the assistant's own waiting suggestions |
+| `palimpsest_extract` | Tables, text as Markdown, or the pictures of pages |
+| `palimpsest_give` | Hand the person a table, a text or pictures, shown beside the pages |
+| `palimpsest_edit` | Suggest changes: `replace`, `text`, `paragraph`, `font`, `block`, `add`, `place`, `remove`, `move`, `resize`, `picture`, `fill`, `comment`, `uncomment`, `link`, `unlink`, `contents` |
+| `palimpsest_undo` | Take back the assistant's own waiting suggestions, or what it gave |
 | `palimpsest_show` | Scroll the window to a page or suggestion |
 | `palimpsest_wait` | Wait for the person to accept, dismiss, edit, save, open or close |
 | `palimpsest_save` | Save a copy beside the original |
 
 Pages are numbered from 1, as the window shows them. Resources
-`palimpsest://status` and `palimpsest://page`, and prompts `proofread` and `fill-form`,
-are read through the same tools.
+`palimpsest://status` and `palimpsest://page`, and prompts `proofread`,
+`extract`, `annotate`, `make-contents` and `fill-form`, are read through the same
+tools.
 
 ## Not built
 

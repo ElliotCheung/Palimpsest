@@ -682,6 +682,7 @@ class AgentBridge extends ChangeNotifier {
       return result;
     } catch (e) {
       if (tool == 'palimpsest_edit' ||
+          tool == 'palimpsest_give' ||
           tool == 'palimpsest_save' ||
           tool == 'palimpsest_open') {
         _log('${_title(tool)}: ${_message(e)}', failed: true);
@@ -777,6 +778,7 @@ class AgentBridge extends ChangeNotifier {
 
   String _title(String tool) => switch (tool) {
     'palimpsest_edit' => 'Suggestion',
+    'palimpsest_give' => 'Extract',
     'palimpsest_save' => 'Save a copy',
     'palimpsest_open' => 'Open a file',
     _ => tool,
@@ -808,15 +810,32 @@ class AgentBridge extends ChangeNotifier {
           task: AgentTask.writing,
         );
       case 'palimpsest_undo':
-        final back = (result['results'] as List)
-            .where((r) => (r as Map)['status'] == 'withdrawn')
+        int back(String key) => (result['results'] as List)
+            .where(
+              (r) => (r as Map)['status'] == 'withdrawn' && r.containsKey(key),
+            )
             .length;
-        if (back > 0) {
+        final suggestions = back('suggestion'), findings = back('finding');
+        if (suggestions + findings > 0) {
           _log(
-            'Took back ${_n(back, 'suggestion')}.',
+            'Took back ${[if (suggestions > 0) _n(suggestions, 'suggestion'), if (findings > 0) _n(findings, 'extract')].join(' and ')}.',
             task: AgentTask.arranging,
           );
         }
+      case 'palimpsest_extract':
+        final n = result['found'] as int;
+        if (n == 0) return;
+        _log(
+          args['what'] == 'text'
+              ? 'Took out the text$where.'
+              : 'Found ${_n(n, args['what'] == 'tables' ? 'table' : 'picture')}$where.',
+          task: on.task,
+        );
+      case 'palimpsest_give':
+        _log(
+          'Gave you “${args['title']}”: ${result['given']}.',
+          task: AgentTask.building,
+        );
       case 'palimpsest_page':
         _log(
           'Looked at ${args['region'] == null ? '' : 'part of '}${on.inWords ?? 'a page'}.',

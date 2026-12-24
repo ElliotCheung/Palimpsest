@@ -75,8 +75,9 @@ Future<void> showPalimpsestSettings(
       icon: AppIcons.robot,
       description:
           'An assistant such as Claude Code can read the open file through '
-          'Palimpsest and suggest changes. Each suggestion waits for you, and an '
-          'assistant can only save a copy beside the original.',
+          'Palimpsest, take tables and texts out of it, and suggest changes. Each '
+          'suggestion waits for you, and an assistant can only save a copy beside '
+          'the original.',
       builder: (context) =>
           AssistantSettings(settings: settings, bridge: bridge),
     ),

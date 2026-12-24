@@ -494,6 +494,18 @@ class PageBlock {
 
 /// What can be edited on one page. [revision] changes whenever the page
 /// does; a change sent with an old one is refused as stale.
+/// A table on a page: its rows from the head down, each with a cell for every
+/// column.
+class PageTable {
+  final Box box;
+  final List<List<String>> rows;
+  const PageTable(this.box, this.rows);
+  factory PageTable.fromJson(Json j) => PageTable(Box.fromJson(j['box']), [
+    for (final row in j['rows'] as List)
+      [for (final cell in row as List) cell as String],
+  ]);
+}
+
 class PageModel {
   final int page, revision;
   final List<PageLine> lines;

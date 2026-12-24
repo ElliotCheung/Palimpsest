@@ -43,6 +43,8 @@ class AgentDoing {
       case 'palimpsest_read':
         return args['outline'] == true
             ? const AgentDoing('Reading the contents', AgentTask.reading)
+            : args['comments'] == true
+            ? const AgentDoing('Reading the comments', AgentTask.reading)
             : AgentDoing(
                 'Reading the text',
                 AgentTask.reading,
@@ -53,6 +55,27 @@ class AgentDoing {
                   ),
                 ),
               );
+      case 'palimpsest_extract':
+        return AgentDoing(
+          switch (args['what']) {
+            'tables' => 'Taking out the tables',
+            'pictures' => 'Going through the pictures',
+            _ => 'Taking out the text',
+          },
+          args['what'] == 'text' ? AgentTask.reading : AgentTask.looking,
+          pages: known(
+            Iterable.generate(args['count'] as int? ?? 1, (i) => here + i),
+          ),
+        );
+      case 'palimpsest_give':
+        return AgentDoing(
+          args['text'] != null
+              ? 'Handing you a text'
+              : args['pictures'] != null
+              ? 'Handing you pictures'
+              : 'Handing you a table',
+          AgentTask.building,
+        );
       case 'palimpsest_search':
         return AgentDoing(
           'Searching the text',
@@ -68,13 +91,19 @@ class AgentDoing {
       case 'palimpsest_edit':
         final changes = (args['changes'] as List).cast<Map<String, dynamic>>();
         final fills = changes.every((c) => c['op'] == 'fill');
+        final marks = changes.every((c) => c['op'] == 'comment');
+        final contents = changes.every((c) => c['op'] == 'contents');
         return AgentDoing(
           fills
               ? 'Suggesting what to fill in'
+              : marks
+              ? 'Marking what matters'
+              : contents
+              ? 'Arranging the contents'
               : changes.length == 1
               ? 'Suggesting a change'
               : 'Suggesting changes',
-          AgentTask.writing,
+          contents ? AgentTask.arranging : AgentTask.writing,
           pages: known([
             for (final c in changes)
               if ((c['args'] as Map)['page'] case final int page) page - 1,

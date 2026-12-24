@@ -1,7 +1,7 @@
 import 'package:flutter/foundation.dart';
 
 /// What the sidebar lists of the open file.
-enum SideView { pages, contents, bookmarks, comments, changes }
+enum SideView { pages, contents, bookmarks, comments, changes, extracted }
 
 /// How the window is laid out, apart from any one file: whether the sidebar
 /// shows and what it lists, how large the pages are drawn, whether the find
@@ -70,6 +70,45 @@ class ViewState extends ChangeNotifier {
   void find() {
     findAsked++;
     _findOpen = true;
+    notifyListeners();
+  }
+
+  String? _review;
+
+  /// The suggestion that is looked at in the bar under the pages, by its id;
+  /// null while none is.
+  String? get review => _review;
+  set review(String? value) {
+    if (value == _review) return;
+    _review = value;
+    notifyListeners();
+  }
+
+  /// The suggestions the person put off: the bar does not come up for them by
+  /// itself again. They go on waiting under Changes.
+  Set<String> putOff = {};
+  void putOffReview(Iterable<String> ids) {
+    putOff = {...putOff, ...ids};
+    _review = null;
+    notifyListeners();
+  }
+
+  String? _finding;
+
+  /// What an assistant took out of the file and the person opened beside the
+  /// pages, by its id.
+  String? get finding => _finding;
+  set finding(String? value) {
+    if (value == _finding) return;
+    _finding = value;
+    notifyListeners();
+  }
+
+  /// Another file is open: nothing of the last one stays in view.
+  void anotherFile() {
+    _review = _finding = null;
+    putOff = {};
+    if (_view == SideView.extracted) _view = SideView.pages;
     notifyListeners();
   }
 

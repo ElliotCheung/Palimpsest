@@ -589,6 +589,8 @@ class ShortcutsSheet extends StatelessWidget {
         ('Ctrl −', 'Smaller'),
         ('Ctrl 0', 'Fit the page to the window’s width'),
         ('Ctrl wheel', 'Larger or smaller'),
+        ('Alt Down', 'The next suggestion of an assistant (Alt Up: before)'),
+        ('Ctrl Enter', 'Accept the suggestion that is shown'),
         ('Ctrl Shift L', 'In the dark theme: pages dark, or in their colours'),
         ('F2', 'Switch between reading and editing'),
         ('Ctrl D', 'Bookmark the page, or take its bookmark off'),

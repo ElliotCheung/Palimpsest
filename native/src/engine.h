@@ -610,6 +610,8 @@ void appendUtf8(std::string& out, int ch);
 // The words of a page (wordsIn), read from the page as it stands now.
 const std::set<std::u32string>& wordsOfPage(Doc& doc, int page);
 json searchText(Doc& doc, const json& request);
+// tables.cpp
+json tablesOf(Doc& doc, const json& request);
 json selectText(Doc& doc, const json& request);
 json outlineOf(Doc& doc);
 json linksOf(Doc& doc, const json& request);

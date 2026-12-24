@@ -5,8 +5,11 @@ import 'dart:math' as math;
 import 'package:palimpsest_core/palimpsest_core.dart';
 import 'package:path/path.dart' as p;
 
+import '../findings.dart';
 import '../session.dart';
 import 'contract.dart';
+
+part 'taking.dart';
 
 /// What an assistant may do with the open file. It reads through the same
 /// session the window uses, and every change it sends becomes a
@@ -27,6 +30,8 @@ class DocTools {
     'palimpsest_read' => read(args),
     'palimpsest_search' => search(args),
     'palimpsest_page' => page(args),
+    'palimpsest_extract' => extract(args),
+    'palimpsest_give' => give(args),
     'palimpsest_edit' => edit(args),
     'palimpsest_undo' => Future.value(undo(args)),
     'palimpsest_show' => Future.value(show(args)),
@@ -81,6 +86,8 @@ class DocTools {
             'encryption': info.encryption,
             'ownerAllows': {
               'changes': info.mayChange,
+              'comments': info.mayComment,
+              'contents': info.mayArrange,
               'copyingText': info.mayCopy,
               'fillingForm': info.mayFill,
             },
@@ -133,6 +140,11 @@ class DocTools {
           for (final s in session.suggestions)
             if (s.by == author && s.waiting) _suggestionJson(s),
         ],
+        if (session.findings.any((f) => f.by == author))
+          'given': [
+            for (final f in session.findings)
+              if (f.by == author) {'finding': f.id, 'title': f.title},
+          ],
         'pictures': pictures ? 'shared' : 'not shared',
       },
     };
@@ -155,6 +167,7 @@ class DocTools {
     if (args['outline'] == true) {
       Json item(OutlineItem o) => {
         'title': o.title,
+        if (o.entry > 0) 'entry': o.entry,
         if (o.page >= 0) 'page': o.page + 1,
         if (o.children.isNotEmpty)
           'children': [for (final c in o.children) item(c)],
@@ -165,6 +178,7 @@ class DocTools {
         if (outline.isEmpty) 'notice': 'This file has no table of contents.',
       };
     }
+    if (args['comments'] == true) return commentsOf();
     final first = _pageOf(args);
     final count = args['count'] as int? ?? 1;
     final pages = <Json>[];
@@ -211,6 +225,12 @@ class DocTools {
             for (final f in session.fieldsNow(i))
               {..._fieldJson(f), ..._nthOf(session.fieldsNow(i), f)},
           ],
+        if (session.commentsNow(i).isNotEmpty)
+          'comments': [
+            for (final c in session.commentsNow(i)) _Taking._commentJson(c),
+          ],
+        if (session.linksNow(i).isNotEmpty)
+          'links': [for (final l in session.linksNow(i)) _Taking._linkJson(l)],
         if (session.waiting.any((s) => s.page == i))
           'suggestions': [
             for (final s in session.waiting)
@@ -400,6 +420,8 @@ class DocTools {
 
   Future<Suggestion> _suggest(String op, Json args, String? reason) async {
     _mayChange(fill: op == 'fill');
+    final over = await _suggestOver(op, args, reason);
+    if (over != null) return over;
     final page = _pageOf({
       'page': _need<int>(args, 'page', 'the page number, from 1'),
     });
@@ -737,6 +759,27 @@ class DocTools {
           after: _plain(after),
           where: boxOf(lines),
         );
+      case 'block':
+        final (lines, text) = paraOf(editable(lineOf()));
+        final left = args['left'] is num ? _number(args, 'left') : null;
+        final right = args['right'] is num ? _number(args, 'right') : null;
+        final was = boxOf(lines);
+        if (left == null && right == null) {
+          throw const FormatException(
+            'Say left, right or both: how far the block reaches, in points.',
+          );
+        }
+        if ((right ?? was.right) - (left ?? was.left) < 20) {
+          throw const FormatException('A block is at least 20 points wide.');
+        }
+        final wide = (right ?? was.right) - (left ?? was.left);
+        return make(
+          'block',
+          'Set the paragraph ${_q(text)} ${wide.toStringAsFixed(0)} pt wide',
+          {'target': 'paragraph', 'left': ?left, 'right': ?right},
+          before: text,
+          where: was,
+        );
       case 'font':
         final (lines, text) = paraOf(editable(lineOf()));
         final font = await fontOf();
@@ -842,7 +885,11 @@ class DocTools {
       text.replaceAll(RegExp(r'\s+'), ' ').trim();
 
   Json undo(Json args) {
-    final ids = (args['suggestions'] as List).cast<String>();
+    final ids = (args['suggestions'] as List?)?.cast<String>() ?? const [];
+    final given = (args['findings'] as List?)?.cast<String>() ?? const [];
+    if (ids.isEmpty && given.isEmpty) {
+      throw const FormatException('Say which suggestions or findings.');
+    }
     return {
       'results': [
         for (final id in ids)
@@ -859,8 +906,23 @@ class DocTools {
                   'It is ${state.name} already; what the person accepted is theirs to undo.',
               },
             },
+        for (final id in given) _takeBack(id),
       ],
     };
+  }
+
+  Json _takeBack(String id) {
+    final f = session.findings.where((f) => f.id == id).firstOrNull;
+    if (f == null || f.by != author) {
+      return {
+        'finding': id,
+        'error': f == null
+            ? 'There is no $id; the person may have removed it.'
+            : 'That one is not yours.',
+      };
+    }
+    session.removeFinding(f);
+    return {'finding': id, 'status': 'withdrawn'};
   }
 
   Json show(Json args) {

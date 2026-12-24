@@ -1,17 +1,17 @@
 import 'dart:async';
 
 import 'package:fluent_ui/fluent_ui.dart';
-import 'package:palimpsest_core/palimpsest_core.dart';
 import 'package:paper_clay/agent.dart';
 import 'package:paper_clay/tokens.dart';
 
 import '../session.dart';
 import '../view_state.dart';
 import 'comments.dart';
-import 'dialogs.dart';
 import 'doc_page.dart' show DocActions;
+import 'findings.dart';
 import 'page_images.dart';
 import 'page_sheet.dart';
+import 'review.dart';
 import 'side_places.dart';
 import 'theme.dart';
 import 'widgets/common.dart';
@@ -59,8 +59,17 @@ class SidePane extends StatelessWidget {
                   AppIcons.history,
                   waiting == 0 ? 'Changes' : 'Changes ($waiting)',
                 ),
+                // Only once an assistant took something out for the person.
+                if (session.findings.isNotEmpty ||
+                    view.view == SideView.extracted)
+                  (SideView.extracted, AppIcons.table, 'Extracted'),
               ],
-              waiting: {SideView.changes: waiting},
+              waiting: {
+                SideView.changes: waiting,
+                SideView.extracted: session.findings
+                    .where((f) => !f.seen)
+                    .length,
+              },
               selected: view.view,
               onChanged: (v) => view.view = v,
             ),
@@ -77,83 +86,18 @@ class SidePane extends StatelessWidget {
                 actions: actions,
               ),
               SideView.comments => CommentsPane(session: session),
-              SideView.changes => _Changes(session: session),
+              SideView.changes => _Changes(session: session, view: view),
+              SideView.extracted => FindingsPane(
+                session: session,
+                view: view,
+                actions: actions,
+              ),
             },
           ),
         ],
       );
     },
   );
-}
-
-/// What a suggestion would change, in the words around it: what goes struck
-/// through, what comes in its place marked.
-class ChangedWords extends StatelessWidget {
-  final String before, after;
-  const ChangedWords(this.before, this.after, {super.key});
-
-  /// How many of the words on each side that stay are shown.
-  static const _around = 6;
-
-  /// [text] in pieces: words with the space after them, and each letter of a
-  /// script written without spaces.
-  static List<String> _pieces(String text) => [
-    for (final m in RegExp(
-      r'[\u2E80-\uD7FF\uF900-\uFFEF]|[^\s\u2E80-\uD7FF\uF900-\uFFEF]+\s*|\s+',
-    ).allMatches(text))
-      m[0]!,
-  ];
-
-  @override
-  Widget build(BuildContext context) {
-    final was = _pieces(before), now = _pieces(after);
-    var head = 0, tail = 0;
-    while (head < was.length && head < now.length && was[head] == now[head]) {
-      head++;
-    }
-    while (tail < was.length - head &&
-        tail < now.length - head &&
-        was[was.length - 1 - tail].trim() ==
-            now[now.length - 1 - tail].trim()) {
-      tail++;
-    }
-    final gone = was.sublist(head, was.length - tail).join();
-    final come = now.sublist(head, now.length - tail).join();
-    final lead = now.sublist(0, head), rest = now.sublist(now.length - tail);
-    return Text.rich(
-      TextSpan(
-        style: context.small,
-        children: [
-          if (lead.length > _around) const TextSpan(text: '… '),
-          TextSpan(
-            text: lead
-                .sublist(lead.length > _around ? lead.length - _around : 0)
-                .join(),
-          ),
-          if (gone.isNotEmpty)
-            TextSpan(
-              text: gone,
-              style: TextStyle(
-                color: context.text3,
-                decoration: TextDecoration.lineThrough,
-              ),
-            ),
-          if (gone.isNotEmpty && come.isNotEmpty && !gone.endsWith(' '))
-            const TextSpan(text: ' '),
-          if (come.isNotEmpty)
-            TextSpan(
-              text: come,
-              style: TextStyle(
-                fontWeight: FontWeight.w600,
-                backgroundColor: context.agentSoft,
-              ),
-            ),
-          TextSpan(text: rest.take(_around).join()),
-          if (rest.length > _around) const TextSpan(text: '…'),
-        ],
-      ),
-    );
-  }
 }
 
 class _Pages extends StatefulWidget {
@@ -279,50 +223,8 @@ class _PagesState extends State<_Pages> {
 /// file so far.
 class _Changes extends StatelessWidget {
   final DocSession session;
-  const _Changes({required this.session});
-
-  Future<void> _accept(BuildContext context, Suggestion s) async {
-    await attempt(context, () => session.accept(s));
-    if (!context.mounted) return;
-    if (s.state == SuggestionState.stale) {
-      notify(
-        context,
-        'That suggestion no longer fits',
-        message: s.note,
-        severity: InfoBarSeverity.warning,
-      );
-    }
-  }
-
-  /// One that cannot be made does not keep the others back: it goes on
-  /// waiting, and what stood in its way is said at the end.
-  Future<void> _acceptAll(BuildContext context) async {
-    var stale = 0;
-    final refused = <String>[];
-    for (final s in session.waiting) {
-      try {
-        await session.accept(s);
-      } catch (e) {
-        refused.add('${s.summary}: ${e is EngineError ? e.message : e}');
-      }
-      if (!context.mounted) return;
-      if (s.state == SuggestionState.stale) stale++;
-    }
-    if (stale == 0 && refused.isEmpty) return;
-    notify(
-      context,
-      [
-        if (refused.isNotEmpty)
-          '${plural(refused.length, 'suggestion')} could not be made',
-        if (stale > 0) '${plural(stale, 'suggestion')} no longer fitted',
-      ].join(', '),
-      message: [
-        ...refused.take(3),
-        if (stale > 0) 'Where the text had changed nothing was changed.',
-      ].join('\n'),
-      severity: InfoBarSeverity.warning,
-    );
-  }
+  final ViewState view;
+  const _Changes({required this.session, required this.view});
 
   @override
   Widget build(BuildContext context) {
@@ -353,7 +255,7 @@ class _Changes extends StatelessWidget {
             trailing: waiting.length > 1
                 ? HyperlinkButton(
                     key: const ValueKey('accept-all'),
-                    onPressed: () => _acceptAll(context),
+                    onPressed: () => acceptAllSuggestions(context, session),
                     child: Text('Accept all ${waiting.length}'),
                   )
                 : null,
@@ -362,7 +264,7 @@ class _Changes extends StatelessWidget {
             Padding(
               padding: const EdgeInsets.only(bottom: 8),
               child: GestureDetector(
-                onTap: () => session.goTo(s.page, y: s.where?.top),
+                onTap: () => reviewSuggestion(session, view, s),
                 child: AgentProposal(
                   key: ValueKey('suggestion-${s.id}'),
                   title: '${s.summary} (page ${s.page + 1})',
@@ -370,7 +272,7 @@ class _Changes extends StatelessWidget {
                   actions: [
                     FilledButton(
                       key: ValueKey('accept-${s.id}'),
-                      onPressed: () => _accept(context, s),
+                      onPressed: () => acceptSuggestion(context, session, s),
                       child: const Text('Accept'),
                     ),
                     Button(
@@ -379,12 +281,7 @@ class _Changes extends StatelessWidget {
                       child: const Text('Dismiss'),
                     ),
                   ],
-                  child: s.kind == 'add' && s.after != null
-                      ? Text(s.after!, style: context.small)
-                      : (s.kind == 'text' || s.kind == 'paragraph') &&
-                            s.before != null
-                      ? ChangedWords(s.before!, s.after ?? '')
-                      : null,
+                  child: suggestionBody(context, s, lines: 12),
                 ),
               ),
             ),

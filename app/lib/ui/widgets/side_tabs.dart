@@ -54,8 +54,11 @@ class SideTabs<T> extends StatelessWidget {
         builder: (context, states) => FocusBorder(
           focused: states.isFocused,
           child: Container(
-            constraints: const BoxConstraints(minHeight: 28, minWidth: 34),
-            padding: const EdgeInsets.symmetric(horizontal: 6),
+            constraints: BoxConstraints(
+              minHeight: 28,
+              minWidth: items.length > 5 ? 28 : 34,
+            ),
+            padding: EdgeInsets.symmetric(horizontal: items.length > 5 ? 4 : 6),
             decoration: BoxDecoration(
               color: on
                   ? context.card
