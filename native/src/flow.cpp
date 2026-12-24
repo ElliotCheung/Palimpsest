@@ -2118,6 +2118,7 @@ struct Flow::State {
       s.on = true;
       return;
     }
+    if (doc.stays && s.nextPage != s.page) return;
     if (s.text->doubt || there.doubt || there.picture) return;
     const Sketch::Row& head = there.rows.front();
     if (s.nextPage == s.page && head.y > s.foot - s.body->leading) return;  // not beside it

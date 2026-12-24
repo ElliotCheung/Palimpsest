@@ -470,6 +470,7 @@ struct Doc {
   std::set<int> reached;       // the pages the last call changed
   bool reachedAll = false;     // it may have changed any page
   bool led = false;            // it changed where some links or the contents lead
+  bool stays = false;          // the person's word: text goes on to the next page only where it does already
   std::map<std::string, Donor> donors;  // font file path#index -> its copy here
   int donorSeq = 0;
   bool donorNamesRead = false;  // donorSeq starts past the names earlier sessions left in the file

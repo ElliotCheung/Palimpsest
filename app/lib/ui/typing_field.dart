@@ -2,10 +2,12 @@ import 'dart:async';
 
 import 'package:fluent_ui/fluent_ui.dart';
 import 'package:flutter/services.dart';
+import 'package:paper_clay/tokens.dart';
 
 import '../host.dart';
 import '../session.dart';
 import 'dialogs.dart';
+import 'theme.dart';
 
 /// Takes the keys for the paragraph that is typed in ([DocSession.typing]),
 /// on whichever pages its words stand. Nothing of it is seen: it holds the
@@ -57,6 +59,15 @@ class _TypingFieldState extends State<TypingField> {
 
   /// The paragraph whose text the field has.
   Typing? _typing;
+
+  /// What an input method is still putting together: shown beside the caret,
+  /// and set on the page once it is done.
+  String _pending = '';
+
+  // Up and Down keep to the column they began in: how far across the page
+  // that is, and where the last of them went.
+  double? _column;
+  int? _columnAt;
 
   @override
   void initState() {
@@ -131,13 +142,49 @@ class _TypingFieldState extends State<TypingField> {
     final t = _typing;
     if (t == null || !identical(t, session.typing)) return;
     final value = _text.value;
+    final pending = _composing ? value.composing.textInside(value.text) : '';
+    if (pending != _pending) setState(() => _pending = pending);
+    // It may still become anything: the page waits for it.
+    if (_composing) return;
+    if (t.breaks && value.text != t.want) {
+      _startNext(t, value);
+      return;
+    }
     if (value.text != t.want) session.type(value.text);
     final selection = value.selection;
     if (selection.isValid) {
       session.moveCaret(selection.baseOffset, selection.extentOffset);
     }
-    // What an input method is still putting together is no step yet.
-    if (!_composing) _trail.add(value);
+    _trail.add(value);
+  }
+
+  /// The first letters after Enter at the end of a paragraph: they are the
+  /// next one. Anything else that was changed calls that off.
+  void _startNext(Typing t, TextEditingValue value) {
+    final had = t.want;
+    session.breakTyping(false);
+    final letters = value.text.startsWith(had)
+        ? value.text.substring(had.length).trimLeft()
+        : '';
+    if (letters.isEmpty) {
+      if (value.text.startsWith(had)) {
+        // Only a space: nothing to start a paragraph with yet.
+        _text.value = TextEditingValue(
+          text: had,
+          selection: TextSelection.collapsed(offset: had.length),
+        );
+        session.breakTyping(true);
+      } else {
+        _textChanged();
+      }
+      return;
+    }
+    final text = '$had $letters';
+    _text.value = TextEditingValue(
+      text: text,
+      selection: TextSelection.collapsed(offset: text.length),
+    );
+    unawaited(attempt(context, () => session.splitTyping(had.length + 1)));
   }
 
   bool get _composing {
@@ -149,6 +196,8 @@ class _TypingFieldState extends State<TypingField> {
   void _caretMoved() {
     final t = _typing;
     if (t == null || !identical(t, session.typing)) return;
+    if (_composing) return;
+    if (t.breaks && t.extent != t.want.length) session.breakTyping(false);
     final now = _text.selection;
     if (now.baseOffset == t.base && now.extentOffset == t.extent) return;
     final end = _text.text.length;
@@ -163,12 +212,19 @@ class _TypingFieldState extends State<TypingField> {
     if (t == null || !identical(t, session.typing)) return;
     if (_focus.hasFocus) {
       t.held = false;
-    } else if (!t.held) {
+    } else if (!t.held && !_away) {
       // Typing ends where the keys go elsewhere, unless they went to the
       // controls under the pages.
       unawaited(_end());
     }
   }
+
+  /// Whether another program has the keys: they come back to the text with
+  /// the window.
+  static bool get _away => switch (WidgetsBinding.instance.lifecycleState) {
+    null || AppLifecycleState.resumed => false,
+    _ => true,
+  };
 
   /// The keys come back from the controls under the pages: a moment later,
   /// once a list that was open has closed and given the focus back to its
@@ -186,6 +242,7 @@ class _TypingFieldState extends State<TypingField> {
   Future<void> _end({bool keep = true}) async {
     if (_ending || session.typing == null) return;
     _ending = true;
+    if (_composing) _text.clearComposing();
     try {
       final t = await attempt(context, () => session.endTyping(keep: keep));
       if (t != null && mounted) widget.onTyped?.call(t, keep);
@@ -237,6 +294,10 @@ class _TypingFieldState extends State<TypingField> {
     final key = event.logicalKey;
     final keys = HardwareKeyboard.instance;
     final repeated = event is KeyRepeatEvent;
+    if (key == LogicalKeyboardKey.escape && t.breaks) {
+      session.breakTyping(false);
+      return KeyEventResult.handled;
+    }
     if (key == LogicalKeyboardKey.escape) {
       if (session.shaping != null) {
         unawaited(session.endShaping(keep: false).catchError((_) => null));
@@ -255,8 +316,33 @@ class _TypingFieldState extends State<TypingField> {
       }
       return KeyEventResult.handled;
     }
+    if (key == LogicalKeyboardKey.tab) {
+      // A page has no tabs, and the typing does not end for one.
+      return KeyEventResult.handled;
+    }
+    if (commandPressed && !keys.isShiftPressed && !keys.isAltPressed) {
+      final bold = key == LogicalKeyboardKey.keyB;
+      if (bold || key == LogicalKeyboardKey.keyI) {
+        if (!repeated) {
+          final now = session.typedStyle;
+          unawaited(
+            attempt(
+              context,
+              () => bold
+                  ? session.restyle(bold: now.bold != true)
+                  : session.restyle(italic: now.italic != true),
+            ),
+          );
+        }
+        return KeyEventResult.handled;
+      }
+    }
     final caret = _text.selection;
     final back = key == LogicalKeyboardKey.backspace;
+    if (back && t.breaks) {
+      session.breakTyping(false);
+      return KeyEventResult.handled;
+    }
     if ((back || key == LogicalKeyboardKey.delete) &&
         t.shapes &&
         caret.isValid &&
@@ -275,7 +361,25 @@ class _TypingFieldState extends State<TypingField> {
     }
     final up = key == LogicalKeyboardKey.arrowUp;
     if (up || key == LogicalKeyboardKey.arrowDown) {
-      _moveTo(_lineAway(t, up ? -1 : 1), extend: keys.isShiftPressed);
+      final to = _lineAway(t, up ? -1 : 1);
+      if (to == null && !keys.isShiftPressed) {
+        unawaited(_goBeyond(t, down: !up, across: _column));
+      } else {
+        _moveTo(
+          to ?? (up ? 0 : _text.text.length),
+          extend: keys.isShiftPressed,
+        );
+        _columnAt = _text.selection.extentOffset;
+      }
+      return KeyEventResult.handled;
+    }
+    final left = key == LogicalKeyboardKey.arrowLeft;
+    if ((left || key == LogicalKeyboardKey.arrowRight) &&
+        !keys.isShiftPressed &&
+        caret.isValid &&
+        caret.isCollapsed &&
+        caret.extentOffset == (left ? 0 : _text.text.length)) {
+      if (!repeated) unawaited(_goBeyond(t, down: !left));
       return KeyEventResult.handled;
     }
     final home = key == LogicalKeyboardKey.home;
@@ -292,11 +396,46 @@ class _TypingFieldState extends State<TypingField> {
     return KeyEventResult.ignored;
   }
 
+  /// The caret leaves the paragraph for the one after it ([down]) or before
+  /// it: to the place [across] the page, or to its near end.
+  Future<void> _goBeyond(Typing t, {required bool down, double? across}) async {
+    if (t.fresh != null || t.busy) return;
+    final next = await session.lineBeyond(down: down).catchError((_) => null);
+    if (next == null || !mounted || !identical(session.typing, t)) return;
+    final (page, line) = next;
+    final typed = await attempt(context, () => session.startTyping(page, line));
+    if (typed == null || !identical(session.typing, typed)) return;
+    final para = typed.para;
+    if (para.lines.isEmpty) return;
+    var to = down ? 0 : typed.want.length;
+    if (across != null) {
+      final slot = down ? 0 : para.lines.length - 1;
+      final on = session.lineNow(para.pages[slot], para.lines[slot]);
+      if (on != null) {
+        final box = on.quad.bounds;
+        to = para.offsetOf(
+          slot,
+          on.caretNear(across, (box.top + box.bottom) / 2),
+        );
+      }
+    }
+    session.moveCaret(to, to);
+    _column = across;
+    _columnAt = across == null ? null : to;
+  }
+
   /// Enter splits the paragraph where the caret is; what is selected gives
-  /// way to the break. Where that leaves nothing on one side of it, and when
-  /// it is [done], what was typed is kept and the typing ends.
+  /// way to the break. At its end the next letter starts another one under
+  /// it. When it is [done], and in new text, what was typed is kept and the
+  /// typing ends.
   Future<void> _enter(Typing t, {required bool done}) async {
     final selection = _text.selection;
+    if (!done && t.fresh == null && !t.shapes) {
+      session.hintTyping(
+        t.start.fixed ?? 'No other paragraph can start in this one.',
+      );
+      return;
+    }
     if (!done && t.shapes && selection.isValid) {
       final at = selection.start;
       final first = _text.text.substring(0, at);
@@ -311,34 +450,48 @@ class _TypingFieldState extends State<TypingField> {
         await attempt(context, () => session.splitTyping(at));
         return;
       }
+      if (first.trim().isNotEmpty && selection.isCollapsed) {
+        // At the end, after any space there.
+        final end = _text.text.length;
+        _text.selection = TextSelection.collapsed(offset: end);
+        session.breakTyping(true);
+      } else {
+        session.hintTyping(
+          'There are no words before the cursor to make a paragraph of.',
+        );
+      }
+      return;
     }
     await _end();
   }
 
   /// The place straight above or below the caret, a line away: from the last
-  /// line on a page, on the first one of the next.
-  int _lineAway(Typing t, int by) {
+  /// line on a page, on the first one of the next. Null past the first line
+  /// of the paragraph and the last.
+  int? _lineAway(Typing t, int by) {
     final para = t.para;
     if (para.lines.isEmpty) return t.extent;
     final (slot, index) = para.placeOf(t.extent);
+    if (_columnAt != t.extent) _column = null;
+    if (session.lineNow(para.pages[slot], para.lines[slot]) case final on?) {
+      _column ??= on.caret(index).$1;
+    }
     final to = slot + by;
-    if (to < 0) return 0;
-    if (to >= para.lines.length) return _text.text.length;
+    if (to < 0 || to >= para.lines.length) return null;
     final from = session.lineNow(para.pages[slot], para.lines[slot]);
     final next = session.lineNow(para.pages[to], para.lines[to]);
     if (from == null || next == null) return t.extent;
-    final (x, _, _, _) = from.caret(index);
+    final x = _column ?? from.caret(index).$1;
     final was = from.quad.bounds, box = next.quad.bounds;
     // As far along the line, when that is in another column or on another
     // page.
     final elsewhere =
         para.pages[slot] != para.pages[to] || (box.top - was.top) * by < 0;
+    final across = elsewhere ? x - was.left + box.left : x;
+    _column = across;
     return para.offsetOf(
       to,
-      next.caretNear(
-        elsewhere ? x - was.left + box.left : x,
-        (box.top + box.bottom) / 2,
-      ),
+      next.caretNear(across, (box.top + box.bottom) / 2),
     );
   }
 
@@ -355,60 +508,96 @@ class _TypingFieldState extends State<TypingField> {
   @override
   Widget build(BuildContext context) => _typing == null
       ? const SizedBox.shrink()
-      : IgnorePointer(
-          child: Actions(
-            actions: {
-              UndoTextIntent: CallbackAction<UndoTextIntent>(
-                onInvoke: (_) {
-                  _undo();
-                  return null;
-                },
-              ),
-              CopySelectionTextIntent: _CopyAction(this),
-              RedoTextIntent: CallbackAction<RedoTextIntent>(
-                onInvoke: (_) {
-                  _redo();
-                  return null;
-                },
-              ),
-            },
-            child: DefaultTextEditingShortcuts(
-              child: Focus(
-                canRequestFocus: false,
-                skipTraversal: true,
-                onKeyEvent: _key,
-                child: EditableText(
-                  key: const ValueKey('page-typing'),
-                  groupId: TypingField.group,
-                  controller: _text,
-                  focusNode: _focus,
-                  style: TextStyle(
-                    fontSize: widget.height * 0.8,
-                    height: 1,
-                    color: _unseen,
-                  ),
-                  cursorColor: _unseen,
-                  backgroundCursorColor: _unseen,
-                  selectionColor: _unseen,
-                  showCursor: false,
-                  selectAllOnFocus: false,
-                  rendererIgnoresPointer: true,
-                  autocorrect: false,
-                  enableSuggestions: false,
-                  maxLines: 1,
-                  inputFormatters: [
-                    // A paragraph is one run of text: no breaks.
-                    FilteringTextInputFormatter.deny(
-                      RegExp(r'[\n\r\t]'),
-                      replacementString: ' ',
+      : Stack(
+          clipBehavior: Clip.none,
+          fit: StackFit.expand,
+          children: [
+            _field(context),
+            if (_pending.isNotEmpty)
+              Positioned(
+                // The caret is in the middle of this box.
+                left: 12,
+                top: 0,
+                child: IgnorePointer(
+                  child: Container(
+                    key: const ValueKey('typing-pending'),
+                    padding: const EdgeInsets.symmetric(horizontal: 3),
+                    decoration: BoxDecoration(
+                      color: context.sheet,
+                      border: Border(
+                        bottom: BorderSide(color: context.accent, width: 1.5),
+                      ),
                     ),
-                  ],
-                  onSubmitted: (_) => unawaited(_end()),
+                    child: Text(
+                      _pending,
+                      maxLines: 1,
+                      softWrap: false,
+                      style: context.body.copyWith(
+                        fontSize: widget.height * 0.8,
+                        height: 1.25,
+                        color: sheetInk,
+                      ),
+                    ),
+                  ),
                 ),
               ),
-            ),
-          ),
+          ],
         );
+
+  Widget _field(BuildContext context) => IgnorePointer(
+    child: Actions(
+      actions: {
+        UndoTextIntent: CallbackAction<UndoTextIntent>(
+          onInvoke: (_) {
+            _undo();
+            return null;
+          },
+        ),
+        CopySelectionTextIntent: _CopyAction(this),
+        RedoTextIntent: CallbackAction<RedoTextIntent>(
+          onInvoke: (_) {
+            _redo();
+            return null;
+          },
+        ),
+      },
+      child: DefaultTextEditingShortcuts(
+        child: Focus(
+          canRequestFocus: false,
+          skipTraversal: true,
+          onKeyEvent: _key,
+          child: EditableText(
+            key: const ValueKey('page-typing'),
+            groupId: TypingField.group,
+            controller: _text,
+            focusNode: _focus,
+            style: TextStyle(
+              fontSize: widget.height * 0.8,
+              height: 1,
+              color: _unseen,
+            ),
+            cursorColor: _unseen,
+            backgroundCursorColor: _unseen,
+            selectionColor: _unseen,
+            showCursor: false,
+            selectAllOnFocus: false,
+            rendererIgnoresPointer: true,
+            autocorrect: false,
+            enableSuggestions: false,
+            maxLines: 1,
+            inputFormatters: [
+              // A paragraph is one run of text: no breaks.
+              FilteringTextInputFormatter.deny(
+                RegExp(r'[\n\r\t]'),
+                replacementString: ' ',
+              ),
+            ],
+            onSubmitted: (_) => unawaited(_end()),
+          ),
+        ),
+      ),
+    ),
+  );
 }
 
 /// Copies or cuts what is picked in the text, unless the file's owner does
@@ -456,16 +645,22 @@ class _Trail {
     final caret = was.selection, end = value.selection.extentOffset;
     final grows = text.length > was.text.length;
     final at = caret.isValid && caret.isCollapsed ? caret.extentOffset : -1;
+    // A new word is a step; so is each piece an input method puts in, and
+    // each letter of a script that is written without spaces.
     final word =
         grows &&
         end > 1 &&
         end <= text.length &&
-        text[end - 1] != ' ' &&
-        text[end - 2] == ' ';
+        (text[end - 1] != ' ' && text[end - 2] == ' ' ||
+            text.length - was.text.length > 1 ||
+            _unspaced(text.codeUnitAt(end - 1)));
     if (_open != (at, grows) || word) _back.add(was);
     _open = (end, grows);
     _on.clear();
   }
+
+  static bool _unspaced(int c) =>
+      (c >= 0x2E80 && c <= 0xD7FF) || (c >= 0xF900 && c <= 0xFFEF);
 
   TextEditingValue? back() => _step(_back, _on);
   TextEditingValue? on() => _step(_on, _back);

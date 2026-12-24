@@ -160,14 +160,10 @@ class _Bar extends StatelessWidget {
             const SizedBox(width: 4),
           ],
           SizedBox(
-            width: 232,
+            width: 156,
             child: Segmented<Tool>(
               keyPrefix: 'tool',
-              items: const [
-                (Tool.read, 'Read'),
-                (Tool.edit, 'Edit'),
-                (Tool.move, 'Move'),
-              ],
+              items: const [(Tool.read, 'Read'), (Tool.edit, 'Edit')],
               selected: session.tool,
               onChanged: locked ? null : (tool) => session.tool = tool,
             ),
@@ -612,6 +608,11 @@ class _PickedPanel extends StatelessWidget {
           picked: picked,
           actions: actions,
         ),
+        PickedSeveral() => _SeveralPanel(
+          session: session,
+          picked: picked,
+          actions: actions,
+        ),
         PickedDrawing() => _DrawingPanel(
           session: session,
           picked: picked,
@@ -774,21 +775,12 @@ class _TypingBarState extends State<_TypingBar> {
         ? null
         : session.lineNow(para.pages.first, para.lines.first);
     final fresh = typing.fresh;
-    final name = line?.font ?? '';
-    final size = fresh?.size ?? line?.size ?? 0;
-    // What the font's own name says of it, where nothing else does.
-    final bold =
-        fresh?.bold ??
-        RegExp(
-          r'bold|black|heavy|semibold|cmbx',
-          caseSensitive: false,
-        ).hasMatch(name);
-    final italic =
-        fresh?.italic ??
-        RegExp(
-          r'italic|oblique|cmti|cmsl',
-          caseSensitive: false,
-        ).hasMatch(name);
+    // Of what is selected, or of all of it.
+    final style = session.typedStyle;
+    final name = style.font ?? (fresh == null ? 'Several fonts' : '');
+    final size = style.size ?? 0;
+    final bold = style.bold ?? false, italic = style.italic ?? false;
+    final others = typing.others.toList()..sort();
     final selected = typing.from != typing.to;
     final trouble = typing.trouble, note = typing.note;
     final can = !_working && session.info.mayChange;
@@ -800,7 +792,12 @@ class _TypingBarState extends State<_TypingBar> {
           [
             _pagesOf(typing),
             if (fresh != null) 'New text',
-            if (name.isNotEmpty) name,
+            if (line != null && line.font.isNotEmpty && style.font != null)
+              name,
+            if (others.isNotEmpty)
+              others.length == 1
+                  ? 'Page ${others.single + 1} changed too'
+                  : '${others.length} other pages changed too (${others.first + 1} to ${others.last + 1})',
           ].join('  ·  '),
           style: context.caption,
         ),
@@ -808,7 +805,11 @@ class _TypingBarState extends State<_TypingBar> {
         Text(
           trouble != null
               ? 'The page does not show all of this yet. $trouble'
-              : note ??
+              : typing.hint ??
+                    (typing.breaks
+                        ? 'What you type now starts a new paragraph under this one. Backspace goes back to this one.'
+                        : null) ??
+                    note ??
                     (fresh != null
                         ? 'Type on the page. The font and the size here are for all of it.'
                         : typing.shapes
@@ -818,7 +819,9 @@ class _TypingBarState extends State<_TypingBar> {
                         : 'Type on the page. This line stands alone, so it grows and shrinks at its end.'),
           key: const ValueKey('typing-note'),
           style: context.caption.copyWith(
-            color: trouble != null ? context.warn : context.text3,
+            color: trouble != null || typing.hint != null
+                ? context.warn
+                : context.text3,
           ),
         ),
       ],
@@ -869,7 +872,7 @@ class _TypingBarState extends State<_TypingBar> {
                     isExpanded: true,
                     value: _sizes.contains(size) ? size : null,
                     placeholder: Text(
-                      size > 0 ? '${_points(size)} pt' : 'Size',
+                      size > 0 ? '${_points(size)} pt' : 'Several',
                       maxLines: 1,
                       softWrap: false,
                     ),
@@ -887,7 +890,9 @@ class _TypingBarState extends State<_TypingBar> {
                 ),
                 const SizedBox(width: 6),
                 Tooltip(
-                  message: bold ? 'Not bold' : 'Bold',
+                  message: shortcut(
+                    bold ? 'Not bold (Ctrl B)' : 'Bold (Ctrl B)',
+                  ),
                   child: ToggleButton(
                     key: const ValueKey('typing-bold'),
                     checked: bold,
@@ -902,7 +907,9 @@ class _TypingBarState extends State<_TypingBar> {
                 ),
                 const SizedBox(width: 4),
                 Tooltip(
-                  message: italic ? 'Upright' : 'Italic',
+                  message: shortcut(
+                    italic ? 'Upright (Ctrl I)' : 'Italic (Ctrl I)',
+                  ),
                   child: ToggleButton(
                     key: const ValueKey('typing-italic'),
                     checked: italic,
@@ -952,6 +959,14 @@ class _TypingBarState extends State<_TypingBar> {
                     onPressed: () =>
                         _change(() => session.joinTyping(next: true)),
                   ),
+                  if (session.pageCount > 1) ...[
+                    const MenuFlyoutSeparator(),
+                    ToggleMenuFlyoutItem(
+                      text: const Text('Text runs on to the next page'),
+                      value: session.runsOn,
+                      onChanged: (on) => _change(() => session.setRunsOn(on)),
+                    ),
+                  ],
                 ],
               ),
             ),
@@ -997,7 +1012,53 @@ class _TypingBarState extends State<_TypingBar> {
   }
 }
 
-/// The paragraph or the line the move tool has picked.
+/// Several things that are picked together.
+class _SeveralPanel extends StatelessWidget {
+  final DocSession session;
+  final PickedSeveral picked;
+  final DocActions actions;
+  const _SeveralPanel({
+    required this.session,
+    required this.picked,
+    required this.actions,
+  });
+
+  @override
+  Widget build(BuildContext context) => Row(
+    key: const ValueKey('several-panel'),
+    children: [
+      Icon(AppIcons.move, size: 18, color: context.text2),
+      const SizedBox(width: 10),
+      Expanded(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              '${plural(picked.things, 'thing')} on page ${picked.page + 1}',
+              style: context.bodyStrong,
+            ),
+            Text(
+              'Drag them to move them together, or use the arrow keys  ·  '
+              'Shift and a click picks one more, or lets it go',
+              style: context.caption,
+            ),
+          ],
+        ),
+      ),
+      const SizedBox(width: 12),
+      Button(
+        key: const ValueKey('several-remove'),
+        onPressed: () => actions.removePicked(picked),
+        child: iconLabel(AppIcons.delete, 'Remove'),
+      ),
+      const SizedBox(width: 8),
+      Button(onPressed: () => session.pick(null), child: const Text('Let go')),
+    ],
+  );
+}
+
+/// The paragraph that is picked as a whole, or a line of it.
 class _BlockPanel extends StatelessWidget {
   final DocSession session;
   final PickedBlock picked;
@@ -1049,8 +1110,7 @@ class _BlockPanel extends StatelessWidget {
                     sized
                         ? 'Drag it to move it, or a handle of its frame to size it'
                         : 'Drag it to move it, or use the arrow keys',
-                    if (picked.whole)
-                      'Click a line of it to pick that line alone',
+                    if (picked.whole) 'Alt and a click picks one line of it',
                   ],
                 ].join('  ·  '),
                 style: context.caption,

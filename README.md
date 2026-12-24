@@ -29,10 +29,10 @@ See "What is tested" below. The design is in [docs/design.md](docs/design.md).
   double-spaced text; the items of a list are paragraphs of their own. A
   letter the file's subset font lacks comes from the same or a similar font
   on your computer, and Palimpsest tells you when it did that.
-- **Shape paragraphs**: the paragraph you type in, or pick with the Move tool,
+- **Shape paragraphs**: the paragraph you type in, or pick,
   has a frame. Drag its sides to make it narrower or wider, and its foot to
   make it higher or lower: the text sets itself again inside it. Enter splits
-  a paragraph at the cursor; Backspace at its start or Delete at its end joins
+  a paragraph at the cursor, and at its end starts another one under it; Backspace at its start or Delete at its end joins
   it with the one there, and the bar under the page has buttons for both. The
   file remembers what you made of a paragraph.
 - **Text over columns and pages**: a paragraph cut by the foot of a column or
@@ -40,7 +40,9 @@ See "What is tested" below. The design is in [docs/design.md](docs/design.md).
   any more go on there, and come back when there is room again; running heads
   and page numbers stay where they are, and a footnote goes to the page that
   has its mark. No page is added: where the last one is full, Palimpsest says
-  so.
+  so. Where pages only look like the next one of a text, the note says that
+  lines went there, and "Text runs on to the next page" under Paragraph turns
+  it off.
 - **What belongs to words goes with them**: links such as citations,
   underlines, and the highlights and comments you put on with a PDF reader stay
   on their words when these move, also to another page, and links and the
@@ -51,8 +53,11 @@ See "What is tested" below. The design is in [docs/design.md](docs/design.md).
 - **Add**: new text where you click (drag to give it a width), a picture, or
   your signature, drawn with the mouse or a pen or taken from a picture of it.
   A signature goes on the page as a picture; it is not a digital certificate.
-- **Move**: with the Move tool a click picks a paragraph or a picture up and a
-  drag takes it elsewhere; the arrow keys move it a point at a time, and a
+- **Blocks**: a frame shows the paragraph under the pointer. Its edge, and the
+  grip beside it, hold it as a whole: a click there picks it, a drag takes it
+  elsewhere, and it lines up with what else is on the page. A drag over empty
+  paper picks everything it goes round, Shift and a click one more. The arrow
+  keys move what is picked a point at a time, with Alt they size it, and a
   picture is sized by its corners.
 - **Edit the rest**: remove a line or a paragraph; replace or remove a
   picture; fill a form. Undo and redo for all of it.

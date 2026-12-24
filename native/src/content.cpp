@@ -2982,6 +2982,35 @@ static json caretsOf(const Line& line) {
   return out;
 }
 
+// What each stretch of a line is set in, for a line set in more than one way:
+// where it starts (counted as in caretsOf), its font, size, weight and slant.
+static json fontsOf(const PageModel& model, const Line& line) {
+  json out = json::array();
+  const FontInfo* font = nullptr;
+  float em = 0;
+  int at = 0;
+  for (size_t ci = 0; ci < line.text.size(); ci++) {
+    const LineAtom& atom = line.atoms[static_cast<size_t>(line.charAtom[ci])];
+    // A space made of a gap belongs to the words before it.
+    if (atom.run >= 0 && atom.kind == LineAtom::G) {
+      const Run& run = model.runs[static_cast<size_t>(atom.run)];
+      if (run.font && (out.empty() || run.font.get() != font || std::fabs(run.em - em) > 0.05f)) {
+        font = run.font.get();
+        em = run.em;
+        bool bold = false, italic = false;
+        faceOf(*font, nullptr, &bold, &italic);
+        out.push_back({{"from", out.empty() ? 0 : at},
+                       {"font", font->baseName},
+                       {"size", std::round(static_cast<double>(em) * 100.0) / 100.0},
+                       {"bold", bold},
+                       {"italic", italic}});
+      }
+    }
+    at += line.text[ci] > 0xFFFF ? 2 : 1;
+  }
+  return out;
+}
+
 json paraJson(const PageModel& model, const Para& para) {
   (void)model;
   json at = json::array(), len = json::array();
@@ -3017,6 +3046,7 @@ json describeModel(Doc& doc, const PageModel& model, bool detail, bool carets) {
     if (line.locked) j["why"] = line.locked;
     if (carets) {
       j["carets"] = caretsOf(line);
+      j["fonts"] = fontsOf(model, line);
       j["para"] = line.para;
     }
     if (detail) {

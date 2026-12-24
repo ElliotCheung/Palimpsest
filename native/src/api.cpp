@@ -120,6 +120,12 @@ json dispatch(const json& request) {
   };
   if (op == "unlock") return unlockDocument(doc, request);
   if (op == "info") return documentInfo(doc);
+  // Whether words that find no room go on to a page that only looks like the
+  // next one of the text.
+  if (op == "runOn") {
+    doc.stays = !request.value("on", true);
+    return json::object();
+  }
   if (doc.locked) throw Error("locked", "This file needs its password first.");
   if (op == "model") return describeModel(doc, *modelOf(doc, pageOf(doc, request)), request.value("detail", false),
                          request.value("carets", false));

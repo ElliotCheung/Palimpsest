@@ -149,11 +149,40 @@ class AppShellState extends State<AppShell> {
 
   /// Runs a save. A typing it ends with words the page did not take is told
   /// with the save ([_wrote]), not in a message the next one would cover.
-  Future<String?> _write(Future<String> Function() save) async {
+  /// Where the file itself cannot be written, [copy] is offered.
+  Future<String?> _write(
+    Future<String> Function() save, {
+    Future<void> Function()? copy,
+  }) async {
     _saving = true;
     _missing = null;
     try {
-      return await attempt(context, save);
+      return await save();
+    } catch (e) {
+      if (!mounted) return null;
+      if (copy == null || e is! EngineError || e.code != 'write') {
+        refused(context, e);
+        return null;
+      }
+      showMessage(
+        context,
+        duration: const Duration(seconds: 20),
+        builder: (context, close) => InfoBar(
+          title: const Text('The file could not be saved'),
+          content: Text(e.message),
+          severity: InfoBarSeverity.warning,
+          onClose: close,
+          action: Button(
+            key: const ValueKey('save-copy-instead'),
+            onPressed: () {
+              close();
+              unawaited(copy());
+            },
+            child: const Text('Save a copy…'),
+          ),
+        ),
+      );
+      return null;
     } finally {
       _saving = false;
     }
@@ -214,7 +243,17 @@ class AppShellState extends State<AppShell> {
       await _openNow(path);
     } catch (e) {
       if (!mounted) return;
-      setState(() => _problem = _problemOf(path, e));
+      final problem = _problemOf(path, e);
+      setState(() => _problem = problem);
+      // The start page shows it; over an open file it is said here.
+      if (_session != null) {
+        notify(
+          context,
+          problem.title,
+          message: problem.help,
+          severity: InfoBarSeverity.warning,
+        );
+      }
     }
   }
 
@@ -311,7 +350,7 @@ class AppShellState extends State<AppShell> {
       notify(context, 'Nothing has changed since the file was saved');
       return;
     }
-    final path = await _write(session.save);
+    final path = await _write(session.save, copy: _saveCopy);
     if (path != null && mounted) _wrote('Saved ${p.basename(path)}');
   }
 
@@ -423,19 +462,7 @@ class AppShellState extends State<AppShell> {
   Future<void> _removePicked(Picked picked) async {
     final session = _session;
     if (session == null) return;
-    final done = await attempt(context, () async {
-      switch (picked) {
-        case PickedLine(:final page, :final line):
-          await session.remove(page, lines: [line.line]);
-        case PickedBlock(:final page, :final lines):
-          await session.remove(page, lines: [for (final l in lines) l.line]);
-        case PickedDrawing(:final page, :final drawing):
-          await session.remove(page, drawings: [drawing.drawing]);
-        default:
-          return false;
-      }
-      return true;
-    });
+    final done = await attempt(context, () => session.removePicked(picked));
     if (done == true && mounted) {
       showToast(
         context,
@@ -445,6 +472,8 @@ class AppShellState extends State<AppShell> {
             'Removed the part of the paragraph on page ${picked.page + 1}',
           PickedBlock(whole: true) =>
             'Removed the paragraph from page ${picked.page + 1}',
+          PickedSeveral(:final things) =>
+            'Removed ${plural(things, 'thing')} from page ${picked.page + 1}',
           PickedLine() ||
           PickedBlock() => 'Removed the line from page ${picked.page + 1}',
           _ => 'Removed the picture from page ${picked.page + 1}',
@@ -752,18 +781,12 @@ class AppShellState extends State<AppShell> {
               ? 'Edit the file'
               : 'Go back to reading',
           detail: 'F2',
-          keywords: 'tool mode change text',
+          keywords:
+              'tool mode change text move drag size arrange paragraph picture',
           onRun: () =>
               session.tool = session.tool == Tool.read ? Tool.edit : Tool.read,
         ),
         if (session.info.mayChange) ...[
-          PaletteItem(
-            group: 'Actions',
-            icon: AppIcons.move,
-            label: 'Move things on the page',
-            keywords: 'drag reposition paragraph picture arrange tool',
-            onRun: () => session.tool = Tool.move,
-          ),
           PaletteItem(
             group: 'Actions',
             icon: AppIcons.text,
@@ -1017,6 +1040,8 @@ class AppShellState extends State<AppShell> {
               case final PickedDrawing picked:
                 unawaited(_removePicked(picked));
               case final PickedBlock picked:
+                unawaited(_removePicked(picked));
+              case final PickedSeveral picked:
                 unawaited(_removePicked(picked));
               default:
             }

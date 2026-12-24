@@ -444,6 +444,20 @@ void main() {
     });
   });
 
+  test('the letters of a line say what they are set in', () {
+    final path = p.join(tmp.path, 'fonts.pdf');
+    writeContents(path, [
+      'BT /F1 10 Tf 1 0 0 1 50 300 Tm (Small words and ) Tj '
+          '/F1 14 Tf (large ones) Tj ET',
+    ]);
+    final line = read(openFile(path).doc).lines.single;
+    expect(
+      [for (final f in line.fonts) (f.from, f.size)],
+      [(0, 10.0), (line.text.indexOf('large'), 14.0)],
+    );
+    expect(line.fonts.first.bold, isFalse);
+  });
+
   test('no line of Chinese starts with a closing mark, and all end at the '
       'margin', () {
     final doc = openFile(copyOf('xelatex-cjk.pdf')).doc;

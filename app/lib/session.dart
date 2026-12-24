@@ -11,7 +11,7 @@ import 'engine.dart';
 /// What a click on the page does: [read] selects text, follows links and
 /// fills in forms; [edit] puts a caret in the text to type there; [move]
 /// picks a paragraph or a picture up, to drag it to another place.
-enum Tool { read, edit, move }
+enum Tool { read, edit }
 
 /// The author of a change the person made themselves.
 const you = 'you';
@@ -128,6 +128,55 @@ class PickedBlock extends Picked {
 
   /// The upright box around all of it.
   Box get box => boxAround([for (final l in lines) l.quad.bounds]);
+}
+
+/// Several things of a page picked together: lines of text, all of each block,
+/// and pictures. They are moved and removed as one.
+class PickedSeveral extends Picked {
+  @override
+  final int page;
+  final List<PageLine> lines;
+  final List<PageDrawing> drawings;
+
+  /// How many blocks and pictures they are.
+  final int things;
+  PickedSeveral(this.page, this.lines, this.drawings, this.things);
+
+  /// The upright box around all of them.
+  Box get box => boxAround([
+    for (final l in lines) l.quad.bounds,
+    for (final d in drawings) d.quad.bounds,
+  ]);
+
+  /// [lines] and [drawings] picked together; the one thing it is, where it is
+  /// only one, and null for nothing.
+  static Picked? of(
+    int page,
+    List<PageLine> lines,
+    List<PageDrawing> drawings,
+    PageModel? model,
+  ) {
+    if (lines.isEmpty && drawings.isEmpty) return null;
+    if (lines.isEmpty && drawings.length == 1) {
+      return PickedDrawing(page, drawings.single);
+    }
+    final starts = {
+      for (final l in lines)
+        model == null ? l.line : PickedBlock.of(model, l).lines.first.line,
+    };
+    if (drawings.isEmpty && starts.length == 1 && model != null) {
+      final block = PickedBlock.of(model, lines.first);
+      return lines.length < block.lines.length
+          ? PickedBlock(page, [lines.first], lines.first, narrowed: true)
+          : block;
+    }
+    return PickedSeveral(
+      page,
+      lines,
+      drawings,
+      starts.length + drawings.length,
+    );
+  }
 }
 
 /// The box around all of [boxes], of which there is at least one.
@@ -277,6 +326,16 @@ class Typing {
   /// What the person should know about how it was set: a font that stands
   /// in, a paragraph that grew.
   String? note;
+
+  /// Why the last key did nothing. Gone with the next one that does.
+  String? hint;
+
+  /// Enter was pressed at the end: the next letter starts a paragraph under
+  /// this one ([DocSession.breakTyping]).
+  bool breaks = false;
+
+  /// The pages that changed too, apart from those the paragraph stands on.
+  Set<int> others = const {};
 
   Typing(this.page, this.line, this.start, this._head)
     : want = start.text,
@@ -502,6 +561,18 @@ class DocSession extends ChangeNotifier {
     if (!_disposed) notifyListeners();
   }
 
+  bool _runsOn = true;
+
+  /// Whether words a page has no room for go on to one that only looks like
+  /// the next page of the text. Where a paragraph is cut by the foot of a
+  /// page they always do.
+  bool get runsOn => _runsOn;
+  Future<void> setRunsOn(bool on) => _serial(() async {
+    await engine.call('runOn', {'doc': doc, 'on': on});
+    _runsOn = on;
+    _changed();
+  });
+
   // -------------------------------------------------------------------
   // The file.
 
@@ -537,14 +608,23 @@ class DocSession extends ChangeNotifier {
         done.completeError(const Refused('This file is closed.'));
         return;
       }
+      // Work that takes a moment is seen to be under way.
+      final slow = Timer(const Duration(milliseconds: 600), () {
+        if (!_disposed) busy.value ??= _working;
+      });
       try {
         done.complete(await work());
       } catch (e, stack) {
         done.completeError(e, stack);
+      } finally {
+        slow.cancel();
+        if (!_disposed && busy.value == _working) busy.value = null;
       }
     });
     return done.future;
   }
+
+  static const _working = 'Working';
 
   /// What is being done to the file that takes a while: "Saving".
   final busy = ValueNotifier<String?>(null);
@@ -896,7 +976,104 @@ class DocSession extends ChangeNotifier {
     final (slot, index) = t.para.placeOf(t.extent);
     final page = t.para.pages[slot];
     final line = lineNow(page, t.para.lines[slot]);
+    if (t.breaks && line != null) {
+      // Under the last line, where the paragraph to come would start.
+      final box = line.quad.bounds;
+      final part = t.para.partAt(slot);
+      final left = part < 0 ? box.left : t.para.parts[part].box.left;
+      final under = box.bottom + line.size * 0.2;
+      return (page, (left, under + line.size, left, under));
+    }
     return line == null ? null : (page, line.caret(index));
+  }
+
+  /// What the letters picked of the typed text are set in, or all of them
+  /// where none are: null for what is not the same throughout.
+  ({String? font, double? size, bool? bold, bool? italic}) get typedStyle {
+    final t = _typing;
+    if (t == null) return (font: null, size: null, bold: null, italic: null);
+    if (t.fresh case final f?) {
+      return (font: f.font, size: f.size, bold: f.bold, italic: f.italic);
+    }
+    final all = t.from == t.to;
+    final from = all ? 0 : t.from, to = all ? t.want.length : t.to;
+    final found = <LineFont>[];
+    for (var slot = 0; slot < t.para.lines.length; slot++) {
+      final line = lineNow(t.para.pages[slot], t.para.lines[slot]);
+      if (line == null) continue;
+      final start = t.para.at[slot], end = start + t.para.len[slot];
+      if (end <= from || start >= to) continue;
+      for (final (i, f) in line.fonts.indexed) {
+        final a = start + f.from;
+        final b = i + 1 < line.fonts.length
+            ? start + line.fonts[i + 1].from
+            : end;
+        if (a < to && b > from) found.add(f);
+      }
+    }
+    T? same<T>(T Function(LineFont f) of) {
+      final values = {for (final f in found) of(f)};
+      return values.length == 1 ? values.single : null;
+    }
+
+    return (
+      font: same((f) => f.font),
+      size: same((f) => f.size),
+      bold: same((f) => f.bold),
+      italic: same((f) => f.italic),
+    );
+  }
+
+  /// Enter at the end of the paragraph: the next letter starts another one
+  /// under it. Nothing is on the page before that.
+  void breakTyping(bool on) {
+    final t = _typing;
+    if (t == null || t.breaks == on) return;
+    t
+      ..breaks = on
+      ..hint = null;
+    _changed();
+    _caretMoves.ring();
+  }
+
+  /// Says why a key did nothing.
+  void hintTyping(String words) {
+    _typing?.hint = words;
+    _changed();
+  }
+
+  /// The line that comes after ([down]) or before the paragraph being typed
+  /// in: the nearest one in its column, or that of the next page.
+  Future<(int, PageLine)?> lineBeyond({required bool down}) async {
+    final t = _typing;
+    if (t == null || t.para.lines.isEmpty) return null;
+    final slot = down ? t.para.lines.length - 1 : 0;
+    var page = t.para.pages[slot];
+    final own = lineNow(page, t.para.lines[slot]);
+    if (own == null) return null;
+    final box = own.quad.bounds;
+    bool beside(Box o) => o.right > box.left + 1 && o.left < box.right - 1;
+    PageLine? best;
+    for (final l in (await model(page)).lines) {
+      final o = l.quad.bounds;
+      if (!l.editable || !beside(o)) continue;
+      final off = down ? o.top - box.top : box.top - o.top;
+      if (off < 1) continue;
+      final had = best?.quad.bounds.top;
+      if (had == null || (down ? o.top < had : o.top > had)) best = l;
+    }
+    if (best != null) return (page, best);
+    page += down ? 1 : -1;
+    if (page < 0 || page >= pageCount) return null;
+    final lines = (await model(page)).lines.where((l) => l.editable);
+    if (lines.isEmpty) return null;
+    return (
+      page,
+      lines.reduce((a, b) {
+        final under = a.quad.bounds.top > b.quad.bounds.top;
+        return under == down ? b : a;
+      }),
+    );
   }
 
   /// Gives the keys back to the text that is typed, after they were
@@ -962,7 +1139,9 @@ class DocSession extends ChangeNotifier {
   void type(String text) {
     final t = _typing;
     if (t == null || t.want == text) return;
-    t.want = text;
+    t
+      ..want = text
+      ..hint = null;
     unawaited(_follow().catchError((_) {}));
   }
 
@@ -1001,6 +1180,7 @@ class DocSession extends ChangeNotifier {
   Future<void> _retype(Typing t) async {
     final want = t.want;
     var para = t.start;
+    var others = <int>{};
     final notes = <String>[];
     Future<void> put(String text) async {
       if (t.fresh case final fresh?) {
@@ -1028,6 +1208,7 @@ class DocSession extends ChangeNotifier {
         'text': text,
       });
       t.live = r['changed'] == true;
+      others = {...?touchedPages(r)};
       // Not told, the numbers its lines had are no longer to go by.
       para = switch (r['para']) {
         final Json p => await _inBlocks(p),
@@ -1087,6 +1268,7 @@ class DocSession extends ChangeNotifier {
       }
       t
         ..para = para
+        ..others = others.difference({t.page, ...para.pages})
         ..note = notes.isEmpty ? null : notes.join(' ')
         ..shown = want;
     }
@@ -1839,6 +2021,24 @@ class DocSession extends ChangeNotifier {
         }, onError: (_) {}),
       );
     }
+    if (picked is PickedSeveral) {
+      unawaited(
+        model(picked.page).then((m) {
+          final lines = [for (final l in picked.lines) ?_again(m, l)];
+          final drawings = [
+            for (final was in picked.drawings)
+              ?m.drawings.where((d) => _sameShape(d, was)).firstOrNull,
+          ];
+          if (_picked != null ||
+              lines.length != picked.lines.length ||
+              drawings.length != picked.drawings.length) {
+            return;
+          }
+          _picked = PickedSeveral(picked.page, lines, drawings, picked.things);
+          _changed();
+        }, onError: (_) {}),
+      );
+    }
     if (picked is PickedLine) {
       unawaited(
         model(picked.page).then((m) {
@@ -1863,6 +2063,20 @@ class DocSession extends ChangeNotifier {
         }, onError: (_) {}),
       );
     }
+  }
+
+  /// Whether [d] is [was], moved by ([dx], [dy]).
+  static bool _sameShape(
+    PageDrawing d,
+    PageDrawing was, {
+    double dx = 0,
+    double dy = 0,
+  }) {
+    final from = was.quad.bounds, to = d.quad.bounds;
+    return (to.left - from.left - dx).abs() < 1 &&
+        (to.top - from.top - dy).abs() < 1 &&
+        (to.right - from.right - dx).abs() < 1 &&
+        (to.bottom - from.bottom - dy).abs() < 1;
   }
 
   /// Line [was] on the page as it is now, where lines may have other
@@ -1956,6 +2170,32 @@ class DocSession extends ChangeNotifier {
     repick: lines.isEmpty ? null : (_, had) => _movedPick(had, page, dx, dy),
   );
 
+  /// Moves what is picked by ([dx], [dy]) points, all of it as one step.
+  Future<void> movePicked(Picked picked, double dx, double dy) async {
+    final (lines, drawings) = _numbersOf(picked);
+    if (lines.isEmpty && drawings.isEmpty) return;
+    await move(picked.page, lines: lines, drawings: drawings, dx: dx, dy: dy);
+  }
+
+  /// Takes what is picked off its page. False when it is nothing that can be.
+  Future<bool> removePicked(Picked picked) async {
+    final (lines, drawings) = _numbersOf(picked);
+    if (lines.isEmpty && drawings.isEmpty) return false;
+    await remove(picked.page, lines: lines, drawings: drawings);
+    return true;
+  }
+
+  static (List<int>, List<int>) _numbersOf(Picked picked) => switch (picked) {
+    PickedLine(:final line) => ([line.line], const []),
+    PickedBlock(:final lines) => ([for (final l in lines) l.line], const []),
+    PickedDrawing(:final drawing) => (const [], [drawing.drawing]),
+    PickedSeveral(:final lines, :final drawings) => (
+      [for (final l in lines) l.line],
+      [for (final d in drawings) d.drawing],
+    ),
+    _ => (const [], const []),
+  };
+
   /// What was picked, after lines of [page] were moved by ([dx], [dy]).
   /// Lines are numbered as they stand on the page, so a moved line may have
   /// another number now: it is found again where it went.
@@ -1991,6 +2231,19 @@ class DocSession extends ChangeNotifier {
         narrowed: had.narrowed,
         para: await _paragraph(page, at.line),
       );
+    }
+    if (had is PickedSeveral) {
+      final lines = [for (final l in had.lines) ?moved(l)];
+      final drawings = [
+        for (final was in had.drawings)
+          ?m.drawings
+              .where((d) => _sameShape(d, was, dx: dx, dy: dy))
+              .firstOrNull,
+      ];
+      return lines.length != had.lines.length ||
+              drawings.length != had.drawings.length
+          ? null
+          : PickedSeveral(page, lines, drawings, had.things);
     }
     if (had is PickedLine) {
       final line = moved(had.line);
@@ -2037,7 +2290,7 @@ class DocSession extends ChangeNotifier {
     final index = r['drawing'] as int? ?? -1;
     if (!_disposed && by == you && index >= 0 && index < m.drawings.length) {
       // It is in hand at once, to be dragged and sized.
-      _tool = Tool.move;
+      _tool = Tool.edit;
       _picked = PickedDrawing(page, m.drawings[index]);
     }
     _changed();
@@ -2231,10 +2484,38 @@ class DocSession extends ChangeNotifier {
     String? to,
     String protect = 'keep',
     String? password,
-  }) async {
+  }) => _keepingTyping(
+    () => _saveNow(to: to, protect: protect, password: password),
+  );
+
+  /// Runs [work] on the file with all that was typed in it. The typing goes
+  /// on after it where it was.
+  Future<T> _keepingTyping<T>(Future<T> Function() work) async {
+    final t = _typing;
     await _finish();
-    return _saveNow(to: to, protect: protect, password: password);
+    try {
+      return await work();
+    } finally {
+      if (t != null && t.trouble == null && t.para.lines.isNotEmpty) {
+        await _resume(t).catchError((_) {});
+      }
+    }
   }
+
+  /// Types on in the paragraph [t] ended in, unless it reads otherwise now or
+  /// the person has gone on to something else.
+  Future<void> _resume(Typing t) => _serial(() async {
+    bool elsewhere() =>
+        _typing != null || _picked != null || _placing != null || locked;
+    if (elsewhere() || _tool != Tool.edit) return;
+    final para = await _paragraph(t.para.pages.first, t.para.lines.first);
+    if (para.text != t.want || elsewhere()) return;
+    await _renew(need: para.pages);
+    _typing = Typing(para.pages.first, para.lines.first, para, _headOf(para))
+      ..base = t.base
+      ..extent = t.extent;
+    _changed();
+  });
 
   Future<String> _saveNow({
     String? to,
@@ -2260,10 +2541,7 @@ class DocSession extends ChangeNotifier {
 
   /// Writes a copy to [to] and leaves this window on the file it has, with
   /// whatever is not saved there yet.
-  Future<String> saveCopy(String to) async {
-    await _finish();
-    return _saveCopyNow(to);
-  }
+  Future<String> saveCopy(String to) => _keepingTyping(() => _saveCopyNow(to));
 
   Future<String> _saveCopyNow(String to) => _serial(() async {
     _mayChange();
@@ -2495,6 +2773,21 @@ class DocSession extends ChangeNotifier {
       }
       rethrow;
     }
+  }
+
+  /// Where [s] is on its page now: a box for each line it is about, or the
+  /// place it was suggested for.
+  List<Box> marksOf(Suggestion s) {
+    final m = _models[s.page];
+    if (m != null && s.before != null && s.kind != 'field') {
+      final lines = s.change['target'] == 'paragraph'
+          ? _paraFor(m, s)
+          : [?_lineFor(m, s)];
+      if (lines != null && lines.isNotEmpty) {
+        return [for (final l in lines) l.quad.bounds];
+      }
+    }
+    return [?s.where];
   }
 
   /// The line [s] was about, as it stands now.

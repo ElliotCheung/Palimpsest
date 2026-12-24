@@ -8,6 +8,7 @@ import 'package:flutter/services.dart';
 import 'package:palimpsest_core/palimpsest_core.dart';
 import 'package:paper_clay/tokens.dart';
 
+import '../host.dart';
 import '../session.dart';
 import 'dialogs.dart';
 import 'page_images.dart';
@@ -19,19 +20,21 @@ import 'typing_field.dart';
 /// what an assistant suggests. Clicks and drags mean what the tool in hand
 /// says ([Tool]).
 ///
-/// With the edit tool, a click in a paragraph puts a caret there, and what is
-/// typed goes onto the page itself ([TypingField] takes the keys). A
-/// paragraph that goes on on the next page is one: each sheet draws what
-/// stands on its page of the caret and the selection, and a click on any of
-/// them moves the caret.
+/// With the edit tool the words and the blocks they stand in are both at hand.
+/// A click in a paragraph puts a caret there, and what is typed goes onto the
+/// page itself ([TypingField] takes the keys). A paragraph that goes on on the
+/// next page is one: each sheet draws what stands on its page of the caret and
+/// the selection, and a click on any of them moves the caret.
 ///
-/// With the move tool, a click picks the paragraph or the picture under it
-/// and a drag takes it elsewhere; the arrow keys move it a point at a time.
-/// A picked picture has a handle at each corner to size it by.
+/// A frame shows the block under the pointer. Its edge, and the grip beside
+/// it, hold the block as a whole: a click there picks it, a drag takes it
+/// elsewhere. What is picked moves with a drag anywhere on it, or with the
+/// arrow keys, and lines up with what else stands on the page. A drag over
+/// empty paper picks all it goes round; Shift and a click picks one more.
 ///
-/// The paragraph that is typed in or picked has a frame round its block. The
-/// handles at its sides and its foot give it another width and height, and
-/// its text is set to them while they are dragged.
+/// The frame of the block in hand has handles at its sides and its foot, which
+/// give it another width and height; its text is set to them while they are
+/// dragged. A picked picture has a handle at each corner.
 ///
 /// Whatever waits to be put on a page ([DocSession.placing]) goes where the
 /// next click is.
@@ -108,15 +111,15 @@ enum _Grip {
       foot ? frame.bottom : frame.center.dy,
     ),
     width: _corner
-        ? 8
+        ? 10
         : foot
-        ? math.min(22, frame.width / 2)
-        : 5,
+        ? math.min(32, frame.width / 2)
+        : 6,
     height: _corner
-        ? 8
+        ? 10
         : foot
-        ? 5
-        : math.min(22, frame.height / 2),
+        ? 6
+        : math.min(32, frame.height / 2),
   );
 }
 
@@ -126,6 +129,11 @@ class _PageSheetState extends State<PageSheet> {
 
   Timer? _sharpen;
   Object? _hover; // the PageLine or PageDrawing under the pointer
+
+  // The block the pointer is over, and whether it is where it is taken hold
+  // of.
+  PickedBlock? _overBlock;
+  bool _overEdge = false;
   bool _overAction = false;
   bool _overText = false;
 
@@ -139,13 +147,17 @@ class _PageSheetState extends State<PageSheet> {
   bool _overPicked = false;
   int? _overCorner;
 
+  // A drag over empty paper: what it goes round is picked.
+  bool _circling = false;
+
   // A paragraph's block being sized: what of its frame is held, and the
   // block as it was.
   _Grip? _grip, _overGrip;
   Box? _gripped;
 
-  // The last click, to tell a double click.
+  // The last click, to tell a double click and a triple one.
   DateTime? _lastTapAt;
+  int _taps = 0;
   Offset? _lastTapPoint;
 
   // Typing on the page: the caret's blink, and where a drag that selects
@@ -160,7 +172,7 @@ class _PageSheetState extends State<PageSheet> {
   void initState() {
     super.initState();
     _listen(session, widget.images, page);
-    HardwareKeyboard.instance.addHandler(_arrowKey);
+    HardwareKeyboard.instance.addHandler(_pickedKey);
     if (_hasCaret) _blinkCaret();
     _read();
   }
@@ -184,6 +196,7 @@ class _PageSheetState extends State<PageSheet> {
       _unlisten(old.session, old.images, old.page);
       _listen(session, widget.images, page);
       _hover = null;
+      _overBlock = null;
     }
     _read();
   }
@@ -192,7 +205,10 @@ class _PageSheetState extends State<PageSheet> {
   void dispose() {
     _sharpen?.cancel();
     _blink?.cancel();
-    HardwareKeyboard.instance.removeHandler(_arrowKey);
+    _nudging?.cancel();
+    _scroller?.stopAutoScroll();
+    _settleNudge();
+    HardwareKeyboard.instance.removeHandler(_pickedKey);
     _unlisten(session, widget.images, page);
     _menu.dispose();
     super.dispose();
@@ -290,13 +306,22 @@ class _PageSheetState extends State<PageSheet> {
   /// [word] there.
   void _caretTo(Typing t, int at, {bool word = false}) {
     var from = at, to = at;
-    if (word) {
-      bool inWord(int i) => i >= 0 && i < t.want.length && t.want[i] != ' ';
-      while (inWord(from - 1)) {
-        from--;
-      }
-      while (inWord(to)) {
-        to++;
+    if (word && t.want.isNotEmpty) {
+      if (_taps > 2) {
+        (from, to) = (0, t.want.length);
+      } else {
+        // As the system tells words, also where no spaces stand between them.
+        final text = TextPainter(
+          text: TextSpan(text: t.want),
+          textDirection: TextDirection.ltr,
+        )..layout();
+        final found = text.getWordBoundary(
+          TextPosition(offset: math.min(at, t.want.length - 1)),
+        );
+        text.dispose();
+        if (found.isValid && !found.isCollapsed) {
+          (from, to) = (found.start, found.end);
+        }
       }
     }
     session.moveCaret(from, to);
@@ -420,7 +445,7 @@ class _PageSheetState extends State<PageSheet> {
     _Grip? best;
     // In the white round a handle the hand need not be exact. On words it has
     // to be: a drag over them selects them, or moves them.
-    var away = session.modelNow(page)?.lineAt(x, y) == null ? 5.0 : 0.0;
+    var away = session.modelNow(page)?.lineAt(x, y) == null ? 6.0 : 0.0;
     for (final grip in _gripsOf(para, part)) {
       final r = grip.on(frame);
       final (across, down) = _outside(
@@ -436,27 +461,23 @@ class _PageSheetState extends State<PageSheet> {
 
   // -----------------------------------------------------------------
 
-  /// The arrow keys move what the move tool has picked on this page, a
-  /// point at a time (ten with Shift).
-  bool _arrowKey(KeyEvent event) {
-    if (!mounted || event is KeyUpEvent || session.tool != Tool.move) {
+  /// What of this page is picked and can be moved, sized and removed.
+  Picked? get _held => switch (session.picked) {
+    final PickedBlock b when b.page == page => b,
+    final PickedDrawing d when d.page == page => d,
+    final PickedSeveral m when m.page == page => m,
+    _ => null,
+  };
+
+  /// The keys of what is picked on this page: the arrows move it a point at a
+  /// time (ten with Shift), with Alt they size it, and Enter goes on to type
+  /// in it.
+  bool _pickedKey(KeyEvent event) {
+    if (!mounted || event is KeyUpEvent || session.tool != Tool.edit) {
       return false;
     }
-    final picked = session.picked;
-    if (picked == null ||
-        picked.page != page ||
-        (picked is! PickedBlock && picked is! PickedDrawing)) {
-      return false;
-    }
-    final key = event.logicalKey;
-    final (dx, dy) = switch (key) {
-      LogicalKeyboardKey.arrowLeft => (-1.0, 0.0),
-      LogicalKeyboardKey.arrowRight => (1.0, 0.0),
-      LogicalKeyboardKey.arrowUp => (0.0, -1.0),
-      LogicalKeyboardKey.arrowDown => (0.0, 1.0),
-      _ => (0.0, 0.0),
-    };
-    if (dx == 0 && dy == 0) return false;
+    final picked = _held;
+    if (picked == null || !session.info.mayChange) return false;
     // Not while the keys belong to a text field or a dialog.
     final focus = FocusManager.instance.primaryFocus?.context;
     if (focus != null &&
@@ -465,31 +486,347 @@ class _PageSheetState extends State<PageSheet> {
       return false;
     }
     if (!(ModalRoute.of(context)?.isCurrent ?? true)) return false;
-    final by = HardwareKeyboard.instance.isShiftPressed ? 10.0 : 1.0;
-    unawaited(_moveBy(picked, dx * by, dy * by));
+    final key = event.logicalKey;
+    if (key == LogicalKeyboardKey.enter && picked is PickedBlock) {
+      if (event is KeyRepeatEvent || !picked.at.editable) return false;
+      final box = picked.at.quad.bounds;
+      unawaited(_startTyping(picked.at, box.right, (box.top + box.bottom) / 2));
+      return true;
+    }
+    final (dx, dy) = switch (key) {
+      LogicalKeyboardKey.arrowLeft => (-1.0, 0.0),
+      LogicalKeyboardKey.arrowRight => (1.0, 0.0),
+      LogicalKeyboardKey.arrowUp => (0.0, -1.0),
+      LogicalKeyboardKey.arrowDown => (0.0, 1.0),
+      _ => (0.0, 0.0),
+    };
+    if (dx == 0 && dy == 0) return false;
+    final keys = HardwareKeyboard.instance;
+    final by = keys.isShiftPressed ? 10.0 : 1.0;
+    if (keys.isAltPressed) {
+      _sizeBy(picked, dx * by, dy * by);
+    } else {
+      _nudge(picked, dx * by, dy * by);
+    }
     return true;
   }
 
+  // The arrow keys: how far what is picked is to go or to grow. All presses
+  // that follow one another are one step.
+  Picked? _nudged;
+  Offset _nudgedBy = Offset.zero;
+  bool _nudgeSizes = false;
+  Timer? _nudging;
+
+  void _nudge(Picked picked, double dx, double dy, {bool sizes = false}) {
+    if (!identical(_nudged, picked) || _nudgeSizes != sizes) _settleNudge();
+    setState(() {
+      _nudged = picked;
+      _nudgeSizes = sizes;
+      _nudgedBy = sizes
+          ? _nudgedBy + Offset(dx, dy)
+          : _kept(_boxOf(picked), _nudgedBy + Offset(dx, dy));
+    });
+    _nudging?.cancel();
+    _nudging = Timer(const Duration(milliseconds: 350), _settleNudge);
+  }
+
+  /// Takes the step the arrow keys asked for.
+  void _settleNudge() {
+    _nudging?.cancel();
+    final picked = _nudged, by = _nudgedBy, sizes = _nudgeSizes;
+    _nudged = null;
+    _nudgedBy = Offset.zero;
+    if (picked == null || by == Offset.zero || session.disposed) return;
+    if (!mounted) {
+      if (!sizes) unawaited(session.movePicked(picked, by.dx, by.dy));
+      return;
+    }
+    setState(() {});
+    if (!sizes) {
+      unawaited(_moveBy(picked, by.dx, by.dy));
+    } else if (picked is PickedDrawing) {
+      final box = picked.drawing.quad.bounds;
+      unawaited(
+        attempt(
+          context,
+          () => session.resize(
+            page,
+            picked.drawing.drawing,
+            Box(
+              box.left,
+              box.top,
+              math.max(box.left + 4, box.right + by.dx),
+              math.max(box.top + 4, box.bottom + by.dy),
+            ),
+          ),
+        ),
+      );
+    }
+  }
+
+  /// Alt and an arrow key: the right edge or the foot goes with it. A
+  /// paragraph follows at once, as under the hand.
+  void _sizeBy(Picked picked, double dx, double dy) {
+    if (picked is PickedDrawing) {
+      // Its shape stays, whichever edge is asked for.
+      final box = picked.drawing.quad.bounds;
+      if (box.width <= 0 || box.height <= 0) return;
+      final wide = dx != 0 ? dx : dy * box.width / box.height;
+      _nudge(picked, wide, wide * box.height / box.width, sizes: true);
+      return;
+    }
+    if (session.shaping == null) {
+      final block = _block;
+      if (block == null) return;
+      final (para, part) = block;
+      if (dy != 0 && !_gripsOf(para, part).contains(_Grip.lowerEdge)) return;
+      if (!session.startShaping(para, part)) return;
+      _keyed = para.parts[part].box;
+    }
+    final was = _keyed;
+    final now = session.shaping;
+    if (was == null || now == null) return;
+    session.shapeTo(
+      left: null,
+      right: dx == 0
+          ? now.right
+          : math.max((now.right ?? was.right) + dx, was.left + 12),
+      bottom: dy == 0
+          ? now.bottom
+          : math.max((now.bottom ?? was.bottom) + dy, was.top + 4),
+    );
+    _nudging?.cancel();
+    _nudging = Timer(const Duration(milliseconds: 600), () {
+      _keyed = null;
+      if (mounted) unawaited(_endShaping());
+    });
+  }
+
+  // The block as it was when the keys began to size it.
+  Box? _keyed;
+
+  Future<void> _endShaping() async {
+    final shaped = await attempt(context, session.endShaping);
+    if (shaped?.trouble case final why? when mounted) {
+      notify(context, why, severity: InfoBarSeverity.warning);
+    }
+  }
+
+  static Box _boxOf(Picked picked) => switch (picked) {
+    PickedBlock(:final box) || PickedSeveral(:final box) => box,
+    PickedDrawing(:final drawing) => drawing.quad.bounds,
+    PickedLine(:final line) => line.quad.bounds,
+    _ => const Box(0, 0, 0, 0),
+  };
+
+  /// How far [box] goes of [by]: it stays on the paper.
+  Offset _kept(Box box, Offset by) {
+    final (w, h) = session.info.sizes[page];
+    double within(double by, double low, double high, double end) =>
+        by.clamp(math.min(0, -low), math.max(0, end - high)).toDouble();
+    return Offset(
+      within(by.dx, box.left, box.right, w),
+      within(by.dy, box.top, box.bottom, h),
+    );
+  }
+
   Future<void> _moveBy(Picked picked, double dx, double dy) =>
-      attempt(context, () async {
-        if (picked is PickedBlock) {
-          await session.move(
-            page,
-            lines: [for (final l in picked.lines) l.line],
-            dx: dx,
-            dy: dy,
-          );
-        } else if (picked is PickedLine) {
-          await session.move(page, lines: [picked.line.line], dx: dx, dy: dy);
-        } else if (picked is PickedDrawing) {
-          await session.move(
-            page,
-            drawings: [picked.drawing.drawing],
-            dx: dx,
-            dy: dy,
-          );
+      attempt(context, () => session.movePicked(picked, dx, dy));
+
+  // -----------------------------------------------------------------
+  // The blocks of the page, and where each is taken hold of.
+
+  PageModel? _blocksOf;
+  List<PickedBlock> _blocks = const [];
+
+  /// Every block of text of this page: a paragraph, the part of one that
+  /// stands in one column, or a line that stands alone.
+  List<PickedBlock> _allBlocks() {
+    final model = session.modelNow(page);
+    if (model == null) return const [];
+    if (!identical(model, _blocksOf)) {
+      _blocksOf = model;
+      final seen = <int>{};
+      _blocks = [
+        for (final line in model.lines)
+          if (!seen.contains(line.line))
+            (() {
+              final block = PickedBlock.of(model, line);
+              seen.addAll([for (final l in block.lines) l.line, line.line]);
+              return block;
+            })(),
+      ];
+    }
+    return _blocks;
+  }
+
+  /// The block in hand on this page, and the one near a point: with their
+  /// frames, which the hand may take hold of.
+  Iterable<(PickedBlock, Rect)> _holdable(Offset local) sync* {
+    if (_block case (final para, final part)) {
+      final model = session.modelNow(page);
+      final (from, to) = para.linesOf(part);
+      if (model != null && from < to && para.lines[from] < model.lines.length) {
+        yield (
+          PickedBlock.of(model, model.lines[para.lines[from]]),
+          _frameOf(para.parts[part].box),
+        );
+      }
+    }
+    if (_blockNear(local) case final near?) yield (near, _frameOf(near.box));
+  }
+
+  /// The grip beside a [frame]: on its left, or on its right where words
+  /// stand on the left. None where there is no room for it.
+  Rect? _handleOf(Rect frame) {
+    final model = session.modelNow(page);
+    final wide = session.info.sizes[page].$1 * widget.zoom;
+    for (final left in [frame.left - 17, frame.right + 3]) {
+      final rect = Rect.fromLTWH(
+        left,
+        frame.top,
+        14,
+        frame.height.clamp(12, 20),
+      );
+      if (rect.left < 0 || rect.right > wide) continue;
+      final free = [rect.topLeft, rect.topRight, rect.center, rect.bottomLeft]
+          .every((at) {
+            final (x, y) = _points(at);
+            return model?.lineAt(x, y) == null;
+          });
+      if (free) return rect;
+    }
+    return null;
+  }
+
+  /// The block that is taken hold of at a point of this sheet: by its grip,
+  /// or by the edge of its frame where no words stand.
+  PickedBlock? _edgeAt(Offset local) {
+    if (session.tool != Tool.edit ||
+        session.placing != null ||
+        !session.info.mayChange) {
+      return null;
+    }
+    final (x, y) = _points(local);
+    if (session.modelNow(page)?.lineAt(x, y) != null) return null;
+    for (final (block, frame) in _holdable(local)) {
+      if (_handleOf(frame)?.contains(local) ?? false) return block;
+      if (frame.inflate(3).contains(local) &&
+          !frame.deflate(3).contains(local)) {
+        return block;
+      }
+    }
+    return null;
+  }
+
+  /// The block to show a frame round for the pointer at a point: the one of
+  /// the words there, or the one whose frame or grip is there.
+  PickedBlock? _blockNear(Offset local) {
+    if (session.tool != Tool.edit ||
+        session.placing != null ||
+        !session.info.mayChange) {
+      return null;
+    }
+    final (x, y) = _points(local);
+    final model = session.modelNow(page);
+    if (model == null) return null;
+    if (model.lineAt(x, y) case final line?) {
+      return PickedBlock.of(model, line);
+    }
+    bool on(PickedBlock block) {
+      final frame = _frameOf(block.box);
+      return frame.inflate(3).contains(local) ||
+          (_handleOf(frame)?.inflate(4).contains(local) ?? false);
+    }
+
+    // Where the frames of two are close together, the nearer one.
+    PickedBlock? best;
+    var away = double.infinity;
+    for (final block in _allBlocks()) {
+      if (!on(block)) continue;
+      final (across, down) = _outside(block.box, x, y);
+      if (across + down < away) (best, away) = (block, across + down);
+    }
+    return best;
+  }
+
+  // -----------------------------------------------------------------
+  // Lining up with what else stands on the page.
+
+  /// How far off what is moved by [by] still lines up with something, and
+  /// where: lines to draw, in points. Ctrl held lets it go anywhere.
+  (Offset, List<(Offset, Offset)>) _alignedBy(Picked picked, Offset by) {
+    final from = _boxOf(picked);
+    by = _kept(from, by);
+    final model = session.modelNow(page);
+    if (model == null || commandPressed) return (by, const []);
+    final own = switch (picked) {
+      PickedBlock(:final lines) => {for (final l in lines) l.line},
+      PickedSeveral(:final lines) => {for (final l in lines) l.line},
+      _ => const <int>{},
+    };
+    final ownDrawings = switch (picked) {
+      PickedDrawing(:final drawing) => {drawing.drawing},
+      PickedSeveral(:final drawings) => {for (final d in drawings) d.drawing},
+      _ => const <int>{},
+    };
+    final others = [
+      for (final b in _allBlocks())
+        if (!b.lines.any((l) => own.contains(l.line))) b.box,
+      for (final d in model.drawings)
+        if (d.isImage && !ownDrawings.contains(d.drawing)) d.quad.bounds,
+    ];
+    final near = 5 / widget.zoom;
+    final (w, _) = session.info.sizes[page];
+    // Across: the left edges, the right ones, the middles; the page's own.
+    (double, double, Box?)? across, down;
+    void tryAt(double now, double to, Box? with_, {required bool x}) {
+      final off = to - now;
+      if (off.abs() > near) return;
+      if (x) {
+        if (across == null || off.abs() < across!.$1.abs()) {
+          across = (off, to, with_);
         }
-      });
+      } else if (down == null || off.abs() < down!.$1.abs()) {
+        down = (off, to, with_);
+      }
+    }
+
+    final l = from.left + by.dx, r = from.right + by.dx;
+    final t = from.top + by.dy, b = from.bottom + by.dy;
+    tryAt((l + r) / 2, w / 2, null, x: true);
+    for (final o in others) {
+      tryAt(l, o.left, o, x: true);
+      tryAt(r, o.right, o, x: true);
+      tryAt((l + r) / 2, (o.left + o.right) / 2, o, x: true);
+      tryAt(t, o.top, o, x: false);
+      tryAt(b, o.bottom, o, x: false);
+    }
+    final to = by + Offset(across?.$1 ?? 0, down?.$1 ?? 0);
+    final now = Rect.fromLTRB(
+      from.left,
+      from.top,
+      from.right,
+      from.bottom,
+    ).shift(to);
+    final (_, h) = session.info.sizes[page];
+    return (
+      to,
+      [
+        if (across case (_, final x, final o))
+          (
+            Offset(x, math.min(now.top, o?.top ?? 0)),
+            Offset(x, math.max(now.bottom, o?.bottom ?? h)),
+          ),
+        if (down case (_, final y, final o?))
+          (
+            Offset(math.min(now.left, o.left), y),
+            Offset(math.max(now.right, o.right), y),
+          ),
+      ],
+    );
+  }
 
   /// Asks for what this page needs and has not got: its links and fields,
   /// and its lines when they can be picked or an assistant points at them.
@@ -542,7 +879,9 @@ class _PageSheetState extends State<PageSheet> {
 
   Suggestion? _suggestionAt(double x, double y) {
     for (final s in session.waiting) {
-      if (s.page == page && (s.where?.contains(x, y) ?? false)) return s;
+      if (s.page == page && session.marksOf(s).any((b) => b.contains(x, y))) {
+        return s;
+      }
     }
     return null;
   }
@@ -584,6 +923,7 @@ class _PageSheetState extends State<PageSheet> {
         (_lastTapPoint! - local).distance < 6;
     _lastTapAt = now;
     _lastTapPoint = local;
+    _taps = again ? _taps + 1 : 1;
 
     // What waits to be put on a page goes where the click is.
     final placing = session.placing;
@@ -609,6 +949,17 @@ class _PageSheetState extends State<PageSheet> {
     // A handle that was only clicked: what stands under it, if anything does.
     if (_gripAt(local) != null &&
         session.modelNow(page)?.lineAt(x, y) == null) {
+      return;
+    }
+
+    // The grip or the frame of a block: the block as a whole.
+    if (_edgeAt(local) case final block?) {
+      if (HardwareKeyboard.instance.isShiftPressed) {
+        _pickOneMore(block);
+      } else {
+        await _endTyping();
+        if (mounted) session.pick(_asItIs(block));
+      }
       return;
     }
 
@@ -655,37 +1006,34 @@ class _PageSheetState extends State<PageSheet> {
       return;
     }
 
-    if (session.typing case final t? when _inTyped(t, x, y)) {
-      if (_placeAt(t, page, x, y) case final at?) _caretTo(t, at, word: again);
+    final keys = HardwareKeyboard.instance;
+    if (session.typing case final t?
+        when !keys.isAltPressed && _inTyped(t, x, y)) {
+      if (_placeAt(t, page, x, y) case final at?) {
+        if (keys.isShiftPressed) {
+          session.moveCaret(t.base, at);
+        } else {
+          _caretTo(t, at, word: again);
+        }
+      }
       return;
     }
     final model = session.modelNow(page) ?? await session.model(page);
     if (!mounted) return;
-    if (session.tool == Tool.move) {
-      // The paragraph or the picture under the click; a second click in a
-      // picked paragraph narrows it to the line.
-      final thing = _thingAt(model, x, y);
-      final picked = session.picked;
-      if (thing is PickedBlock &&
-          picked is PickedBlock &&
-          picked.page == page &&
-          picked.whole &&
-          picked.lines.any((l) => l.line == thing.at.line)) {
-        session.pick(
-          PickedBlock(
-            page,
-            [thing.at],
-            thing.at,
-            narrowed: true,
-            para: picked.para,
-          ),
-        );
-      } else {
-        session.pick(thing);
+    final thing = _thingAt(model, x, y);
+    if (thing != null && session.info.mayChange) {
+      if (keys.isShiftPressed) {
+        _pickOneMore(thing);
+        return;
       }
-      return;
+      if (keys.isAltPressed && thing is PickedBlock) {
+        // Alt: the one line, out of its paragraph.
+        await _endTyping();
+        if (mounted) session.pick(_alone(thing));
+        return;
+      }
     }
-    // Editing: a caret in the text under the click, or else the picture.
+    // A caret in the text under the click, or else the picture.
     final line = model.lineAt(x, y);
     if (line != null && line.editable) {
       await _startTyping(line, x, y, word: again);
@@ -693,19 +1041,95 @@ class _PageSheetState extends State<PageSheet> {
     }
     await _endTyping();
     if (!mounted) return;
-    if (line != null) {
-      session.pick(PickedLine(page, line));
+    session.pick(line != null ? PickedLine(page, line) : thing);
+  }
+
+  /// The one line of [block] that was pointed at.
+  static PickedBlock _alone(PickedBlock block) =>
+      PickedBlock(block.page, [block.at], block.at, narrowed: true);
+
+  /// [block] by its lines as they are numbered now: what was being typed may
+  /// have moved them.
+  PickedBlock _asItIs(PickedBlock block) {
+    final model = session.modelNow(page);
+    if (model == null) return block;
+    final box = block.at.quad.bounds;
+    final line = model.lineAt(
+      (box.left + box.right) / 2,
+      (box.top + box.bottom) / 2,
+    );
+    return line == null ? block : PickedBlock.of(model, line);
+  }
+
+  /// Shift and a click: [thing] is picked with what is picked already, or let
+  /// go if it was.
+  void _pickOneMore(Picked thing) {
+    final had = _held;
+    if (had == null) {
+      session.pick(thing);
       return;
     }
-    final drawing = model.drawingAt(x, y);
-    session.pick(drawing == null ? null : PickedDrawing(page, drawing));
+    final (lines, drawings) = _partsOf(had);
+    final (more, others) = _partsOf(thing);
+    final gone =
+        more.every((l) => lines.any((o) => o.line == l.line)) &&
+        others.every((d) => drawings.any((o) => o.drawing == d.drawing));
+    session.pick(
+      PickedSeveral.of(
+        page,
+        [
+          for (final l in lines)
+            if (!more.any((o) => o.line == l.line)) l,
+          if (!gone) ...more,
+        ],
+        [
+          for (final d in drawings)
+            if (!others.any((o) => o.drawing == d.drawing)) d,
+          if (!gone) ...others,
+        ],
+        session.modelNow(page),
+      ),
+    );
+  }
+
+  static (List<PageLine>, List<PageDrawing>) _partsOf(Picked picked) =>
+      switch (picked) {
+        PickedBlock(:final lines) => (lines, const []),
+        PickedLine(:final line) => ([line], const []),
+        PickedDrawing(:final drawing) => (const [], [drawing]),
+        PickedSeveral(:final lines, :final drawings) => (lines, drawings),
+        _ => (const [], const []),
+      };
+
+  /// What a drag from [a] to [b] over the paper goes round: every block and
+  /// picture it touches.
+  Picked? _within(Offset a, Offset b) {
+    final model = session.modelNow(page);
+    if (model == null) return null;
+    final (ax, ay) = _points(a);
+    final (bx, by) = _points(b);
+    final area = Rect.fromPoints(Offset(ax, ay), Offset(bx, by));
+    bool touched(Box o) =>
+        area.overlaps(Rect.fromLTRB(o.left, o.top, o.right, o.bottom));
+    return PickedSeveral.of(
+      page,
+      [
+        for (final block in _allBlocks())
+          if (touched(block.box)) ...block.lines,
+      ],
+      [
+        for (final d in model.drawings)
+          if (d.isImage && touched(d.quad.bounds)) d,
+      ],
+      model,
+    );
   }
 
   /// How wide a signature is when it is first put on a page, in points.
   static const _signatureWidth = 150.0;
 
-  /// What the move tool picks at a point: the paragraph the line there is
-  /// in, or else the picture.
+  /// What stands at a point: the block of the line there, or else the
+  /// picture.
   Picked? _thingAt(PageModel model, double x, double y) {
     final line = model.lineAt(x, y);
     if (line != null) return PickedBlock.of(model, line);
@@ -718,6 +1142,10 @@ class _PageSheetState extends State<PageSheet> {
     PickedLine(page: final p, :final line) =>
       p == page && line.quad.contains(x, y),
     PickedBlock(page: final p, :final box) => p == page && box.contains(x, y),
+    PickedSeveral(page: final p, :final lines, :final drawings) =>
+      p == page &&
+          (lines.any((l) => l.quad.contains(x, y)) ||
+              drawings.any((d) => d.quad.contains(x, y))),
     PickedDrawing(page: final p, :final drawing) =>
       p == page && drawing.quad.contains(x, y),
     _ => false,
@@ -799,13 +1227,32 @@ class _PageSheetState extends State<PageSheet> {
       setState(() {});
       return;
     }
+    _circling = false;
+    if (session.tool == Tool.read) {
+      setState(() {});
+      return;
+    }
+    // The grip or the frame of a block takes all of it along, and so does
+    // what is picked already, wherever it is taken hold of.
+    if (_edgeAt(local) case final block?) {
+      if (!_onPicked(x, y) && !_sameBlock(session.picked, block)) {
+        unawaited(_endTyping());
+        session.pick(block);
+      }
+      setState(() => _moving = true);
+      return;
+    }
+    final keys = HardwareKeyboard.instance;
+    final mayChange = session.info.mayChange;
+    if (mayChange && !keys.isAltPressed && _held != null && _onPicked(x, y)) {
+      setState(() => _moving = true);
+      return;
+    }
     final model = session.modelNow(page);
     final under = model?.lineAt(x, y);
     final typing = session.typing;
     final inTyped = typing != null && _inTyped(typing, x, y);
-    if (session.tool == Tool.edit &&
-        !HardwareKeyboard.instance.isAltPressed &&
-        (inTyped || (under != null && under.editable))) {
+    if (!keys.isAltPressed && (inTyped || (under != null && under.editable))) {
       // A drag over text selects it, as in any text. (With Alt, the line
       // itself is moved.)
       _selecting = true;
@@ -819,25 +1266,57 @@ class _PageSheetState extends State<PageSheet> {
       setState(() {});
       return;
     }
-    if (session.tool != Tool.read) {
-      // A drag that starts on something picks it up, picked before or not.
-      if (!_onPicked(x, y) && model != null) {
-        final drawing = under == null ? model.drawingAt(x, y) : null;
-        final thing = session.tool == Tool.move
-            ? _thingAt(model, x, y)
-            : under != null
-            ? PickedLine(page, under)
-            : drawing != null
-            ? PickedDrawing(page, drawing)
-            : null;
-        if (thing != null) {
-          unawaited(_endTyping());
-          session.pick(thing);
-        }
-      }
-      _moving = _onPicked(x, y);
+    // A drag that starts on something else picks it up, picked before or not.
+    final thing = model == null ? null : _thingAt(model, x, y);
+    if (thing == null) {
+      _circling = mayChange && model != null;
+    } else {
+      unawaited(_endTyping());
+      session.pick(thing is PickedBlock ? _alone(thing) : thing);
+      _moving = mayChange;
     }
     setState(() {});
+  }
+
+  /// Whether [picked] is [block], or a line of it with others.
+  static bool _sameBlock(Picked? picked, PickedBlock block) => switch (picked) {
+    PickedBlock(:final page, :final lines, narrowed: false) ||
+    PickedSeveral(:final page, :final lines) =>
+      page == block.page &&
+          block.lines.every((l) => lines.any((o) => o.line == l.line)),
+    _ => false,
+  };
+
+  // A drag past the edge of the window turns the pages under it.
+  EdgeDraggingAutoScroller? _scroller;
+  Offset? _handAt;
+
+  void _dragOver(Offset local) {
+    final box = context.findRenderObject() as RenderBox?;
+    final scrollable = Scrollable.maybeOf(context);
+    if (box == null || scrollable == null) return _dragUpdate(local);
+    _handAt = box.localToGlobal(local);
+    _dragUpdate(local);
+    if (!_selecting && !_moving && !_circling && _dragFrom == null) return;
+    final scroller = _scroller ??= EdgeDraggingAutoScroller(
+      scrollable,
+      velocityScalar: 20,
+      onScrollViewScrolled: _pagesTurned,
+    );
+    scroller.startAutoScrollIfNecessary(
+      Rect.fromCenter(center: _handAt!, width: 12, height: 12),
+    );
+  }
+
+  /// The pages went on under a hand that stays where it is.
+  void _pagesTurned() {
+    final at = _handAt;
+    final box = mounted ? context.findRenderObject() as RenderBox? : null;
+    if (at == null || box == null || !box.attached) return;
+    _dragUpdate(box.globalToLocal(at));
+    _scroller?.startAutoScrollIfNecessary(
+      Rect.fromCenter(center: at, width: 12, height: 12),
+    );
   }
 
   void _dragUpdate(Offset local) {
@@ -886,6 +1365,9 @@ class _PageSheetState extends State<PageSheet> {
   }
 
   Future<void> _dragEnd() async {
+    _scroller?.stopAutoScroll();
+    _scroller = null;
+    _handAt = null;
     if (_selecting) {
       _selecting = false;
       _dragFrom = _dragTo = null;
@@ -897,17 +1379,16 @@ class _PageSheetState extends State<PageSheet> {
         _gripped = null;
         _dragFrom = _dragTo = null;
       });
-      final shaped = await attempt(context, session.endShaping);
-      if (shaped?.trouble case final why? when mounted) {
-        notify(context, why, severity: InfoBarSeverity.warning);
-      }
+      await _endShaping();
       return;
     }
     final from = _dragFrom, to = _dragTo;
     final moving = _moving;
     final sized = _sized, drewWidth = _drawingWidth;
+    final circled = _circling;
     _dragFrom = _dragTo = null;
     _moving = false;
+    _circling = false;
     _corner = null;
     _sized = null;
     _drawingWidth = false;
@@ -941,12 +1422,19 @@ class _PageSheetState extends State<PageSheet> {
       );
       return;
     }
-    if (!moving || from == null || to == null) return;
-    final dx = (to.dx - from.dx) / widget.zoom,
-        dy = (to.dy - from.dy) / widget.zoom;
-    if (dx.abs() < 0.5 && dy.abs() < 0.5) return;
+    if (from == null || to == null) return;
+    if (circled) {
+      await _endTyping();
+      if (mounted) session.pick(_within(from, to));
+      return;
+    }
     final picked = session.picked;
-    if (picked != null) await _moveBy(picked, dx, dy);
+    if (!moving || picked == null) return;
+    final raw = (to - from) / widget.zoom;
+    if (raw.dx.abs() < 0.5 && raw.dy.abs() < 0.5) return;
+    final (by, _) = _alignedBy(picked, raw);
+    if (by.distance < 0.05) return;
+    await _moveBy(picked, by.dx, by.dy);
   }
 
   void _pointerAt(Offset local) {
@@ -958,12 +1446,12 @@ class _PageSheetState extends State<PageSheet> {
         _suggestionAt(x, y) != null;
     var text = false;
     final corner = _cornerAt(local), grip = _gripAt(local);
-    final overPicked = session.tool != Tool.read && _onPicked(x, y);
+    final overPicked =
+        session.tool != Tool.read && _held != null && _onPicked(x, y);
+    final block = _blockNear(local);
+    final edge = grip == null && _edgeAt(local) != null;
     if (session.placing != null) {
       action = false;
-    } else if (session.tool == Tool.move) {
-      final model = session.modelNow(page);
-      hover = model?.lineAt(x, y) ?? model?.drawingAt(x, y);
     } else if (session.tool == Tool.edit) {
       final model = session.modelNow(page);
       final line = model?.lineAt(x, y);
@@ -980,6 +1468,8 @@ class _PageSheetState extends State<PageSheet> {
         text != _overText ||
         corner != _overCorner ||
         grip != _overGrip ||
+        edge != _overEdge ||
+        !identical(block?.lines.firstOrNull, _overBlock?.lines.firstOrNull) ||
         overPicked != _overPicked) {
       setState(() {
         _hover = hover;
@@ -987,6 +1477,8 @@ class _PageSheetState extends State<PageSheet> {
         _overText = text;
         _overCorner = corner;
         _overGrip = grip;
+        _overBlock = block;
+        _overEdge = edge;
         _overPicked = overPicked;
       });
     }
@@ -999,38 +1491,38 @@ class _PageSheetState extends State<PageSheet> {
     _wantImage(MediaQuery.devicePixelRatioOf(context));
     final image = widget.images.now(page);
     final picked = session.picked;
-    final drag = _moving && _dragFrom != null && _dragTo != null
-        ? (_dragTo! - _dragFrom!) / widget.zoom
-        : Offset.zero;
-    final model = session.modelNow(page);
-    // What the pointer is over: with the move tool, all of its paragraph.
+    // How far what is picked is from where it stands, under the hand or by
+    // the arrow keys, and what it lines up with there.
+    final (drag, guides) = switch ((_dragFrom, _dragTo, picked)) {
+      (final from?, final to?, final held?) when _moving => _alignedBy(
+        held,
+        (to - from) / widget.zoom,
+      ),
+      _ when _nudged != null && !_nudgeSizes => (
+        _nudgedBy,
+        const <(Offset, Offset)>[],
+      ),
+      _ => (Offset.zero, const <(Offset, Offset)>[]),
+    };
     final hoverQuads = <Quad>[
       if (_hover case final PageDrawing drawing) drawing.quad,
-      if (_hover case final PageLine line)
-        if (session.tool == Tool.move && model != null)
-          ...switch (_thingAt(
-            model,
-            (line.quad.points[0] + line.quad.points[4]) / 2,
-            (line.quad.points[1] + line.quad.points[5]) / 2,
-          )) {
-            PickedBlock(:final lines) => [for (final l in lines) l.quad],
-            _ => [line.quad],
-          }
-        else
-          line.quad,
+      if (_hover case final PageLine line) line.quad,
     ];
     final pickedQuads = switch (picked) {
       PickedLine(page: final p, :final line) when p == page => [line.quad],
       PickedBlock(page: final p, :final lines) when p == page => [
         for (final l in lines) l.quad,
       ],
+      PickedSeveral(page: final p, :final lines, :final drawings)
+          when p == page =>
+        [for (final l in lines) l.quad, for (final d in drawings) d.quad],
       PickedDrawing(page: final p, :final drawing) when p == page => [
         drawing.quad,
       ],
       _ => const <Quad>[],
     };
     Box? widthBox;
-    if (_drawingWidth && _dragFrom != null && _dragTo != null) {
+    if ((_drawingWidth || _circling) && _dragFrom != null && _dragTo != null) {
       final (ax, ay) = _points(_dragFrom!);
       final (bx, by) = _points(_dragTo!);
       widthBox = Box(
@@ -1060,7 +1552,7 @@ class _PageSheetState extends State<PageSheet> {
     } else if (block case (
       final para,
       final part,
-    ) when shaping == null && !_moving) {
+    ) when shaping == null && !_moving && _nudged == null) {
       final around = frame = _frameOf(para.parts[part].box);
       grips = [for (final g in _gripsOf(para, part)) g.on(around)];
     }
@@ -1069,6 +1561,23 @@ class _PageSheetState extends State<PageSheet> {
         for (final (k, p) in para.parts.indexed)
           if (p.page == page && !(frame != null && k == block?.$2))
             _frameOf(p.box),
+    ];
+    if (drag != Offset.zero && picked != null) {
+      // One frame round what is moved, not a box for each line.
+      frame = _frameOf(_boxOf(picked)).shift(drag * widget.zoom);
+      grips = const [];
+    }
+    // The block under the pointer, and the grip to take hold of a block by.
+    Rect? around;
+    if (_overBlock case final over?
+        when _dragFrom == null && shaping == null && _nudged == null) {
+      final r = _frameOf(over.box);
+      // Not twice round the block in hand.
+      if (frame == null || !frame.inflate(4).contains(r.center)) around = r;
+    }
+    final handles = [
+      if (_dragFrom == null && _nudged == null && shaping == null)
+        for (final r in [?frame, ?around]) ?_handleOf(r),
     ];
     // The caret and what is selected of the paragraph being typed in.
     Offset at(double x, double y) => Offset(x, y) * widget.zoom;
@@ -1125,7 +1634,7 @@ class _PageSheetState extends State<PageSheet> {
                       : SystemMouseCursors.resizeUpRightDownLeft)
                 : _overGrip != null
                 ? _overGrip!.cursor
-                : session.tool == Tool.move && (_overPicked || _hover != null)
+                : _moving || _overEdge || (_overPicked && !_overText)
                 ? SystemMouseCursors.move
                 : _overAction
                 ? SystemMouseCursors.click
@@ -1137,12 +1646,15 @@ class _PageSheetState extends State<PageSheet> {
               if (_hover != null ||
                   _overAction ||
                   _overPicked ||
+                  _overBlock != null ||
                   _overGrip != null ||
                   _overCorner != null) {
                 setState(() {
                   _hover = null;
                   _overAction = false;
                   _overPicked = false;
+                  _overBlock = null;
+                  _overEdge = false;
                   _overGrip = null;
                   _overCorner = null;
                 });
@@ -1155,7 +1667,7 @@ class _PageSheetState extends State<PageSheet> {
               onSecondaryTapUp: (d) =>
                   _menuAt(d.localPosition, d.globalPosition),
               onPanStart: (d) => _dragStart(d.localPosition),
-              onPanUpdate: (d) => _dragUpdate(d.localPosition),
+              onPanUpdate: (d) => _dragOver(d.localPosition),
               onPanEnd: (_) => _dragEnd(),
               onPanCancel: () => _dragEnd(),
               child: Stack(
@@ -1198,18 +1710,23 @@ class _PageSheetState extends State<PageSheet> {
                       frame: frame,
                       grips: grips,
                       outlines: outlines,
+                      around: around,
+                      handles: handles,
+                      guides: guides,
+                      image: image?.image,
                       pickedField: picked is PickedField && picked.page == page
                           ? picked.field.box
                           : null,
                       drag: drag,
                       hover: hoverQuads,
+                      paper: context.sheet,
                       fields: [
                         for (final f in session.fieldsNow(page))
                           if (f.fillable) f.box,
                       ],
                       suggested: [
                         for (final s in session.waiting)
-                          if (s.page == page && s.where != null) s.where!,
+                          if (s.page == page) ...session.marksOf(s),
                       ],
                       hitColor: context.warnSoft,
                       hitNow: context.warn,
@@ -1223,6 +1740,10 @@ class _PageSheetState extends State<PageSheet> {
                           ? caret
                           : null,
                       ink: context.accent,
+                      frameColor:
+                          (session.typing?.trouble ?? shaping?.trouble) == null
+                          ? context.accent
+                          : context.warn,
                     ),
                   ),
                 ],
@@ -1255,17 +1776,30 @@ class _Marks extends CustomPainter {
   /// else there is of the paragraph: in this sheet's own pixels.
   final Rect? frame;
   final List<Rect> grips, outlines;
+
+  /// The frame round the block the pointer is over, and the grips blocks are
+  /// taken hold of by.
+  final Rect? around;
+  final List<Rect> handles;
+
+  /// What a moved thing lines up with, in points.
+  final List<(Offset, Offset)> guides;
+
+  /// The page as it is drawn: what is moved is shown where it would go.
+  final ui.Image? image;
   final Box? pickedField;
   final Offset drag;
   final List<Box> fields, suggested;
-  final Color hitColor,
+  final Color paper,
+      hitColor,
       hitNow,
       selectionColor,
       accent,
       accentSoft,
       agent,
       agentSoft,
-      ink;
+      ink,
+      frameColor;
 
   /// What is selected of the paragraph being typed in, and its caret: all
   /// in this sheet's own pixels.
@@ -1284,6 +1818,11 @@ class _Marks extends CustomPainter {
     required this.frame,
     required this.grips,
     required this.outlines,
+    required this.around,
+    required this.handles,
+    required this.guides,
+    required this.image,
+    required this.paper,
     required this.pickedField,
     required this.drag,
     required this.hover,
@@ -1299,6 +1838,7 @@ class _Marks extends CustomPainter {
     required this.typedSelection,
     required this.caret,
     required this.ink,
+    required this.frameColor,
   });
 
   Path _path(Quad q, [Offset by = Offset.zero]) {
@@ -1376,6 +1916,29 @@ class _Marks extends CustomPainter {
           ..strokeWidth = 1,
       );
     }
+    if (drag != Offset.zero && image != null) {
+      // The words themselves go with the hand; where they stood they fade.
+      final scale = image!.width / size.width;
+      for (final q in picked) {
+        canvas.drawPath(_path(q), fill..color = paper.withValues(alpha: .7));
+      }
+      for (final q in picked) {
+        final from = _rect(q.bounds, 1);
+        canvas.drawImageRect(
+          image!,
+          Rect.fromLTRB(
+            from.left * scale,
+            from.top * scale,
+            from.right * scale,
+            from.bottom * scale,
+          ),
+          from.shift(drag * zoom),
+          Paint()
+            ..blendMode = BlendMode.multiply
+            ..filterQuality = FilterQuality.medium,
+        );
+      }
+    }
     if (sized == null) {
       for (final q in picked) {
         final path = _path(q, drag);
@@ -1407,11 +1970,41 @@ class _Marks extends CustomPainter {
           ..strokeWidth = 1,
       );
     }
+    if (around case final r?) {
+      canvas.drawRect(
+        r,
+        line
+          ..color = accent.withValues(alpha: .4)
+          ..strokeWidth = 1,
+      );
+    }
+    for (final r in handles) {
+      canvas.drawRRect(
+        RRect.fromRectAndRadius(r, const Radius.circular(3)),
+        fill..color = accentSoft,
+      );
+      for (var i = 0; i < 6; i++) {
+        canvas.drawCircle(
+          r.center + Offset(i.isEven ? -2.5 : 2.5, (i ~/ 2 - 1) * 4.5),
+          1.2,
+          fill..color = accent,
+        );
+      }
+    }
+    for (final (from, to) in guides) {
+      canvas.drawLine(
+        from * zoom,
+        to * zoom,
+        line
+          ..color = accent
+          ..strokeWidth = 1,
+      );
+    }
     if (frame case final r?) {
       canvas.drawRect(
         r,
         line
-          ..color = accent.withValues(alpha: .7)
+          ..color = frameColor.withValues(alpha: .7)
           ..strokeWidth = 1,
       );
     }

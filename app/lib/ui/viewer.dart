@@ -188,20 +188,39 @@ class _DocViewerState extends State<DocViewer> {
     scroll.jumpTo((view.pixels + by).clamp(0.0, view.maxScrollExtent));
   }
 
-  /// Sets the zoom and keeps what was in the middle of the window there.
-  void _zoomBy(double factor) {
+  /// The pages are about to be drawn at another zoom, however it was set:
+  /// what is in the middle of the window stays there. Asked before the new
+  /// places are known.
+  void _keepPlace() {
     final old = _zoom;
-    final view = widget.view;
-    view.zoomTo(old * factor);
-    if (!_vertical.hasClients) return;
+    if (!_vertical.hasClients || _tops.isEmpty || _viewport <= 0) return;
     final middle = _vertical.offset + _viewport / 2;
     final page = _pageAt(middle);
     final within = (middle - _tops[page]) / old;
+    final across = _across;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted || !_vertical.hasClients || page >= _tops.length) return;
       final target = _tops[page] + within * _zoom - _viewport / 2;
       _vertical.jumpTo(target.clamp(0.0, _vertical.position.maxScrollExtent));
+      if (_horizontal.hasClients) {
+        final view = _horizontal.position;
+        final wide = view.maxScrollExtent + view.viewportDimension;
+        _horizontal.jumpTo(
+          (across * wide - view.viewportDimension / 2).clamp(
+            0.0,
+            view.maxScrollExtent,
+          ),
+        );
+      }
     });
+  }
+
+  /// How far across the pages the middle of the window is, from 0 to 1.
+  double get _across {
+    if (!_horizontal.hasClients) return 0.5;
+    final view = _horizontal.position;
+    return (view.pixels + view.viewportDimension / 2) /
+        (view.maxScrollExtent + view.viewportDimension);
   }
 
   void _signal(PointerSignalEvent event) {
@@ -209,7 +228,7 @@ class _DocViewerState extends State<DocViewer> {
       return;
     }
     GestureBinding.instance.pointerSignalResolver.register(event, (_) {
-      _zoomBy(event.scrollDelta.dy < 0 ? 1.1 : 1 / 1.1);
+      widget.view.zoomTo(_zoom * (event.scrollDelta.dy < 0 ? 1.1 : 1 / 1.1));
     });
   }
 
@@ -225,6 +244,7 @@ class _DocViewerState extends State<DocViewer> {
             ? (room / widest).clamp(ViewState.minZoom, ViewState.fitMost)
             : view.zoom;
         if (zoom != _zoom || _tops.length != session.pageCount) {
+          if (_tops.length == session.pageCount) _keepPlace();
           _zoom = zoom;
           _layOut(zoom);
         }
@@ -267,50 +287,55 @@ class _DocViewerState extends State<DocViewer> {
             ),
           ),
         );
-        return Listener(
-          onPointerSignal: _signal,
-          child: ColoredBox(
-            color: context.chrome,
-            child: Stack(
-              children: [
-                Positioned.fill(
-                  child: width > constraints.maxWidth + 0.5
-                      ? Scrollbar(
-                          controller: _horizontal,
-                          child: SingleChildScrollView(
+        // The scroll bars and the desk round the pages belong to the pages: a
+        // press there does not end the typing.
+        return TapRegion(
+          groupId: TypingField.group,
+          child: Listener(
+            onPointerSignal: _signal,
+            child: ColoredBox(
+              color: context.chrome,
+              child: Stack(
+                children: [
+                  Positioned.fill(
+                    child: width > constraints.maxWidth + 0.5
+                        ? Scrollbar(
                             controller: _horizontal,
-                            scrollDirection: Axis.horizontal,
-                            child: pages,
-                          ),
-                        )
-                      : pages,
-                ),
-                // Where the caret is, so that an input method opens there.
-                ListenableBuilder(
-                  listenable: Listenable.merge([
-                    session,
-                    session.caretMoves,
-                    _vertical,
-                    _horizontal,
-                  ]),
-                  builder: (context, _) {
-                    final caret = session.caret;
-                    final box = caret == null || caret.$1 >= _tops.length
-                        ? const Rect.fromLTWH(0, 0, 24, 12)
-                        : _caretBox(caret);
-                    return Positioned.fromRect(
-                      rect: box,
-                      child: TypingField(
-                        session: session,
-                        height: box.height,
-                        onTyped: widget.onTyped,
-                        onUndo: widget.onUndo,
-                        onRedo: widget.onRedo,
-                      ),
-                    );
-                  },
-                ),
-              ],
+                            child: SingleChildScrollView(
+                              controller: _horizontal,
+                              scrollDirection: Axis.horizontal,
+                              child: pages,
+                            ),
+                          )
+                        : pages,
+                  ),
+                  // Where the caret is, so that an input method opens there.
+                  ListenableBuilder(
+                    listenable: Listenable.merge([
+                      session,
+                      session.caretMoves,
+                      _vertical,
+                      _horizontal,
+                    ]),
+                    builder: (context, _) {
+                      final caret = session.caret;
+                      final box = caret == null || caret.$1 >= _tops.length
+                          ? const Rect.fromLTWH(0, 0, 24, 12)
+                          : _caretBox(caret);
+                      return Positioned.fromRect(
+                        rect: box,
+                        child: TypingField(
+                          session: session,
+                          height: box.height,
+                          onTyped: widget.onTyped,
+                          onUndo: widget.onUndo,
+                          onRedo: widget.onRedo,
+                        ),
+                      );
+                    },
+                  ),
+                ],
+              ),
             ),
           ),
         );

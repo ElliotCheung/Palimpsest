@@ -224,7 +224,7 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.tap(find.byKey(const ValueKey('typing-done')));
     await tester.pumpAndSettle();
     expect(session.typing, isNull);
     final after = await session.model(0);

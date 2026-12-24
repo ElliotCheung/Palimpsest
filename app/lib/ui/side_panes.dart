@@ -68,18 +68,140 @@ class SidePane extends StatelessWidget {
   );
 }
 
-class _Pages extends StatelessWidget {
+/// What a suggestion would change, in the words around it: what goes struck
+/// through, what comes in its place marked.
+class ChangedWords extends StatelessWidget {
+  final String before, after;
+  const ChangedWords(this.before, this.after, {super.key});
+
+  /// How many of the words on each side that stay are shown.
+  static const _around = 6;
+
+  /// [text] in pieces: words with the space after them, and each letter of a
+  /// script written without spaces.
+  static List<String> _pieces(String text) => [
+    for (final m in RegExp(
+      r'[\u2E80-\uD7FF\uF900-\uFFEF]|[^\s\u2E80-\uD7FF\uF900-\uFFEF]+\s*|\s+',
+    ).allMatches(text))
+      m[0]!,
+  ];
+
+  @override
+  Widget build(BuildContext context) {
+    final was = _pieces(before), now = _pieces(after);
+    var head = 0, tail = 0;
+    while (head < was.length && head < now.length && was[head] == now[head]) {
+      head++;
+    }
+    while (tail < was.length - head &&
+        tail < now.length - head &&
+        was[was.length - 1 - tail].trim() ==
+            now[now.length - 1 - tail].trim()) {
+      tail++;
+    }
+    final gone = was.sublist(head, was.length - tail).join();
+    final come = now.sublist(head, now.length - tail).join();
+    final lead = now.sublist(0, head), rest = now.sublist(now.length - tail);
+    return Text.rich(
+      TextSpan(
+        style: context.small,
+        children: [
+          if (lead.length > _around) const TextSpan(text: '… '),
+          TextSpan(
+            text: lead
+                .sublist(lead.length > _around ? lead.length - _around : 0)
+                .join(),
+          ),
+          if (gone.isNotEmpty)
+            TextSpan(
+              text: gone,
+              style: TextStyle(
+                color: context.text3,
+                decoration: TextDecoration.lineThrough,
+              ),
+            ),
+          if (gone.isNotEmpty && come.isNotEmpty && !gone.endsWith(' '))
+            const TextSpan(text: ' '),
+          if (come.isNotEmpty)
+            TextSpan(
+              text: come,
+              style: TextStyle(
+                fontWeight: FontWeight.w600,
+                backgroundColor: context.agentSoft,
+              ),
+            ),
+          TextSpan(text: rest.take(_around).join()),
+          if (rest.length > _around) const TextSpan(text: '…'),
+        ],
+      ),
+    );
+  }
+}
+
+class _Pages extends StatefulWidget {
   final DocSession session;
   final PageImages thumbs;
   const _Pages({required this.session, required this.thumbs});
 
+  @override
+  State<_Pages> createState() => _PagesState();
+}
+
+class _PagesState extends State<_Pages> {
   static const _width = 132.0, _label = 22.0, _gap = 12.0;
+
+  final _scroll = ScrollController();
+  int? _shown;
+
+  @override
+  void dispose() {
+    _scroll.dispose();
+    super.dispose();
+  }
+
+  /// The list goes along with the pages: the one in view is in it.
+  void _follow(int page) {
+    if (_shown == page) return;
+    final first = _shown == null;
+    _shown = page;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !_scroll.hasClients) return;
+      final sizes = widget.session.info.sizes;
+      double high(int i) =>
+          sizes[i].$2 * (_width / sizes[i].$1) + _label + _gap;
+      var top = 4.0;
+      for (var i = 0; i < page; i++) {
+        top += high(i);
+      }
+      final view = _scroll.position;
+      final under = top + high(page) - view.viewportDimension;
+      final to = top < view.pixels
+          ? top
+          : under > view.pixels
+          ? under
+          : view.pixels;
+      if (to == view.pixels) return;
+      final target = to.clamp(0.0, view.maxScrollExtent);
+      first
+          ? _scroll.jumpTo(target)
+          : unawaited(
+              _scroll.animateTo(
+                target,
+                duration: const Duration(milliseconds: 160),
+                curve: Curves.easeOut,
+              ),
+            );
+    });
+  }
 
   @override
   Widget build(BuildContext context) {
+    final session = widget.session, thumbs = widget.thumbs;
     final sizes = session.info.sizes;
+    _follow(session.page);
     return ListView.builder(
       key: const PageStorageKey('side-pages'),
+      controller: _scroll,
       padding: const EdgeInsets.fromLTRB(8, 4, 8, 12),
       itemCount: sizes.length,
       itemExtentBuilder: (i, _) =>
@@ -213,24 +335,34 @@ class _Changes extends StatelessWidget {
     }
   }
 
+  /// One that cannot be made does not keep the others back: it goes on
+  /// waiting, and what stood in its way is said at the end.
   Future<void> _acceptAll(BuildContext context) async {
     var stale = 0;
+    final refused = <String>[];
     for (final s in session.waiting) {
-      final ok = await attempt(context, () async {
+      try {
         await session.accept(s);
-        return true;
-      });
-      if (ok == null || !context.mounted) return;
+      } catch (e) {
+        refused.add('${s.summary}: ${e is EngineError ? e.message : e}');
+      }
+      if (!context.mounted) return;
       if (s.state == SuggestionState.stale) stale++;
     }
-    if (stale > 0 && context.mounted) {
-      notify(
-        context,
-        '${plural(stale, 'suggestion')} no longer fitted',
-        message: 'The text there had changed. Nothing was changed for those.',
-        severity: InfoBarSeverity.warning,
-      );
-    }
+    if (stale == 0 && refused.isEmpty) return;
+    notify(
+      context,
+      [
+        if (refused.isNotEmpty)
+          '${plural(refused.length, 'suggestion')} could not be made',
+        if (stale > 0) '${plural(stale, 'suggestion')} no longer fitted',
+      ].join(', '),
+      message: [
+        ...refused.take(3),
+        if (stale > 0) 'Where the text had changed nothing was changed.',
+      ].join('\n'),
+      severity: InfoBarSeverity.warning,
+    );
   }
 
   @override
@@ -292,20 +424,7 @@ class _Changes extends StatelessWidget {
                       ? Text(s.after!, style: context.small)
                       : (s.kind == 'text' || s.kind == 'paragraph') &&
                             s.before != null
-                      ? Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              s.before!,
-                              style: context.small.copyWith(
-                                color: context.text3,
-                                decoration: TextDecoration.lineThrough,
-                              ),
-                            ),
-                            const SizedBox(height: 2),
-                            Text(s.after ?? '', style: context.small),
-                          ],
-                        )
+                      ? ChangedWords(s.before!, s.after ?? '')
                       : null,
                 ),
               ),

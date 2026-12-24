@@ -35,6 +35,23 @@ void main() {
     (box.top + box.bottom) / 2,
   );
 
+  /// The left edge of the frame of the block [line] stands in.
+  Offset edge(
+    WidgetTester tester,
+    DocSession session,
+    PageModel model,
+    PageLine line,
+  ) {
+    final b = line.quad.bounds;
+    return at(
+          tester,
+          session,
+          PickedBlock.of(model, line).box.left,
+          (b.top + b.bottom) / 2,
+        ) -
+        const Offset(6, 0);
+  }
+
   /// Makes the pages small enough for all of page 1 to be in view.
   Future<void> wholePage(WidgetTester tester) async {
     for (var i = 0; i < 5; i++) {
@@ -43,12 +60,12 @@ void main() {
     }
   }
 
-  testWidgets('the move tool takes a paragraph elsewhere, whole', (
+  testWidgets('a paragraph is taken elsewhere by its edge, whole', (
     tester,
   ) async {
     final shell = await openShell(tester, file: copyOf(tmp, 'latex.pdf'));
     final session = sessionOf(shell);
-    await tester.tap(find.byKey(const ValueKey('tool-Tool.move')));
+    await tester.tap(find.byKey(const ValueKey('tool-Tool.edit')));
     await tester.pumpAndSettle();
     final model = await session.model(0);
     final para = model.paras.firstWhere((p) => p.lines.length >= 3);
@@ -57,8 +74,8 @@ void main() {
       for (final l in model.lines)
         if (!para.lines.contains(l.line)) l.quad.bounds.top,
     ];
-    // A click on one of its lines picks all of it.
-    await tester.tapAt(middle(tester, session, lines[1].quad.bounds));
+    // A click on its edge picks all of it.
+    await tester.tapAt(edge(tester, session, model, lines[1]));
     await tester.pumpAndSettle();
     final picked = session.picked as PickedBlock;
     expect(picked.lines.map((l) => l.line), para.lines);
@@ -88,16 +105,19 @@ void main() {
     // It is still picked, and an arrow key moves it a point.
     expect(session.picked, isA<PickedBlock>());
     await tester.sendKeyEvent(LogicalKeyboardKey.arrowLeft);
+    await tester.pump(const Duration(milliseconds: 400));
     await tester.pumpAndSettle();
     now = await session.model(0);
     expect(
       now.lines[lines.first.line].quad.bounds.left,
       closeTo(lines.first.quad.bounds.left + 23, 0.2),
     );
-    // A click on a line of the picked paragraph picks that line alone.
+    // Alt and a click on a line of it picks that line alone.
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.altLeft);
     await tester.tapAt(
       middle(tester, session, now.lines[lines[2].line].quad.bounds),
     );
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.altLeft);
     await tester.pumpAndSettle();
     expect((session.picked as PickedBlock).lines.single.line, lines[2].line);
     expect(find.text('Line on page 1'), findsOneWidget);
@@ -153,10 +173,8 @@ void main() {
     await tester.pumpAndSettle();
     expect(session.stepsStanding, 1);
 
-    // The move tool takes the part in one column, not both.
-    await tester.tap(find.byKey(const ValueKey('tool-Tool.move')));
-    await tester.pumpAndSettle();
-    await tester.tapAt(middle(tester, session, headOfNext.quad.bounds));
+    // The edge is that of the part in one column, not of both.
+    await tester.tapAt(edge(tester, session, now, headOfNext));
     await tester.pumpAndSettle();
     final picked = session.picked as PickedBlock;
     expect(picked.lines.map((l) => l.line), grown.lines.sublist(grown.split));
@@ -217,7 +235,7 @@ void main() {
   testWidgets('a picked picture is sized by a corner', (tester) async {
     final shell = await openShell(tester, file: copyOf(tmp, 'book.pdf'));
     final session = sessionOf(shell);
-    await tester.tap(find.byKey(const ValueKey('tool-Tool.move')));
+    await tester.tap(find.byKey(const ValueKey('tool-Tool.edit')));
     await tester.pumpAndSettle();
     final model = await session.model(0);
     final picture = model.drawings.firstWhere((d) => d.isImage);
@@ -360,7 +378,7 @@ void main() {
     expect(picture.quad.bounds.top, closeTo(500, 0.5));
     expect(session.lastStep?.words, 'Added a picture on page 1');
     // Once on the page it is moved like any other.
-    expect(session.tool, Tool.move);
+    expect(session.tool, Tool.edit);
 
     // A signature that was drawn: the file written for it goes once it is
     // on the page.

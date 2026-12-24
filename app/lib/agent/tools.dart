@@ -109,6 +109,11 @@ class DocTools {
             'page': page + 1,
             'drawing': drawing.drawing,
           },
+          PickedSeveral(:final page, :final lines, :final drawings) => {
+            'page': page + 1,
+            'lines': [for (final l in lines) l.line],
+            'drawings': [for (final d in drawings) d.drawing],
+          },
           PickedText(:final page, :final text) => {
             'page': page + 1,
             'selectedText': info.mayCopy ? _cut(text, 2000) : null,

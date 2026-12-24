@@ -158,6 +158,10 @@ class PageLine {
   /// the line from its start, in points. Empty unless asked for.
   final List<double> carets;
 
+  /// What its letters are set in, stretch by stretch from its start. Empty
+  /// unless asked for.
+  final List<LineFont> fonts;
+
   /// The paragraph the line is in ([PageModel.paras]); -1 unless asked for.
   final int para;
 
@@ -172,6 +176,7 @@ class PageLine {
     required this.full,
     this.why,
     this.carets = const [],
+    this.fonts = const [],
     this.para = -1,
   });
 
@@ -231,7 +236,27 @@ class PageLine {
     full: j['full'] == true,
     why: j['why'] as String?,
     carets: j['carets'] == null ? const [] : _doubles(j['carets']),
+    fonts: [
+      for (final f in j['fonts'] as List? ?? const [])
+        LineFont.fromJson(f as Json),
+    ],
     para: j['para'] as int? ?? -1,
+  );
+}
+
+/// What letters of a line are set in, from character [from] of its text on.
+class LineFont {
+  final int from;
+  final String font;
+  final double size;
+  final bool bold, italic;
+  const LineFont(this.from, this.font, this.size, this.bold, this.italic);
+  factory LineFont.fromJson(Json j) => LineFont(
+    j['from'] as int,
+    j['font'] as String? ?? '',
+    _d(j['size'] ?? 0),
+    j['bold'] == true,
+    j['italic'] == true,
   );
 }
 

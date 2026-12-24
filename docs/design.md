@@ -51,9 +51,12 @@ again and the window draws the cursor and the selection where the engine put
 the letters, on whichever page that is. All of it is one undo step; while the
 typing goes on, undo goes back through it by words, and then through the
 steps before it. Enter makes two paragraphs of one, Backspace at the start
-and Delete at the end make one of two. A click elsewhere, Ctrl Enter, or
-Enter where there is nothing to split off, finishes; Escape puts the
-paragraph back. Where there is no room for what was typed, the page keeps
+and Delete at the end make one of two. After Enter at the end nothing is on
+the page until the next letter: that is set as the paragraph's last word and
+split off, so what is under it makes room as for any other word. What an
+input method is still putting together is shown beside the cursor and set
+once it is done. A click elsewhere or Ctrl Enter finishes; saving does not;
+Escape puts the paragraph back. Where there is no room for what was typed, the page keeps
 what there was room for, and the bar under it says so.
 
 **A line** is what stands on one baseline, read from left to right, with the
@@ -106,8 +109,16 @@ runs over: it is picked, typed into and set again as one, a change in one
 part pushes words over into the next or brings them back, and each line keeps
 to its own column's edges. A page's own list of paragraphs has the part that
 stands there (`split` says how many of its lines stand in the first of that
-page's columns); `paragraph` tells all of it, each line with its page. The
-move tool and Remove take one part at a time.
+page's columns); `paragraph` tells all of it, each line with its page. Moving
+and Remove take one part at a time.
+
+**Words and blocks with one tool.** There is no tool for moving. On words the
+pointer is a text cursor; the edge of the frame round their block, and the
+grip beside it, hold the block. What is picked as a block moves with a drag
+anywhere on it, and its words are drawn where they would go, taken from the
+page's own picture. It lines up with the edges and middles of the other
+blocks and pictures within five pixels (not with Ctrl held), and stays on the
+paper. A burst of arrow keys is one step.
 
 **What is text and what is the page's own** (`native/src/flow.cpp`) the file
 does not say either. It is read from the page and from the two on either

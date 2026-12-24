@@ -12,7 +12,6 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:palimpsest/engine.dart';
 import 'package:palimpsest/session.dart';
-import 'package:palimpsest/ui/shell.dart';
 import 'package:palimpsest_core/palimpsest_core.dart';
 
 import 'support.dart';
@@ -38,140 +37,6 @@ class _Silent extends DirectEngine {
   }
 }
 
-/// A file open in the window, and what the hands do there.
-class _Desk {
-  final WidgetTester tester;
-  final AppShellState shell;
-  _Desk(this.tester, this.shell);
-
-  DocSession get session => shell.session!;
-  Typing get typing => session.typing!;
-  PickedBlock get picked => session.picked! as PickedBlock;
-
-  Finder sheet(int page) => find.byKey(ValueKey('page-$page'));
-  double get zoom =>
-      tester.getSize(sheet(session.page)).width /
-      session.info.sizes[session.page].$1;
-
-  /// Where a point of [page] (in points) is on the screen.
-  Offset at(int page, double x, double y) =>
-      tester.getTopLeft(sheet(page)) + Offset(x, y) * zoom;
-
-  Future<void> settle() => tester.pumpAndSettle();
-
-  /// A moment later: the keys have come back from the bar under the pages.
-  Future<void> moment() async {
-    await tester.pump(const Duration(milliseconds: 200));
-    await settle();
-  }
-
-  Future<void> tap(String key) async {
-    await tester.tap(
-      find.byKey(ValueKey(key)),
-      kind: PointerDeviceKind.mouse,
-      warnIfMissed: true,
-    );
-    await settle();
-  }
-
-  Future<void> use(Tool tool) => tap('tool-$tool');
-
-  Future<void> click(int page, double x, double y) async {
-    await tester.tapAt(at(page, x, y), kind: PointerDeviceKind.mouse);
-    await settle();
-  }
-
-  /// The first line of [page] that starts with [words].
-  Future<PageLine> line(int page, String words) async => (await session.model(
-    page,
-  )).lines.firstWhere((l) => l.text.startsWith(words));
-
-  /// A click in the middle of the line of [page] that starts with [words].
-  Future<void> clickLine(int page, String words) async {
-    final b = (await line(page, words)).quad.bounds;
-    await click(page, (b.left + b.right) / 2, (b.top + b.bottom) / 2);
-  }
-
-  EditableText get field =>
-      tester.widget<EditableText>(find.byKey(const ValueKey('page-typing')));
-  bool get hasKeys => field.focusNode.hasFocus;
-
-  /// Puts the caret before [words] of the text that is typed in.
-  Future<void> caretBefore(String words) async {
-    final at = typing.want.indexOf(words);
-    expect(at, isNonNegative, reason: words);
-    session.moveCaret(at, at);
-    await settle();
-  }
-
-  /// Types where the caret is, letter by letter.
-  Future<void> type(String letters, {bool wait = true}) async {
-    for (final letter in letters.split('')) {
-      final now = field.controller.value, on = now.selection;
-      tester.testTextInput.updateEditingValue(
-        TextEditingValue(
-          text: now.text.replaceRange(on.start, on.end, letter),
-          selection: TextSelection.collapsed(offset: on.start + 1),
-        ),
-      );
-      await tester.pump();
-    }
-    if (wait) await settle();
-  }
-
-  /// Presses [key]. With [command], together with the key that goes with a
-  /// letter on the computer the test runs on, Control or a Mac's Command:
-  /// host.dart asks the computer, not the platform a test is set to.
-  Future<void> press(
-    LogicalKeyboardKey key, {
-    bool control = false,
-    bool command = false,
-  }) async {
-    final held = command && Platform.isMacOS
-        ? LogicalKeyboardKey.metaLeft
-        : control || command
-        ? LogicalKeyboardKey.controlLeft
-        : null;
-    if (held != null) await tester.sendKeyDownEvent(held);
-    await tester.sendKeyEvent(key);
-    if (held != null) await tester.sendKeyUpEvent(held);
-    await settle();
-  }
-
-  /// Where the frame of [part] is taken hold of: at the middle of its right
-  /// or left side, or of its foot.
-  Offset handle(ParaPart part, {bool left = false, bool foot = false}) {
-    final b = part.box;
-    return foot
-        ? at(part.page, (b.left + b.right) / 2, b.bottom) + const Offset(0, 2)
-        : at(part.page, left ? b.left : b.right, (b.top + b.bottom) / 2) +
-              Offset(left ? -6 : 6, 0);
-  }
-
-  Future<void> drag(Offset from, double dx, double dy) async {
-    await tester.dragFrom(
-      from,
-      Offset(dx, dy) * zoom,
-      kind: PointerDeviceKind.mouse,
-    );
-    await settle();
-  }
-
-  /// Every line of the file with its place, page by page.
-  Future<List<(int, String, double, double)>> everything() async => [
-    for (var page = 0; page < session.pageCount; page++)
-      for (final l in (await session.model(page)).lines)
-        (page, l.text, l.quad.bounds.left, l.quad.bounds.top),
-  ];
-
-  List<String> get steps => [
-    for (final note in session.steps.take(session.stepsStanding)) note.words,
-  ];
-
-  String said(String key) =>
-      tester.widget<Text>(find.byKey(ValueKey(key))).data!;
-}
-
 void main() {
   late Directory tmp;
   setUpAll(
@@ -180,30 +45,13 @@ void main() {
   tearDownAll(() => tmp.deleteSync(recursive: true));
 
   /// The book open at [page], small enough for two pages to be in view.
-  Future<_Desk> open(
+  Future<Desk> open(
     WidgetTester tester,
     Tool tool, {
     String file = 'pages.pdf',
     int page = 0,
     DirectEngine? engine,
-  }) async {
-    final shell = await openShell(
-      tester,
-      file: copyOf(tmp, file),
-      engine: engine,
-    );
-    final desk = _Desk(tester, shell);
-    for (var i = 0; i < 4; i++) {
-      await tester.tap(find.byTooltip('Smaller (Ctrl −)'));
-      await tester.pumpAndSettle();
-    }
-    await desk.use(tool);
-    if (page > 0) {
-      desk.session.goTo(page);
-      await tester.pumpAndSettle();
-    }
-    return desk;
-  }
+  }) => openDesk(tester, copyOf(tmp, file), tool, page: page, engine: engine);
 
   final windows = TargetPlatformVariant.only(TargetPlatform.windows);
 
@@ -211,10 +59,10 @@ void main() {
     testWidgets('a picked paragraph is set to the width it is dragged to', (
       tester,
     ) async {
-      final desk = await open(tester, Tool.move, page: 1);
+      final desk = await open(tester, Tool.edit, page: 1);
       final session = desk.session;
       final before = await desk.everything();
-      await desk.clickLine(1, 'The boats had names');
+      await desk.pickLine(1, 'The boats had names');
       final was = desk.picked.para!, box = was.parts.single.box;
       expect(desk.picked.lines.length, 8);
       expect(desk.said('block-note'), startsWith('8 lines  ·  264 × '));
@@ -256,8 +104,8 @@ void main() {
     }, variant: windows);
 
     testWidgets('its foot sets the lines further apart', (tester) async {
-      final desk = await open(tester, Tool.move, page: 1);
-      await desk.clickLine(1, 'The boats had names');
+      final desk = await open(tester, Tool.edit, page: 1);
+      await desk.pickLine(1, 'The boats had names');
       final was = desk.picked.para!, had = desk.picked.lines;
       await desk.drag(desk.handle(was.parts.single, foot: true), 0, 28);
       final now = desk.picked;
@@ -282,10 +130,10 @@ void main() {
     testWidgets('the page follows the hand, and Escape puts it back', (
       tester,
     ) async {
-      final desk = await open(tester, Tool.move, page: 1);
+      final desk = await open(tester, Tool.edit, page: 1);
       final session = desk.session;
       final before = await desk.everything();
-      await desk.clickLine(1, 'The boats had names');
+      await desk.pickLine(1, 'The boats had names');
       final part = desk.picked.para!.parts.single;
       final hand = await tester.startGesture(
         desk.handle(part),
@@ -368,16 +216,14 @@ void main() {
     testWidgets('one on two pages is as wide on both, from either', (
       tester,
     ) async {
-      final desk = await open(tester, Tool.move);
-      await desk.clickLine(0, 'Most of what follows');
+      final desk = await open(tester, Tool.edit);
+      await desk.pickLine(0, 'Most of what follows');
       final para = desk.picked.para!;
       expect(para.pages, [0, 0, 1, 1, 1]);
       expect(desk.picked.lines.length, 2);
       expect(desk.said('block-note'), contains('The rest of it is on page 2'));
       // Taken hold of on the page it goes on on.
-      final rest = (await desk.session.model(1)).lines[para.lines[3]];
-      final b = rest.quad.bounds;
-      await desk.click(1, (b.left + b.right) / 2, (b.top + b.bottom) / 2);
+      await desk.pick(1, (await desk.session.model(1)).lines[para.lines[3]]);
       expect(desk.picked.page, 1);
       expect(desk.picked.lines.length, 3);
       await desk.drag(desk.handle(desk.picked.para!.parts[1]), -40, 0);
@@ -413,8 +259,8 @@ void main() {
       tester,
     ) async {
       final engine = _Waiting()..op = 'shape';
-      final desk = await open(tester, Tool.move, page: 1, engine: engine);
-      await desk.clickLine(1, 'The boats had names');
+      final desk = await open(tester, Tool.edit, page: 1, engine: engine);
+      await desk.pickLine(1, 'The boats had names');
       final box = desk.picked.para!.parts.single.box;
       final hand = await tester.startGesture(
         desk.handle(desk.picked.para!.parts.single),
@@ -477,7 +323,7 @@ void main() {
       tester,
     ) async {
       final shell = await openShell(tester, file: data('enc-user.pdf'));
-      final desk = _Desk(tester, shell);
+      final desk = Desk(tester, shell);
       await tester.enterText(
         find.byKey(const ValueKey('locked-password')),
         'open sesame',
@@ -485,13 +331,17 @@ void main() {
       await tester.pump();
       await desk.tap('locked-open');
       expect(desk.session.info.mayChange, isFalse);
-      await desk.use(Tool.move);
+      await desk.use(Tool.edit);
       final line = (await desk.session.model(0)).lines.first;
-      await desk.clickLine(0, line.text);
-      final para = desk.picked.para!;
+      final para = await desk.session.paragraph(0, line.line);
       expect(para.parts, isNotEmpty);
       final before = await desk.everything();
+      await desk.pickLine(0, line.text);
+      expect(desk.session.picked, isNull);
       await desk.drag(desk.handle(para.parts.first), -40, 0);
+      expect(desk.session.picked, isNull);
+      await desk.clickLine(0, line.text);
+      expect(desk.session.typing, isNull);
       expect(desk.session.shaping, isNull);
       expect(desk.session.changed, isFalse);
       expect(await desk.everything(), before);
@@ -499,10 +349,8 @@ void main() {
     }, variant: windows);
 
     testWidgets('nor has the row of a table', (tester) async {
-      final desk = await open(tester, Tool.move, file: 'latex.pdf');
-      final row = await desk.line(0, 'Sand');
-      final b = row.quad.bounds;
-      await desk.click(0, (b.left + b.right) / 2, (b.top + b.bottom) / 2);
+      final desk = await open(tester, Tool.edit, file: 'latex.pdf');
+      await desk.pickLine(0, 'Sand');
       expect(desk.picked.para!.fixed, contains('as in a table'));
       expect(desk.picked.part, -1);
       expect(desk.said('block-note'), isNot(contains('handle')));
@@ -573,7 +421,7 @@ void main() {
       tester,
     ) async {
       final shell = await openShell(tester, file: copyOf(tmp, 'pages.pdf'));
-      final desk = _Desk(tester, shell);
+      final desk = Desk(tester, shell);
       await desk.use(Tool.edit);
       final session = desk.session;
       bool seen() {
@@ -843,7 +691,8 @@ void main() {
       await closeShell(tester);
     }, variant: windows);
 
-    testWidgets('Ctrl Enter, and Enter at either end, finish', (tester) async {
+    testWidgets('Ctrl Enter finishes, and Enter with nothing before it says '
+        'why it does nothing', (tester) async {
       final desk = await open(tester, Tool.edit, page: 1);
       final session = desk.session;
       await desk.clickLine(1, 'The boats had names');
@@ -855,6 +704,9 @@ void main() {
       desk.session.moveCaret(0, 0);
       await desk.settle();
       await desk.press(LogicalKeyboardKey.enter);
+      expect(session.typing, isNotNull);
+      expect(desk.said('typing-note'), contains('no words before the cursor'));
+      await desk.press(LogicalKeyboardKey.enter, control: true);
       expect(session.typing, isNull);
       expect(session.changed, isFalse);
       await closeShell(tester);
@@ -956,13 +808,16 @@ void main() {
     testWidgets('a picked paragraph, from the line that is clicked', (
       tester,
     ) async {
-      final desk = await open(tester, Tool.move, page: 1);
+      final desk = await open(tester, Tool.edit, page: 1);
       final session = desk.session;
-      await desk.clickLine(1, 'The boats had names');
+      await desk.pickLine(1, 'The boats had names');
       final para = desk.picked.para!;
       final fourth = (await session.model(1)).lines[para.lines[4]];
       final b = fourth.quad.bounds;
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.altLeft);
       await desk.click(1, (b.left + b.right) / 2, (b.top + b.bottom) / 2);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.altLeft);
+      await desk.settle();
       expect(desk.picked.narrowed, isTrue);
       await desk.tap('block-split');
       // The second one is in hand, with a frame of its own.

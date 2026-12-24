@@ -1,6 +1,8 @@
 import 'dart:io';
 
 import 'package:fluent_ui/fluent_ui.dart';
+import 'package:flutter/gestures.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:palimpsest/agent/bridge.dart';
 import 'package:palimpsest/app_settings.dart';
@@ -8,6 +10,7 @@ import 'package:palimpsest/engine.dart';
 import 'package:palimpsest/session.dart';
 import 'package:palimpsest/ui/shell.dart';
 import 'package:palimpsest/ui/theme.dart';
+import 'package:palimpsest_core/palimpsest_core.dart';
 import 'package:path/path.dart' as p;
 
 /// A file of testdata/, at the top of the repository.
@@ -101,3 +104,171 @@ Future<void> closeShell(WidgetTester tester) async {
 }
 
 DocSession sessionOf(AppShellState shell) => shell.session!;
+
+/// A file open in the window, and what the hands do there.
+class Desk {
+  final WidgetTester tester;
+  final AppShellState shell;
+  Desk(this.tester, this.shell);
+
+  DocSession get session => shell.session!;
+  Typing get typing => session.typing!;
+  PickedBlock get picked => session.picked! as PickedBlock;
+
+  Finder sheet(int page) => find.byKey(ValueKey('page-$page'));
+  double get zoom =>
+      tester.getSize(sheet(session.page)).width /
+      session.info.sizes[session.page].$1;
+
+  /// Where a point of [page] (in points) is on the screen.
+  Offset at(int page, double x, double y) =>
+      tester.getTopLeft(sheet(page)) + Offset(x, y) * zoom;
+
+  Future<void> settle() => tester.pumpAndSettle();
+
+  /// A moment later: the keys have come back from the bar under the pages.
+  Future<void> moment() async {
+    await tester.pump(const Duration(milliseconds: 200));
+    await settle();
+  }
+
+  Future<void> tap(String key) async {
+    await tester.tap(
+      find.byKey(ValueKey(key)),
+      kind: PointerDeviceKind.mouse,
+      warnIfMissed: true,
+    );
+    await settle();
+  }
+
+  Future<void> use(Tool tool) => tap('tool-$tool');
+
+  Future<void> click(int page, double x, double y) async {
+    await tester.tapAt(at(page, x, y), kind: PointerDeviceKind.mouse);
+    await settle();
+  }
+
+  /// The first line of [page] that starts with [words].
+  Future<PageLine> line(int page, String words) async => (await session.model(
+    page,
+  )).lines.firstWhere((l) => l.text.startsWith(words));
+
+  /// A click in the middle of the line of [page] that starts with [words].
+  Future<void> clickLine(int page, String words) async {
+    final b = (await line(page, words)).quad.bounds;
+    await click(page, (b.left + b.right) / 2, (b.top + b.bottom) / 2);
+  }
+
+  /// A click on the edge of the block that line [l] of [page] stands in: on
+  /// its left, level with the line.
+  Future<void> pick(int page, PageLine l) async {
+    final box = PickedBlock.of(await session.model(page), l).box;
+    final b = l.quad.bounds;
+    await click(page, box.left - 6 / zoom, (b.top + b.bottom) / 2);
+  }
+
+  Future<void> pickLine(int page, String words) async =>
+      pick(page, await line(page, words));
+
+  EditableText get field =>
+      tester.widget<EditableText>(find.byKey(const ValueKey('page-typing')));
+  bool get hasKeys => field.focusNode.hasFocus;
+
+  /// Puts the caret before [words] of the text that is typed in.
+  Future<void> caretBefore(String words) async {
+    final at = typing.want.indexOf(words);
+    expect(at, isNonNegative, reason: words);
+    session.moveCaret(at, at);
+    await settle();
+  }
+
+  /// Types where the caret is, letter by letter.
+  Future<void> type(String letters, {bool wait = true}) async {
+    for (final letter in letters.split('')) {
+      final now = field.controller.value, on = now.selection;
+      tester.testTextInput.updateEditingValue(
+        TextEditingValue(
+          text: now.text.replaceRange(on.start, on.end, letter),
+          selection: TextSelection.collapsed(offset: on.start + 1),
+        ),
+      );
+      await tester.pump();
+    }
+    if (wait) await settle();
+  }
+
+  /// Presses [key]. With [command], together with the key that goes with a
+  /// letter on the computer the test runs on, Control or a Mac's Command:
+  /// host.dart asks the computer, not the platform a test is set to.
+  Future<void> press(
+    LogicalKeyboardKey key, {
+    bool control = false,
+    bool command = false,
+  }) async {
+    final held = command && Platform.isMacOS
+        ? LogicalKeyboardKey.metaLeft
+        : control || command
+        ? LogicalKeyboardKey.controlLeft
+        : null;
+    if (held != null) await tester.sendKeyDownEvent(held);
+    await tester.sendKeyEvent(key);
+    if (held != null) await tester.sendKeyUpEvent(held);
+    await settle();
+  }
+
+  /// Where the frame of [part] is taken hold of: at the middle of its right
+  /// or left side, or of its foot.
+  Offset handle(ParaPart part, {bool left = false, bool foot = false}) {
+    final b = part.box;
+    return foot
+        ? at(part.page, (b.left + b.right) / 2, b.bottom) + const Offset(0, 2)
+        : at(part.page, left ? b.left : b.right, (b.top + b.bottom) / 2) +
+              Offset(left ? -6 : 6, 0);
+  }
+
+  Future<void> drag(Offset from, double dx, double dy) async {
+    await tester.dragFrom(
+      from,
+      Offset(dx, dy) * zoom,
+      kind: PointerDeviceKind.mouse,
+    );
+    await settle();
+  }
+
+  /// Every line of the file with its place, page by page.
+  Future<List<(int, String, double, double)>> everything() async => [
+    for (var page = 0; page < session.pageCount; page++)
+      for (final l in (await session.model(page)).lines)
+        (page, l.text, l.quad.bounds.left, l.quad.bounds.top),
+  ];
+
+  List<String> get steps => [
+    for (final note in session.steps.take(session.stepsStanding)) note.words,
+  ];
+
+  String said(String key) =>
+      tester.widget<Text>(find.byKey(ValueKey(key))).data!;
+}
+
+/// The file at [path] in the window at [page], small enough for two pages to
+/// be in view, with [tool] in hand.
+Future<Desk> openDesk(
+  WidgetTester tester,
+  String path,
+  Tool tool, {
+  int page = 0,
+  DirectEngine? engine,
+}) async {
+  final shell = await openShell(tester, file: path, engine: engine);
+  final desk = Desk(tester, shell);
+  for (var i = 0; i < 4; i++) {
+    await tester.tap(find.byTooltip('Smaller (Ctrl −)'));
+    await tester.pumpAndSettle();
+  }
+  await desk.use(tool);
+  if (page > 0) {
+    desk.session.goTo(page);
+    await tester.pumpAndSettle();
+  }
+  return desk;
+}
