@@ -570,7 +570,8 @@ void main() {
     final para = read(doc).paras.firstWhere((p) => p.text.contains('随钻电磁测井仪器'));
     final edge = read(doc).lines[para.lines.first].quad.bounds.right;
     for (var n = 1; n < 34; n++) {
-      final want = para.text.replaceRange(10, 10, '新的' * n);
+      // Letters the file's own font has: not every computer has a Chinese one.
+      final want = para.text.replaceRange(10, 10, '电磁' * n);
       final r = ParaChange.fromJson(
         native.call('type', {
           'doc': doc,
