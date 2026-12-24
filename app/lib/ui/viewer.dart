@@ -353,6 +353,7 @@ class _DocViewerState extends State<DocViewer> {
                         child: TypingField(
                           session: session,
                           height: box.height,
+                          dark: widget.images.dark,
                           onTyped: widget.onTyped,
                           onLink: widget.onAddLink,
                           onUndo: widget.onUndo,

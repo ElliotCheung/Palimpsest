@@ -42,6 +42,14 @@ class PagePixels {
   const PagePixels(this.width, this.height, this.rgba);
 }
 
+/// The two colours a page is drawn between when it is drawn dark: what its
+/// white and its black become, each red, green and blue from 0 to 255. The
+/// other colours keep their hue, and photographs stay as they are.
+class DarkPaper {
+  final List<int> paper, ink;
+  const DarkPaper({required this.paper, required this.ink});
+}
+
 class PalimpsestNative {
   final DynamicLibrary _lib;
   late final _callFn = _lib.lookupFunction<_JsonCallC, _JsonCallC>(
@@ -152,19 +160,22 @@ class PalimpsestNative {
   ]) => _json(_callFn, {...arguments, 'op': op});
 
   /// Draws [page] of [doc] at [scale] (1 is 72 pixels an inch); [clip] is a
-  /// part of the page in points: left, top, right, bottom. Null when the
-  /// page cannot be drawn.
+  /// part of the page in points: left, top, right, bottom. With [dark] the
+  /// drawing alone goes dark; the file does not. Null when the page cannot be
+  /// drawn.
   PagePixels? render({
     required int doc,
     required int page,
     double scale = 1,
     List<double>? clip,
+    DarkPaper? dark,
   }) {
     final input = jsonEncode({
       'doc': doc,
       'page': page,
       'scale': scale,
       'clip': ?clip,
+      if (dark != null) 'dark': {'paper': dark.paper, 'ink': dark.ink},
     }).toNativeUtf8();
     final size = malloc<Int32>(2);
     try {

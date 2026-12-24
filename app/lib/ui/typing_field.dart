@@ -34,6 +34,9 @@ class TypingField extends StatefulWidget {
   /// Ctrl K: what is selected is to be linked, or the link there changed.
   final VoidCallback? onLink;
 
+  /// Whether the pages are drawn on dark paper.
+  final bool dark;
+
   const TypingField({
     super.key,
     required this.session,
@@ -42,6 +45,7 @@ class TypingField extends StatefulWidget {
     this.onUndo,
     this.onRedo,
     this.onLink,
+    this.dark = false,
   });
 
   /// The field and the sheets of the pages together: a click on a sheet is
@@ -534,7 +538,7 @@ class _TypingFieldState extends State<TypingField> {
                     key: const ValueKey('typing-pending'),
                     padding: const EdgeInsets.symmetric(horizontal: 3),
                     decoration: BoxDecoration(
-                      color: context.sheet,
+                      color: widget.dark ? nightSheet : context.sheet,
                       border: Border(
                         bottom: BorderSide(color: context.accent, width: 1.5),
                       ),
@@ -546,7 +550,7 @@ class _TypingFieldState extends State<TypingField> {
                       style: context.body.copyWith(
                         fontSize: widget.height * 0.8,
                         height: 1.25,
-                        color: sheetInk,
+                        color: widget.dark ? nightInk : sheetInk,
                       ),
                     ),
                   ),

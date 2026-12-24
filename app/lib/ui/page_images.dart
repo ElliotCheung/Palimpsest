@@ -3,6 +3,8 @@ import 'dart:math' as math;
 import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart';
+import 'package:palimpsest_core/palimpsest_core.dart' show DarkPaper;
+import 'package:paper_clay/tokens.dart' show nightInk, nightSheet;
 
 import '../session.dart';
 
@@ -12,7 +14,10 @@ class PageImage {
   final ui.Image image;
   final int stamp;
   final double scale;
-  PageImage(this.image, this.stamp, this.scale);
+
+  /// Whether it was drawn on dark paper.
+  final bool dark;
+  PageImage(this.image, this.stamp, this.scale, {this.dark = false});
 }
 
 /// The drawn pages of one document. A page is drawn by the engine off the
@@ -27,9 +32,31 @@ class PageImages {
 
   PageImages(this.session, {this.keep = 10, this.maxPixels = 12e6});
 
+  /// Whether pages are drawn on dark paper. Only how they are shown: what is
+  /// saved, exported or sent to an assistant keeps the file's own colours.
+  bool dark = false;
+
+  static final _night = DarkPaper(
+    paper: _parts(nightSheet),
+    ink: _parts(nightInk),
+  );
+
+  static List<int> _parts(ui.Color c) => [
+    for (final v in [c.r, c.g, c.b]) (v * 255).round(),
+  ];
+
+  /// Whether the picture of [page] there is shows it as it is now, however
+  /// finely.
+  bool fresh(int page) {
+    final have = _images[page];
+    return have != null &&
+        have.stamp == session.stamp(page) &&
+        have.dark == dark;
+  }
+
   final _images = <int, PageImage>{};
   final _order = <int>[];
-  final _working = <int, (int, double)>{};
+  final _working = <int, (int, double, bool)>{};
   final _listeners = <int, ValueNotifier<int>>{};
   bool _disposed = false;
 
@@ -54,21 +81,22 @@ class PageImages {
     if (_disposed || session.locked) return;
     final stamp = session.stamp(page);
     final have = _images[page];
-    if (have != null && have.stamp == stamp && have.scale == scale) {
+    if (have != null && fresh(page) && have.scale == scale) {
       _touch(page);
       return;
     }
-    if (_working[page] == (stamp, scale)) return;
-    _working[page] = (stamp, scale);
-    unawaited(_draw(page, stamp, scale));
+    if (_working[page] == (stamp, scale, dark)) return;
+    _working[page] = (stamp, scale, dark);
+    unawaited(_draw(page, stamp, scale, dark));
   }
 
-  Future<void> _draw(int page, int stamp, double scale) async {
+  Future<void> _draw(int page, int stamp, double scale, bool dark) async {
     try {
       final pixels = await session.engine.render(
         doc: session.doc,
         page: page,
         scale: scale,
+        dark: dark ? _night : null,
       );
       if (pixels == null || _disposed) return;
       final done = Completer<ui.Image>();
@@ -82,12 +110,12 @@ class PageImages {
       final image = await done.future;
       // Asked for again meanwhile (the page changed, or the zoom): that
       // picture is on its way, and this one would only flash by.
-      if (_disposed || _working[page] != (stamp, scale)) {
+      if (_disposed || _working[page] != (stamp, scale, dark)) {
         image.dispose();
         return;
       }
       _images.remove(page)?.image.dispose();
-      _images[page] = PageImage(image, stamp, scale);
+      _images[page] = PageImage(image, stamp, scale, dark: dark);
       _touch(page);
       while (_order.length > keep) {
         final old = _order.removeAt(0);
@@ -97,7 +125,7 @@ class PageImages {
     } catch (_) {
       // A page that cannot be drawn stays blank paper.
     } finally {
-      if (_working[page] == (stamp, scale)) _working.remove(page);
+      if (_working[page] == (stamp, scale, dark)) _working.remove(page);
     }
   }
 

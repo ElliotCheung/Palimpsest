@@ -52,8 +52,10 @@ void writeObjects(String path, List<String> objects) {
   File(path).writeAsStringSync('$out');
 }
 
-Widget host(Widget child) =>
-    FluentApp(theme: buildTheme(Brightness.light), home: child);
+Widget host(Widget child, {bool dark = false}) => FluentApp(
+  theme: buildTheme(dark ? Brightness.dark : Brightness.light),
+  home: child,
+);
 
 /// A transport nothing arrives on, for a bridge that is driven by
 /// [AgentBridge.handle].
@@ -79,18 +81,25 @@ Future<AppShellState> openShell(
   DirectEngine? engine,
   AppSettings? settings,
   AgentBridge? bridge,
+  bool dark = false,
 }) async {
+  final kept = settings ?? AppSettings.memory();
+  final direct = engine ?? DirectEngine();
   tester.view.physicalSize = const Size(1600, 1000);
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.reset);
   await tester.pumpWidget(
     host(
-      AppShell(
-        initialFile: file,
-        settings: settings ?? AppSettings.memory(),
-        engine: engine ?? DirectEngine(),
-        bridge: bridge,
+      ListenableBuilder(
+        listenable: kept,
+        builder: (context, _) => AppShell(
+          initialFile: file,
+          settings: kept,
+          engine: direct,
+          bridge: bridge,
+        ),
       ),
+      dark: dark,
     ),
   );
   await tester.pumpAndSettle();

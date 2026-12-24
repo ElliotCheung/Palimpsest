@@ -34,7 +34,7 @@ class AppSettings extends ChangeNotifier {
   final String? path;
   ThemeChoice _theme;
   List<String> _recent;
-  late bool _assistants, _sharePages;
+  late bool _assistants, _sharePages, _darkPages;
   late List<AssistantHost> _hosts;
   late String _author;
 
@@ -51,11 +51,13 @@ class AppSettings extends ChangeNotifier {
     bool sharePages = true,
     List<AssistantHost> hosts = const [],
     String author = '',
+    bool darkPages = true,
   }) {
     _assistants = assistants;
     _sharePages = sharePages;
     _hosts = hosts;
     _author = author;
+    _darkPages = darkPages;
   }
 
   /// In memory only (tests).
@@ -78,6 +80,7 @@ class AppSettings extends ChangeNotifier {
     var assistants = true, sharePages = true;
     var hosts = <AssistantHost>[];
     var author = '';
+    var darkPages = true;
     if (file != null) {
       try {
         final j = jsonDecode(File(file).readAsStringSync());
@@ -88,6 +91,7 @@ class AppSettings extends ChangeNotifier {
             for (final r in (j['recent'] as List? ?? const []))
               if (r is String) r,
           ];
+          darkPages = j['darkPages'] != false;
           if (j['author'] case final String name) author = name;
           if (j['assistants'] case final Map a) {
             assistants = a['enabled'] != false;
@@ -114,6 +118,7 @@ class AppSettings extends ChangeNotifier {
       sharePages: sharePages,
       hosts: hosts,
       author: author,
+      darkPages: darkPages,
     );
   }
 
@@ -121,6 +126,15 @@ class AppSettings extends ChangeNotifier {
   set theme(ThemeChoice value) {
     if (value == _theme) return;
     _theme = value;
+    _save();
+  }
+
+  /// Whether the pages go dark with the dark theme, or stay as the file has
+  /// them.
+  bool get darkPages => _darkPages;
+  set darkPages(bool value) {
+    if (value == _darkPages) return;
+    _darkPages = value;
     _save();
   }
 
@@ -225,6 +239,7 @@ class AppSettings extends ChangeNotifier {
         ..writeAsStringSync(
           const JsonEncoder.withIndent('  ').convert({
             'theme': _theme.name,
+            'darkPages': _darkPages,
             'recent': _recent,
             if (_author.isNotEmpty) 'author': _author,
             'assistants': {

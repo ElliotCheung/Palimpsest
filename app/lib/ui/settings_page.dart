@@ -23,22 +23,38 @@ Future<void> showPalimpsestSettings(
       icon: AppIcons.view,
       builder: (context) => ListenableBuilder(
         listenable: settings,
-        builder: (context, _) => SettingRow(
-          title: 'Theme',
-          description: 'Pages stay on paper white in either theme.',
-          last: true,
-          control: ComboBox<ThemeChoice>(
-            value: settings.theme,
-            items: const [
-              ComboBoxItem(
-                value: ThemeChoice.system,
-                child: Text('Use Windows setting'),
+        builder: (context, _) => Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            SettingRow(
+              title: 'Theme',
+              control: ComboBox<ThemeChoice>(
+                value: settings.theme,
+                items: const [
+                  ComboBoxItem(
+                    value: ThemeChoice.system,
+                    child: Text('Use Windows setting'),
+                  ),
+                  ComboBoxItem(value: ThemeChoice.light, child: Text('Light')),
+                  ComboBoxItem(value: ThemeChoice.dark, child: Text('Dark')),
+                ],
+                onChanged: (v) => settings.theme = v ?? ThemeChoice.system,
               ),
-              ComboBoxItem(value: ThemeChoice.light, child: Text('Light')),
-              ComboBoxItem(value: ThemeChoice.dark, child: Text('Dark')),
-            ],
-            onChanged: (v) => settings.theme = v ?? ThemeChoice.system,
-          ),
+            ),
+            SettingRow(
+              title: 'Dark pages in the dark theme',
+              description:
+                  'Shows pages with light words on dark paper. Photographs keep '
+                  'their colours, and so does the file: what you save or export '
+                  'is not changed.',
+              last: true,
+              control: ToggleSwitch(
+                key: const ValueKey('dark-pages'),
+                checked: settings.darkPages,
+                onChanged: (on) => settings.darkPages = on,
+              ),
+            ),
+          ],
         ),
       ),
     ),

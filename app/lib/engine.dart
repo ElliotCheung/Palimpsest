@@ -9,12 +9,14 @@ abstract class Engine {
   /// One request (see native/src/api.cpp). Throws [EngineError].
   Future<Json> call(String op, [Json arguments = const {}]);
 
-  /// A page, or a part of it, as pixels; null when it cannot be drawn.
+  /// A page, or a part of it, as pixels; null when it cannot be drawn. With
+  /// [dark] its colours are turned for a dark window.
   Future<PagePixels?> render({
     required int doc,
     required int page,
     double scale = 1,
     List<double>? clip,
+    DarkPaper? dark,
   });
 
   /// The Windows file dialog ([PalimpsestNative.pick]); empty when cancelled.
@@ -62,19 +64,22 @@ class IsolateEngine implements Engine {
     required int page,
     double scale = 1,
     List<double>? clip,
-  }) => Isolate.run(_renderTask(doc, page, scale, clip));
+    DarkPaper? dark,
+  }) => Isolate.run(_renderTask(doc, page, scale, clip, dark));
 
   static PagePixels? Function() _renderTask(
     int doc,
     int page,
     double scale,
     List<double>? clip,
+    DarkPaper? dark,
   ) =>
       () => PalimpsestNative.load().render(
         doc: doc,
         page: page,
         scale: scale,
         clip: clip,
+        dark: dark,
       );
 
   @override
@@ -131,8 +136,9 @@ class DirectEngine implements Engine {
     required int page,
     double scale = 1,
     List<double>? clip,
+    DarkPaper? dark,
   }) => Future.value(
-    native.render(doc: doc, page: page, scale: scale, clip: clip),
+    native.render(doc: doc, page: page, scale: scale, clip: clip, dark: dark),
   );
 
   @override

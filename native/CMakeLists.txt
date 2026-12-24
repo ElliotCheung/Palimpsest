@@ -22,6 +22,7 @@ set(SOURCES
   src/comments.cpp
   src/content.cpp
   src/contents.cpp
+  src/dark.cpp
   src/document.cpp
   src/edit.cpp
   src/flow.cpp

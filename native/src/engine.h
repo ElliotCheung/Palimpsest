@@ -490,6 +490,9 @@ struct Doc {
   std::map<int, int> pageRevision;  // page -> revision it last changed at
   std::map<int, std::shared_ptr<PageModel>> models;
   std::map<int, fz_stext_page*> stext;
+  // What of each picture of a page stays as it is when the page is drawn dark
+  // (dark.cpp), by the revision after the one they were looked at.
+  std::map<int, std::pair<int, std::vector<fz_rect>>> photos;
   // The words of a page as it reads now, by the revision they were read at
   // (wordsOfPage): what the pages near one say of a word broken at a line's end.
   std::map<int, std::pair<int, std::set<std::u32string>>> pageWords;
@@ -612,6 +615,16 @@ json outlineOf(Doc& doc);
 json linksOf(Doc& doc, const json& request);
 json editLinks(Doc& doc, const json& request);
 uint8_t* renderPage(Doc& doc, const json& request, int* width, int* height);
+
+// dark.cpp
+// Where a drawn page shows its photographs, which stay as they are on a dark
+// one: a grey picture of `area`, for the caller to drop; null when there are
+// none.
+fz_pixmap* picturesThatStay(Doc& doc, int page, fz_display_list* list, fz_matrix m,
+                            fz_irect area);
+// Turns the colours of a drawn page round, but for those pictures: its white
+// becomes how.paper and its black how.ink, each [r, g, b].
+void darken(uint8_t* pixels, int width, int height, const fz_pixmap* stay, const json& how);
 
 // links.cpp
 // The links of a page changed, or of all (-1): what is known of them is let

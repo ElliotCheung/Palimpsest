@@ -87,12 +87,16 @@ class DocPage extends StatelessWidget {
   final PageImages images;
   final ViewState view;
   final DocActions actions;
+
+  /// Changes whether the pages are on dark paper; null in the light theme.
+  final VoidCallback? onPaper;
   const DocPage({
     super.key,
     required this.session,
     required this.images,
     required this.view,
     required this.actions,
+    this.onPaper,
   });
 
   @override
@@ -113,7 +117,13 @@ class DocPage extends StatelessWidget {
       return Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          _Bar(session: session, view: view, actions: actions),
+          _Bar(
+            session: session,
+            view: view,
+            actions: actions,
+            dark: images.dark,
+            onPaper: onPaper,
+          ),
           if (view.findOpen) _FindBar(session: session, view: view),
           if (session.tool != Tool.read && !info.mayChange)
             Padding(
@@ -169,10 +179,17 @@ class _Bar extends StatelessWidget {
   final DocSession session;
   final ViewState view;
   final DocActions actions;
+
+  /// Whether the pages are on dark paper, and what changes that; there is
+  /// nothing to change in the light theme.
+  final bool dark;
+  final VoidCallback? onPaper;
   const _Bar({
     required this.session,
     required this.view,
     required this.actions,
+    this.dark = false,
+    this.onPaper,
   });
 
   @override
@@ -333,6 +350,17 @@ class _Bar extends StatelessWidget {
               child: IconButton(
                 icon: const Icon(AppIcons.zoom_in, size: 16),
                 onPressed: () => view.zoomTo(view.shownZoom.value * 1.2),
+              ),
+            ),
+          if (onPaper != null && sizes)
+            Tooltip(
+              message: dark
+                  ? 'Show the pages in their own colours (Ctrl Shift L)'
+                  : 'Show the pages on dark paper (Ctrl Shift L)',
+              child: IconButton(
+                key: const ValueKey('bar-paper'),
+                icon: Icon(dark ? AppIcons.sun : AppIcons.moon, size: 16),
+                onPressed: onPaper,
               ),
             ),
         ],

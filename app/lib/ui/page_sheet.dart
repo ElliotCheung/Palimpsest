@@ -873,7 +873,7 @@ class _PageSheetState extends State<PageSheet> {
     final images = widget.images;
     final scale = images.scaleFor(page, widget.zoom, devicePixelRatio);
     final have = images.now(page);
-    if (have == null || have.stamp != session.stamp(page)) {
+    if (have == null || !images.fresh(page)) {
       _sharpen?.cancel();
       images.want(page, scale);
       return;
@@ -2003,7 +2003,7 @@ class _PageSheetState extends State<PageSheet> {
           width: size.width,
           height: size.height,
           decoration: BoxDecoration(
-            color: context.sheet,
+            color: widget.images.dark ? nightSheet : context.sheet,
             boxShadow: const [
               BoxShadow(
                 color: sheetShadow,
@@ -2112,7 +2112,8 @@ class _PageSheetState extends State<PageSheet> {
                           ? [for (final l in session.linksNow(page)) ...l.boxes]
                           : const [],
                       hover: hoverQuads,
-                      paper: context.sheet,
+                      dark: widget.images.dark,
+                      paper: widget.images.dark ? nightSheet : context.sheet,
                       fields: [
                         for (final f in session.fieldsNow(page))
                           if (f.fillable) f.box,
@@ -2263,6 +2264,10 @@ class _Marks extends CustomPainter {
 
   /// The heights that are bookmarked; null for the page as a whole.
   final List<double?> bookmarks;
+
+  /// Whether the page is drawn on dark paper: what is laid over its words has
+  /// to be lighter than it then, and not darker.
+  final bool dark;
   final Color paper,
       hitColor,
       hitNow,
@@ -2296,6 +2301,7 @@ class _Marks extends CustomPainter {
     required this.handles,
     required this.guides,
     required this.image,
+    required this.dark,
     required this.paper,
     required this.pickedField,
     required this.drag,
@@ -2356,14 +2362,19 @@ class _Marks extends CustomPainter {
         );
       }
     }
-    // What was found: multiplied, so the words stay readable under it.
+    // What was found: laid over the paper and not the ink, so the words stay
+    // readable under it.
+    final over = dark ? BlendMode.screen : BlendMode.multiply;
+    final selected = dark
+        ? selectionColor.withValues(alpha: .45)
+        : selectionColor;
     for (final (hit, now) in hits) {
       for (final q in hit.quads) {
         canvas.drawPath(
           _path(q),
           fill
             ..color = now ? hitNow.withValues(alpha: .38) : hitColor
-            ..blendMode = BlendMode.multiply,
+            ..blendMode = over,
         );
       }
     }
@@ -2371,8 +2382,8 @@ class _Marks extends CustomPainter {
       canvas.drawPath(
         _path(q),
         fill
-          ..color = selectionColor
-          ..blendMode = BlendMode.multiply,
+          ..color = selected
+          ..blendMode = over,
       );
     }
     // What an assistant suggests to change: its gold laid over the words,
@@ -2383,7 +2394,7 @@ class _Marks extends CustomPainter {
         RRect.fromRectAndRadius(r, const Radius.circular(3)),
         fill
           ..color = agentSoft
-          ..blendMode = BlendMode.multiply,
+          ..blendMode = over,
       );
       canvas.drawLine(
         r.bottomLeft,
@@ -2421,7 +2432,7 @@ class _Marks extends CustomPainter {
           ),
           from.shift(drag * zoom),
           Paint()
-            ..blendMode = BlendMode.multiply
+            ..blendMode = dark ? BlendMode.lighten : BlendMode.multiply
             ..filterQuality = FilterQuality.medium,
         );
       }
@@ -2567,8 +2578,8 @@ class _Marks extends CustomPainter {
       canvas.drawPath(
         Path()..addPolygon(q, true),
         fill
-          ..color = selectionColor
-          ..blendMode = BlendMode.multiply,
+          ..color = selected
+          ..blendMode = over,
       );
     }
     fill.blendMode = BlendMode.srcOver;
@@ -2654,7 +2665,7 @@ class _PageThumbState extends State<PageThumb> {
       width: widget.width,
       height: h * zoom,
       decoration: BoxDecoration(
-        color: context.sheet,
+        color: widget.images.dark ? nightSheet : context.sheet,
         border: Border.all(color: context.stroke),
       ),
       child: image == null

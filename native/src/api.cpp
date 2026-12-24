@@ -87,8 +87,10 @@
 // contents), mayCopy and mayPrint.
 //   version {}
 //
-// palimpsest_render takes {doc, page, scale, clip?} and returns RGBA pixels, four
-// bytes each, rows top to bottom; null on failure.
+// palimpsest_render takes {doc, page, scale, clip?, dark?} and returns RGBA
+// pixels, four bytes each, rows top to bottom; null on failure. dark
+// {paper [r, g, b], ink [r, g, b]} turns the page's white and black into those
+// two, other colours with their hue, and leaves photographs as they are.
 #include "engine.h"
 
 #include <cstdlib>

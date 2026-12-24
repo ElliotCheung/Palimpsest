@@ -130,8 +130,12 @@ uint8_t* renderPage(Doc& doc, const json& request, int* width, int* height) {
   const int page = pageOf(doc, request);
   const float scale = request.value("scale", 1.0f);
   if (!(scale > 0.01f && scale < 64.0f)) throw Error("bad-request", "scale is out of range.");
+  const bool dark = request.contains("dark") && request["dark"].is_object();
   fz_context* c = ctx();
   uint8_t* out = nullptr;
+  fz_display_list* list = nullptr;
+  const fz_matrix m = fz_scale(scale, scale);
+  fz_irect area = fz_empty_irect;
   guard([&] {
     fz_page* pg = nullptr;
     fz_pixmap* pix = nullptr;
@@ -139,6 +143,7 @@ uint8_t* renderPage(Doc& doc, const json& request, int* width, int* height) {
     fz_var(pg);
     fz_var(pix);
     fz_var(device);
+    fz_var(list);
     fz_try(c) {
       pg = fz_load_page(c, &doc.pdf->super, page);
       fz_rect box = fz_bound_page(c, pg);
@@ -147,15 +152,20 @@ uint8_t* renderPage(Doc& doc, const json& request, int* width, int* height) {
         box = fz_intersect_rect(box, fz_make_rect(clip[0].get<float>(), clip[1].get<float>(),
                                                   clip[2].get<float>(), clip[3].get<float>()));
       }
-      const fz_matrix m = fz_scale(scale, scale);
-      const fz_irect area = fz_round_rect(fz_transform_rect(box, m));
+      area = fz_round_rect(fz_transform_rect(box, m));
       const int64_t w = area.x1 - area.x0, h = area.y1 - area.y0;
       if (w <= 0 || h <= 0) fz_throw(c, FZ_ERROR_ARGUMENT, "nothing to draw");
       if (w * h > 80ll * 1000 * 1000) fz_throw(c, FZ_ERROR_ARGUMENT, "picture too large");
       pix = fz_new_pixmap_with_bbox(c, fz_device_rgb(c), area, nullptr, 1);
       fz_clear_pixmap_with_value(c, pix, 0xFF);
       device = fz_new_draw_device(c, fz_identity, pix);
-      fz_run_page(c, pg, device, m, nullptr);
+      if (dark) {
+        // Gone over again for its pictures.
+        list = fz_new_display_list_from_page(c, pg);
+        fz_run_display_list(c, list, device, m, fz_infinite_rect, nullptr);
+      } else {
+        fz_run_page(c, pg, device, m, nullptr);
+      }
       fz_close_device(c, device);
       out = static_cast<uint8_t*>(std::malloc(static_cast<size_t>(w * h * 4)));
       if (!out) fz_throw(c, FZ_ERROR_SYSTEM, "out of memory");
@@ -172,9 +182,24 @@ uint8_t* renderPage(Doc& doc, const json& request, int* width, int* height) {
     fz_catch(c) {
       std::free(out);
       out = nullptr;
+      fz_drop_display_list(c, list);
+      list = nullptr;
       fz_rethrow(c);
     }
   });
+  if (!dark) return out;
+  fz_pixmap* stay = nullptr;
+  try {
+    stay = picturesThatStay(doc, page, list, m, area);
+    darken(out, *width, *height, stay, request["dark"]);
+  } catch (...) {
+    fz_drop_pixmap(c, stay);
+    fz_drop_display_list(c, list);
+    std::free(out);
+    throw;
+  }
+  fz_drop_pixmap(c, stay);
+  fz_drop_display_list(c, list);
   return out;
 }
 

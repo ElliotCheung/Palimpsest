@@ -1097,6 +1097,17 @@ class AppShellState extends State<AppShell> {
           keywords: 'zoom',
           onRun: _view.fit,
         ),
+        if (context.dark)
+          PaletteItem(
+            group: 'Actions',
+            icon: widget.settings.darkPages ? AppIcons.sun : AppIcons.moon,
+            label: widget.settings.darkPages
+                ? 'Show pages in their own colours'
+                : 'Show pages on dark paper',
+            detail: shortcut('Ctrl Shift L'),
+            keywords: 'dark light white night colors theme',
+            onRun: _paper,
+          ),
       ],
       if (session != null)
         PaletteItem(
@@ -1193,6 +1204,9 @@ class AppShellState extends State<AppShell> {
     return items;
   }
 
+  /// Pages on dark paper or in their own colours, while the theme is dark.
+  void _paper() => widget.settings.darkPages = !widget.settings.darkPages;
+
   void _search() => showCommandPalette(
     context,
     items: _paletteItems(),
@@ -1210,6 +1224,9 @@ class AppShellState extends State<AppShell> {
     final bridge = widget.bridge;
     final opening = _opening;
     final open = session != null && !session.locked;
+    final dark = context.dark && widget.settings.darkPages;
+    _images?.dark = dark;
+    _thumbs?.dark = dark;
 
     final Widget page = opening != null
         ? _Opening(name: opening)
@@ -1228,6 +1245,7 @@ class AppShellState extends State<AppShell> {
               images: _images!,
               view: _view,
               actions: _actions,
+              onPaper: context.dark ? _paper : null,
             ),
           );
 
@@ -1269,6 +1287,8 @@ class AppShellState extends State<AppShell> {
           command(LogicalKeyboardKey.numpadSubtract): () =>
               _view.zoomTo(_view.shownZoom.value / 1.2),
           command(LogicalKeyboardKey.digit0): _view.fit,
+          if (context.dark)
+            command(LogicalKeyboardKey.keyL, shift: true): _paper,
           const SingleActivator(LogicalKeyboardKey.f2): () =>
               session.tool = session.tool == Tool.read ? Tool.edit : Tool.read,
           const SingleActivator(LogicalKeyboardKey.escape): () {

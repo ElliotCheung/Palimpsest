@@ -121,6 +121,9 @@ abstract final class AppIcons {
   /// arrows-out-cardinal
   static const move = IconData(0xe0a4, fontFamily: _font);
 
+  /// moon
+  static const moon = IconData(0xe330, fontFamily: _font);
+
   /// note
   static const note = IconData(0xe348, fontFamily: _font);
 
@@ -165,6 +168,9 @@ abstract final class AppIcons {
 
   /// text-strikethrough
   static const strike = IconData(0xe5c2, fontFamily: _font);
+
+  /// sun
+  static const sun = IconData(0xe472, fontFamily: _font);
 
   /// swap
   static const swap = IconData(0xe83c, fontFamily: _font);
