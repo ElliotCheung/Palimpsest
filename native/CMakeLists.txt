@@ -17,12 +17,16 @@ if(NOT PALIMPSEST_MUPDF_INCLUDE OR NOT PALIMPSEST_MUPDF_LIBRARY)
 endif()
 
 set(SOURCES
+  src/along.cpp
   src/api.cpp
   src/content.cpp
   src/document.cpp
   src/edit.cpp
+  src/flow.cpp
   src/fonts.cpp
   src/forms.cpp
+  src/lay.cpp
+  src/links.cpp
   src/para.cpp
   src/view.cpp)
 # The assistant connection and the file dialogs are each platform's own.

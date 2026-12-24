@@ -1,47 +1,11 @@
 // Changing what a page says and where things sit, without setting the page
 // again: only the show-text operators a change touches are rewritten.
-#include "engine.h"
+#include "para.h"
 
 #include <algorithm>
 #include <cstdio>
 
 namespace palimpsest {
-
-namespace {
-
-struct Piece {
-  LineAtom::Kind kind = LineAtom::G;
-  int run = -1;
-  int atom = -1;        // the run's atom this is, or -1
-  bool fresh = false;   // typed in by this change
-  bool between = false; // the space between two runs, set by position alone
-  float w = 0;          // page points
-  float extra = 0;      // more room after it, when the line is fitted
-  std::string fontRes;  // a stand-in font's resource name, for a fresh glyph
-  std::string bytes;    // a fresh glyph's character code
-  bool blank = false;   // a space glyph
-};
-
-std::string codeBytes(uint32_t code, int nbytes) {
-  std::string out;
-  for (int i = nbytes - 1; i >= 0; i--) out += static_cast<char>((code >> (8 * i)) & 0xFF);
-  return out;
-}
-
-float median(std::vector<float> values) {
-  if (values.empty()) return 0;
-  std::sort(values.begin(), values.end());
-  return values[values.size() / 2];
-}
-
-std::u32string tidy(const std::string& text) {
-  std::u32string out = utf32(text);
-  for (char32_t& ch : out)
-    if (ch == U'\n' || ch == U'\r' || ch == U'\t' || ch == 0xA0) ch = U' ';
-  return out;
-}
-
-}  // namespace
 
 int lineAt(const PageModel& model, fz_point origin) {
   int best = -1;
@@ -57,6 +21,21 @@ int lineAt(const PageModel& model, fz_point origin) {
   return bestDistance < 2.0f ? best : -1;
 }
 
+int runAt(const PageModel& model, fz_point origin) {
+  int best = -1;
+  float bestDistance = 2.0f;
+  for (size_t i = 0; i < model.runs.size(); i++) {
+    const Run& run = model.runs[i];
+    if (run.glyphs == 0 || run.line < 0) continue;
+    const float distance = len(fz_make_point(run.origin.x - origin.x, run.origin.y - origin.y));
+    if (distance < bestDistance) {
+      bestDistance = distance;
+      best = static_cast<int>(i);
+    }
+  }
+  return best;
+}
+
 namespace {
 
 int lineNear(const PageModel& model, fz_point origin) { return lineAt(model, origin); }
@@ -68,15 +47,9 @@ json applyLineEdit(Doc& doc, std::shared_ptr<PageModel> model, int lineIndex, co
   const std::u32string& now = line.text;
   const int page = m.page;
 
-  // What changed: the text between a common start and a common end.
-  size_t prefix = 0;
-  while (prefix < now.size() && prefix < want.size() && now[prefix] == want[prefix]) prefix++;
-  size_t suffix = 0;
-  while (suffix < now.size() - prefix && suffix < want.size() - prefix &&
-         now[now.size() - 1 - suffix] == want[want.size() - 1 - suffix])
-    suffix++;
-  size_t a = prefix, b = now.size() - suffix;
-  std::u32string typed = want.substr(prefix, want.size() - suffix - prefix);
+  const Edited edited = editedOf(now, want);
+  const size_t a = edited.from, b = edited.to;
+  std::u32string typed = edited.typed;
 
   // The same span in atoms. A glyph that stands for several characters (fi)
   // is replaced whole.
@@ -148,7 +121,8 @@ json applyLineEdit(Doc& doc, std::shared_ptr<PageModel> model, int lineIndex, co
   if (natural <= 0) natural = 0.28f * hostRun.em;
 
   json result = {{"changed", true}};
-  Mods mods;
+  Changes changes;
+  Mods& mods = changes[page];
   const fz_point keptOrigin = line.origin;
 
   operation(doc, "Edit text", [&] {
@@ -209,11 +183,17 @@ json applyLineEdit(Doc& doc, std::shared_ptr<PageModel> model, int lineIndex, co
       result["font"] = {{"name", donor->label}, {"same", donor->exact}};
     }
 
+    int over = -1;  // the first letter that goes
+    for (int i = first; i < last && over < 0; i++)
+      if (line.atoms[i].kind == LineAtom::G && line.atoms[i].text != U" ") over = i;
     std::vector<Piece> fresh;
     for (char32_t ch : typed) {
       Piece piece;
       piece.run = host;
       piece.fresh = true;
+      piece.text = std::u32string(1, ch);
+      piece.em = hostRun.em;
+      if (over >= 0) piece.overHome = lineIndex, piece.overNth = over;
       if (ch == U' ') {
         if (hasSpace && (spaceGlyphs || gaps.empty())) {
           font.claim(doc, spaceCode);
@@ -258,8 +238,12 @@ json applyLineEdit(Doc& doc, std::shared_ptr<PageModel> model, int lineIndex, co
       piece.run = atom.run;
       piece.atom = atom.atom;
       piece.between = atom.atom < 0;
+      piece.home = lineIndex;
+      piece.nth = i;
       piece.w = atom.w;
+      piece.text = atom.text;
       piece.blank = atom.kind == LineAtom::G && atom.text == U" ";
+      if (atom.run >= 0) piece.em = m.runs[atom.run].em;
       pieces.push_back(std::move(piece));
     };
     float before = 0, after = 0;
@@ -401,7 +385,21 @@ json applyLineEdit(Doc& doc, std::shared_ptr<PageModel> model, int lineIndex, co
       const float width = (run.line == lineIndex && changed[j]) ? newWidth[j] : oldWidth;
       carried = wanted + (width - oldWidth);
     }
-    rewritePage(doc, page, mods);
+    // What is drawn with its words goes with them, and so do its links.
+    if (line.para >= 0) {
+      const Reading reading{model, line.para};
+      Anew anew(reading);
+      for (int li : reading.get().lines) {
+        if (li == lineIndex)
+          anew.row(pieces, {page, line.origin}, line.dir, line.up);
+        else
+          anew.line(li);
+      }
+      Names names(doc);
+      setRules(doc, anew, changes, names);
+      carryLinks(doc, changes, &anew);
+    }
+    writeChanges(doc, changes);
   });
 
   auto fresh = modelOf(doc, page);
@@ -425,6 +423,16 @@ std::vector<int> ints(const json& request, const char* key) {
   if (request.contains(key) && request[key].is_array())
     for (const json& v : request[key])
       if (v.is_number_integer()) out.push_back(v.get<int>());
+  return out;
+}
+
+// Lines that go or move whole: all their runs do.
+std::vector<int> wholeLines(const PageModel& m, const std::set<int>& runs) {
+  std::vector<int> out;
+  for (size_t li = 0; li < m.lines.size(); li++) {
+    const std::vector<int>& own = m.lines[li].runs;
+    if (!own.empty() && std::all_of(own.begin(), own.end(), [&](int ri) { return runs.count(ri) > 0; })) out.push_back(static_cast<int>(li));
+  }
   return out;
 }
 
@@ -512,10 +520,15 @@ json removeItems(Doc& doc, const json& request) {
   auto model = modelOf(doc, page);
   std::set<int> runs, drawings;
   collect(*model, request, runs, drawings);
-  Mods mods;
+  Changes changes;
+  Mods& mods = changes[page];
   for (int ri : runs) mods.shows[model->runs[ri].op].remove = true;
   for (int d : drawings) mods.draws[model->drawings[d].op].remove = true;
-  operation(doc, "Delete", [&] { rewritePage(doc, page, mods); });
+  for (int li : wholeLines(*model, runs)) dropRules(*model, li, changes);
+  operation(doc, "Delete", [&] {
+    carryLinks(doc, changes);
+    writeChanges(doc, changes);
+  });
   return {{"changed", true}, {"revision", doc.pageRev(page)}, {"removed", runs.size() + drawings.size()}};
 }
 
@@ -530,37 +543,35 @@ json moveItems(Doc& doc, const json& request) {
   // The move is given on the page as it is seen; the stream works in the
   // page's own space.
   const fz_point delta = fz_transform_vector(fz_make_point(dx, dy), fz_invert_matrix(model->pageCtm));
-  Mods mods;
+  Changes changes;
+  Mods& mods = changes[page];
   for (int ri : runs) {
     const Run& run = model->runs[ri];
     if (run.font && run.font->vertical) throw Error("locked", "Vertical text cannot be moved yet.");
     ShowMod& mod = mods.shows[run.op];
     mod.move = true;
     mod.delta = delta;
+    if (run.mark.column > 0 && std::fabs(dx) > 0.01f) {
+      // Its column stays where it is; far to the side it is of another.
+      mod.marked = true;
+      mod.mark = run.mark;
+      mod.mark.in += dx;
+      if (std::fabs(dx) > 0.3f * run.mark.column) mod.mark.in = mod.mark.column = 0;
+    }
   }
   for (int d : drawings) {
     DrawMod& mod = mods.draws[model->drawings[d].op];
     mod.move = true;
     mod.delta = delta;
   }
-  // A rule drawn with a line that moves whole (an underline, the bar of a
-  // root or of a fraction) goes with it.
-  for (size_t li = 0; li < model->lines.size(); li++) {
-    const Line& line = model->lines[li];
-    bool whole = !line.runs.empty();
-    for (int ri : line.runs) whole = whole && runs.count(ri) > 0;
-    if (!whole || std::fabs(line.dir.y) > 0.02f || line.dir.x <= 0) continue;
-    for (const PathInfo& path : model->paths) {
-      const fz_rect& box = path.box;
-      if (box.y1 - box.y0 > std::max(1.2f, 0.12f * line.em) || box.x1 - box.x0 < 0.25f * line.em) continue;
-      const float height = line.origin.y - (box.y0 + box.y1) / 2;
-      const float from = box.x0 - line.origin.x, to = box.x1 - line.origin.x;
-      if (height < -0.35f * line.em || height > 1.3f * line.em) continue;
-      if (from < -0.15f * line.em || to > line.x1 + 0.15f * line.em) continue;
-      mods.paths[path.op] = delta;
-    }
-  }
-  operation(doc, "Move", [&] { rewritePage(doc, page, mods); });
+  // A rule drawn with a line that moves whole goes with it.
+  const std::vector<int> whole = wholeLines(*model, runs);
+  for (const PathInfo& path : model->paths)
+    if (std::binary_search(whole.begin(), whole.end(), path.line)) mods.paths[path.op].delta = delta;
+  operation(doc, "Move", [&] {
+    carryLinks(doc, changes);
+    writeChanges(doc, changes);
+  });
   return {{"changed", true}, {"revision", doc.pageRev(page)}, {"moved", runs.size() + drawings.size()}};
 }
 
@@ -606,23 +617,10 @@ std::string addPicture(Doc& doc, int page, const std::string& path, int* w, int*
     }
     fz_catch(c) fz_rethrow(c);
   });
+  doc.running.added = true;
   return name;
 }
 
-std::string numbers(std::initializer_list<float> values) {
-  std::string out;
-  char buffer[40];
-  for (float v : values) {
-    std::snprintf(buffer, sizeof buffer, "%.4f", static_cast<double>(v));
-    std::string text = buffer;
-    while (text.size() > 1 && text.back() == '0') text.pop_back();
-    if (!text.empty() && text.back() == '.') text.pop_back();
-    if (text == "-0") text = "0";
-    out += text;
-    out += ' ';
-  }
-  return out;
-}
 
 float number(const json& request, const char* key, float otherwise) {
   return request.contains(key) && request[key].is_number() ? request[key].get<float>() : otherwise;
@@ -734,11 +732,14 @@ json placeDrawing(Doc& doc, const json& request) {
   fz_matrix seen = fz_translate(-old.x0, -old.y0);
   seen = fz_concat(seen, fz_scale((r - l) / (old.x1 - old.x0), (b - t) / (old.y1 - old.y0)));
   seen = fz_concat(seen, fz_translate(l, t));
-  Mods mods;
-  DrawMod& mod = mods.draws[drawing.op];
+  Changes changes;
+  DrawMod& mod = changes[page].draws[drawing.op];
   mod.placed = true;
   mod.place = fz_concat(fz_concat(model->pageCtm, seen), fz_invert_matrix(model->pageCtm));
-  operation(doc, "Resize", [&] { rewritePage(doc, page, mods); });
+  operation(doc, "Resize", [&] {
+    carryLinks(doc, changes);
+    writeChanges(doc, changes);
+  });
   return {{"changed", true}, {"revision", doc.pageRev(page)}};
 }
 

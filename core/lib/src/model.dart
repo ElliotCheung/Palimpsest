@@ -235,11 +235,31 @@ class PageLine {
   );
 }
 
+/// One place a paragraph stands in: a column of a page.
+class ParaPart {
+  final int page;
+
+  /// Its first line, counted in [PagePara.lines].
+  final int from;
+
+  /// The block its text is set to: as wide as its lines may get, and as high
+  /// as they are.
+  final Box box;
+  const ParaPart(this.page, this.from, this.box);
+  factory ParaPart.fromJson(Json j) =>
+      ParaPart(j['page'] as int, j['from'] as int, Box.fromJson(j['box']));
+}
+
 /// Lines that read on from one to the next. Text typed into one of them can
 /// move its words to the lines after it.
 class PagePara {
-  /// The lines, top to bottom ([PageModel.lines]).
+  /// The lines in the order they are read, each by its number on its own
+  /// page ([PageModel.lines]).
   final List<int> lines;
+
+  /// The page of each of [lines]. Empty in a [PageModel], which has only
+  /// what stands on its own page.
+  final List<int> pages;
 
   /// The paragraph as it reads: where a line ends there is a space, or
   /// nothing when a word goes on.
@@ -256,22 +276,90 @@ class PagePara {
   /// of the next one: how many of [lines] stand in the column it starts in.
   /// 0 for a paragraph that stands in one place.
   final int split;
+
+  /// The places it stands in, one after the other, when it was asked for by
+  /// itself (`paragraph`) and can be given another shape.
+  final List<ParaPart> parts;
+
+  /// Why it can be given no other shape, nor split or joined; null when it
+  /// can, or when that was not asked.
+  final String? fixed;
   const PagePara({
     required this.lines,
     required this.text,
     required this.at,
     required this.len,
     required this.wraps,
+    this.pages = const [],
     this.split = 0,
+    this.parts = const [],
+    this.fixed,
   });
+
+  /// No paragraph at all: what is left of one when all its text went.
+  static const none = PagePara(
+    lines: [],
+    text: '',
+    at: [],
+    len: [],
+    wraps: false,
+  );
+
   factory PagePara.fromJson(Json j) => PagePara(
     lines: (j['lines'] as List).cast<int>(),
+    pages: (j['pages'] as List? ?? const []).cast<int>(),
     text: j['text'] as String? ?? '',
     at: (j['at'] as List).cast<int>(),
     len: (j['len'] as List).cast<int>(),
     wraps: j['wraps'] != false,
     split: j['split'] as int? ?? 0,
+    parts: [
+      for (final p in j['boxes'] as List? ?? const [])
+        ParaPart.fromJson(p as Json),
+    ],
+    fixed: j['fixed'] as String?,
   );
+
+  /// The numbers its lines have on [page], each with its place in [lines].
+  Iterable<(int slot, int line)> on(int page) sync* {
+    for (var slot = 0; slot < lines.length; slot++) {
+      if (pages.isEmpty || pages[slot] == page) yield (slot, lines[slot]);
+    }
+  }
+
+  /// Which of [parts] its line number [slot] stands in; -1 when they are not
+  /// known.
+  int partAt(int slot) => parts.lastIndexWhere((p) => p.from <= slot);
+
+  /// The lines that stand in part number [part]: from the first of them up
+  /// to, but not with, the second, counted in [lines].
+  (int from, int to) linesOf(int part) => (
+    parts[part].from,
+    part + 1 < parts.length ? parts[part + 1].from : lines.length,
+  );
+
+  /// This paragraph with the [parts] of [read]: the same lines, asked for by
+  /// themselves. As it is when those are other lines.
+  PagePara inBlocksOf(PagePara read) {
+    var same =
+        lines.length == read.lines.length && pages.length == read.pages.length;
+    for (var k = 0; same && k < pages.length; k++) {
+      same = lines[k] == read.lines[k] && pages[k] == read.pages[k];
+    }
+    return !same
+        ? this
+        : PagePara(
+            lines: lines,
+            pages: pages,
+            text: text,
+            at: at,
+            len: len,
+            wraps: wraps,
+            split: split,
+            parts: read.parts,
+            fixed: read.fixed,
+          );
+  }
 
   /// The lines that stand together with [line]: all of them, or those of
   /// its column when the paragraph is in two.
@@ -447,6 +535,66 @@ class EditResult {
     return parts.isEmpty ? null : parts.join(' ');
   }
 }
+
+/// What came of giving a paragraph another shape (`shape`), of making two of
+/// it (`split`), or of making it one with the paragraph next to it (`join`).
+class ParaChange {
+  /// False when it was that way already.
+  final bool changed;
+
+  /// The paragraph as it stands now; the second one, where one was split.
+  final PagePara para;
+
+  /// The first one, where one was split.
+  final PagePara? first;
+
+  /// The place in [para]'s text where the second starts.
+  final int at;
+
+  /// What the person should know about how it came out, in a sentence.
+  final String? note;
+
+  /// Whether it stands on something else of the page now.
+  final bool touches;
+  final int revision;
+
+  /// The pages it reached ([touchedPages]).
+  final List<int>? touched;
+
+  const ParaChange({
+    required this.changed,
+    required this.para,
+    required this.revision,
+    this.first,
+    this.at = 0,
+    this.note,
+    this.touches = false,
+    this.touched,
+  });
+
+  factory ParaChange.fromJson(Json j) => ParaChange(
+    changed: j['changed'] == true,
+    para: PagePara.fromJson(j['para'] as Json),
+    first: switch (j['first']) {
+      final Json first => PagePara.fromJson(first),
+      _ => null,
+    },
+    at: j['at'] as int? ?? 0,
+    note: j['note'] as String?,
+    touches: j['touches'] == true,
+    revision: j['revision'] as int? ?? 0,
+    touched: touchedPages(j),
+  );
+}
+
+/// The pages that a change reached, as the engine's answer to it says: those
+/// to read and to draw again. Null when any page may have changed.
+List<int>? touchedPages(Json answer) =>
+    (answer['touched'] as List?)?.cast<int>();
+
+/// Whether links, of any page, or entries of the contents lead elsewhere
+/// since a change: they go with the words they lead to.
+bool leadsMoved(Json answer) => answer['leads'] == true;
 
 /// The steps taken on a document and where it stands among them.
 class History {

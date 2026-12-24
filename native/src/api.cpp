@@ -24,10 +24,23 @@
 //   remove {doc, page, lines?, blocks?, drawings?, revision?}
 //   move {doc, page, lines?, blocks?, drawings?, dx, dy, revision?}
 //   replaceImage {doc, page, drawing, path, revision?}
-//   type {doc, page, line, text, revision?}       the line's paragraph now reads text
-//   style {doc, page, line, from?, to?, font?, size?, bold?, italic?, revision?}
+//   paragraph {doc, page, line}   -> the paragraph a line is of, over all the
+//        pages it stands on: para {lines, pages, text, at, len, wraps, and
+//        boxes (of each of its parts) or fixed (why it takes no other shape)}
+//   type {doc, page, line, text, within?: page, revision?}
+//        the line's paragraph now reads text
+//   style {doc, page, line, from?, to?, font?, size?, bold?, italic?,
+//          within?: page, revision?}
 //        a stretch of the line's paragraph (all of it without from and to)
 //        in a font of this computer, at a size, bold or italic
+//        With within, these two are about the part on that page alone.
+//   shape {doc, page, line, left?, right?, bottom?, revision?}
+//        the paragraph's block on that page reaches from left to right and
+//        down to bottom; its text is set anew to fit
+//   split {doc, page, line, at, revision?}    from character `at` on, the
+//        line's paragraph is one of its own
+//   join {doc, page, line, with: next | previous, revision?}    two
+//        paragraphs become one
 //   insertText {doc, page, x, y, text, font?, bold?, italic?, size?, color?, width?}
 //   insertImage {doc, page, path, x?, y?, width?, height?, as?: signature}
 //   place {doc, page, drawing, box: [left, top, right, bottom]}   move and size
@@ -36,6 +49,11 @@
 //        which of the two and its size in pixels
 //   fontList {}                   the font families of this computer
 //   undo {doc}   redo {doc}   history {doc}
+//   What changes a document answers with touched: [pages], the pages to read
+//   and draw again; when it is missing, any page may have changed. With
+//   leads: true, some links of any page, or entries of the contents, lead
+//   elsewhere since: links go with their words, and what they lead to with
+//   the line that stands there.
 //   save {doc, path?, protect?: keep|none|password, userPassword?, ownerPassword?}
 //        copy?: true writes a copy and leaves the document on its own file
 //   fonts {doc, page}             config {fontFolders: [...]}
@@ -52,6 +70,7 @@
 
 #include <cstdlib>
 #include <cstring>
+#include <map>
 #include <mutex>
 
 #ifdef _WIN32
@@ -92,11 +111,19 @@ json dispatch(const json& request) {
     return json::object();
   }
   Doc& doc = docOf(request);
+  doc.reached.clear();
+  doc.reachedAll = doc.led = false;
+  auto changed = [&doc](json answer) {
+    if (!doc.reachedAll) answer["touched"] = doc.reached;
+    if (doc.led) answer["leads"] = true;
+    return answer;
+  };
   if (op == "unlock") return unlockDocument(doc, request);
   if (op == "info") return documentInfo(doc);
   if (doc.locked) throw Error("locked", "This file needs its password first.");
   if (op == "model") return describeModel(doc, *modelOf(doc, pageOf(doc, request)), request.value("detail", false),
                          request.value("carets", false));
+  if (op == "paragraph") return paragraphAt(doc, request);
   if (op == "text") return pageText(doc, request);
   if (op == "picture") return pagePicture(doc, request);
   if (op == "exportImage") {
@@ -114,26 +141,23 @@ json dispatch(const json& request) {
     requirePermission(doc, PDF_PERM_FORM | PDF_PERM_ANNOTATE | PDF_PERM_MODIFY,
                       "This file's owner does not allow its form to be filled in. With the owner "
                       "password it can be.");
-    return setField(doc, request);
+    return changed(setField(doc, request));
   }
-  if (op == "editLine" || op == "type" || op == "style" || op == "replace" || op == "remove" || op == "move" ||
-      op == "replaceImage" || op == "insertText" || op == "insertImage" || op == "place") {
+  using Change = json (*)(Doc&, const json&);
+  static const std::map<std::string, Change> changes = {
+      {"editLine", editLine},         {"type", typeText},         {"style", styleText},
+      {"shape", shapeParagraph},      {"split", splitParagraph},  {"join", joinParagraphs},
+      {"replace", replaceText},       {"remove", removeItems},    {"move", moveItems},
+      {"replaceImage", replaceImage}, {"insertText", insertText}, {"insertImage", insertImage},
+      {"place", placeDrawing}};
+  if (const auto change = changes.find(op); change != changes.end()) {
     requirePermission(doc, PDF_PERM_MODIFY,
                       "This file's owner does not allow changes. With the owner password they can "
                       "be made.");
-    if (op == "editLine") return editLine(doc, request);
-    if (op == "type") return typeText(doc, request);
-    if (op == "style") return styleText(doc, request);
-    if (op == "replace") return replaceText(doc, request);
-    if (op == "remove") return removeItems(doc, request);
-    if (op == "move") return moveItems(doc, request);
-    if (op == "insertText") return insertText(doc, request);
-    if (op == "insertImage") return insertImage(doc, request);
-    if (op == "place") return placeDrawing(doc, request);
-    return replaceImage(doc, request);
+    return changed(change->second(doc, request));
   }
-  if (op == "undo") return undoRedo(doc, false);
-  if (op == "redo") return undoRedo(doc, true);
+  if (op == "undo") return changed(undoRedo(doc, false));
+  if (op == "redo") return changed(undoRedo(doc, true));
   if (op == "history") return historyOf(doc);
   if (op == "save") {
     // Taking the protection off, or setting another, is the owner's to do.

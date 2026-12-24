@@ -1,6 +1,7 @@
 // Fonts: which characters a document's own (usually subset) font can still
 // set, and which font file on this computer stands in when it cannot.
 #include "engine.h"
+#include "para.h"
 
 #include <algorithm>
 #include <cctype>
@@ -562,6 +563,7 @@ Donor* adopt(Doc& doc, pdf_page* page, const std::string& key, fz_font* font, co
     });
     donor.resName = "GaF" + std::to_string(++doc.donorSeq);
     doc.fontsAdded = true;
+    doc.running.added = true;
     found = doc.donors.emplace(key, std::move(donor)).first;
   }
   Donor& donor = found->second;
@@ -702,6 +704,10 @@ std::vector<const FontFile*> facesOf(FontIndex& index, const std::string& family
 }
 
 }  // namespace
+
+bool looksBold(const FontInfo& font) {
+  return boldName(normal(font.baseName)) || (font.desc && (font.desc->flags & (1 << 18)) != 0);
+}
 
 bool faceOf(const FontInfo& font, std::string* family, bool* bold, bool* italic) {
   FontIndex& index = fontIndex();

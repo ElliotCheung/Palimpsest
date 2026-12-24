@@ -129,9 +129,9 @@ json setField(Doc& doc, const json& request) {
     });
     if (!found) throw Error("no-item", "There is no such field on the page.");
     if (locked) throw Error("locked", "This field cannot be filled in.");
+    // A field's script can change other fields, on other pages too.
+    doc.touchedAll();
   });
-  // A field's script can change other fields, on other pages too.
-  doc.touchedAll();
   return {{"changed", true}, {"accepted", accepted}, {"revision", doc.revision}};
 }
 

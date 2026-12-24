@@ -65,6 +65,13 @@ Doc::~Doc() {
 }
 
 void Doc::touched(int page) {
+  if (depth > 0 && !running.pages.count(page)) {
+    running.pages[page] = pageRev(page);
+    const auto have = models.find(page);
+    if (have != models.end() && have->second->revision == pageRev(page)) running.read[page] = have->second;
+  }
+  reached.insert(page);
+  forgetLeads(*this, page);
   revision++;
   pageRevision[page] = revision;
   auto found = stext.find(page);
@@ -75,6 +82,9 @@ void Doc::touched(int page) {
 }
 
 void Doc::touchedAll() {
+  reachedAll = true;
+  forgetLeads(*this, -1);
+  running.known = false;
   revision++;
   pageRevision.clear();
   pageRevision[-1] = revision;
@@ -285,12 +295,20 @@ static void forgetDonors(Doc& doc) {
 }
 
 void beginOperation(Doc& doc, const char* title) {
+  if (doc.depth > 0) {
+    doc.depth++;
+    return;
+  }
   fz_context* c = ctx();
   int steps = 0, position = 0;
   guard([&] {
     position = pdf_undoredo_state(c, doc.pdf, &steps);
     pdf_begin_operation(c, doc.pdf, title);
   });
+  doc.depth = 1;
+  doc.position = position;
+  doc.running = {};
+  doc.running.known = true;
   // A new step after undoing past the saved one: that state is gone.
   if (position < doc.savedStep) doc.savedStep = -1;
 }
@@ -308,24 +326,53 @@ static void forgetWidths(Doc& doc) {
 }
 
 void endOperation(Doc& doc, bool keep) {
+  if (--doc.depth > 0) return;
   fz_context* c = ctx();
+  Doc::Step step = std::move(doc.running);
+  doc.running = {};
   if (keep) {
-    guard([&] { pdf_end_operation(c, doc.pdf); });
+    int steps = 0, position = 0;
+    guard([&] {
+      pdf_end_operation(c, doc.pdf);
+      position = pdf_undoredo_state(c, doc.pdf, &steps);
+    });
+    step.added = step.added || doc.widthsAdded;
+    if (step.added) step.read.clear();
     forgetWidths(doc);
+    if (position > doc.position) {
+      doc.steps.resize(static_cast<size_t>(position) - 1);
+      doc.steps.push_back(std::move(step));
+      // Pages take room: what was read of them is kept for a few steps back.
+      if (doc.steps.size() > 4) doc.steps[doc.steps.size() - 5].read.clear();
+    }
   } else {
+    bool clean = true;
+    fz_var(clean);
     doc.widthsAdded = true;
     forgetWidths(doc);
     fz_try(c) pdf_abandon_operation(c, doc.pdf);
-    fz_catch(c) fz_ignore_error(c);
+    fz_catch(c) {
+      fz_ignore_error(c);
+      clean = false;
+    }
     forgetDonors(doc);
-    doc.touchedAll();
+    // The pages are as they were, and what was read of them holds.
+    for (const auto& page : step.pages) {
+      doc.pageRevision[page.first] = page.second;
+      doc.reached.erase(page.first);
+      forgetLeads(doc, page.first);
+    }
+    if (step.leads) doc.led = false;
+    if (!clean) doc.touchedAll();
   }
 }
 
 json undoRedo(Doc& doc, bool redo) {
   fz_context* c = ctx();
   bool done = false;
+  int count = 0, position = 0;
   guard([&] {
+    position = pdf_undoredo_state(c, doc.pdf, &count);
     if (redo ? pdf_can_redo(c, doc.pdf) : pdf_can_undo(c, doc.pdf)) {
       if (redo)
         pdf_redo(c, doc.pdf);
@@ -335,10 +382,31 @@ json undoRedo(Doc& doc, bool redo) {
     }
   });
   if (done) {
-    forgetDonors(doc);
-    doc.widthsAdded = true;  // the lists of widths may have gone back or forth with it
-    forgetWidths(doc);
-    doc.touchedAll();
+    const size_t at = static_cast<size_t>(redo ? position : position - 1);
+    Doc::Step* step = at < doc.steps.size() && doc.steps[at].known ? &doc.steps[at] : nullptr;
+    if (!step || step->added) {
+      forgetDonors(doc);
+      doc.widthsAdded = true;  // the lists of widths may have gone back or forth with it
+      forgetWidths(doc);
+    }
+    if (!step) {
+      doc.touchedAll();
+    } else {
+      doc.led = doc.led || step->leads;
+      // Each of its pages is as it was read on the other side of the step.
+      std::map<int, std::shared_ptr<PageModel>> read;
+      for (const auto& entry : step->pages) {
+        const int page = entry.first;
+        const auto now = doc.models.find(page);
+        if (!step->added && now != doc.models.end() && now->second->revision == doc.pageRev(page)) read[page] = now->second;
+        doc.touched(page);
+        const auto then = step->read.find(page);
+        if (then == step->read.end()) continue;
+        then->second->revision = doc.pageRev(page);
+        doc.models[page] = then->second;
+      }
+      step->read = std::move(read);
+    }
   }
   json info = historyOf(doc);
   info["done"] = done;

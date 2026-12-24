@@ -8,15 +8,7 @@ import 'package:palimpsest_core/palimpsest_core.dart';
 import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
 
-String data(String name) {
-  var dir = Directory.current.path;
-  for (var i = 0; i < 4; i++) {
-    final file = p.join(dir, 'testdata', name);
-    if (File(file).existsSync()) return file;
-    dir = p.dirname(dir);
-  }
-  throw StateError('testdata/$name not found');
-}
+import 'support.dart';
 
 void main() {
   late PalimpsestNative native;
@@ -772,7 +764,8 @@ void main() {
       );
     });
 
-    test('two columns are read apart, and a change stays in its own', () {
+    test('two columns are read apart, and what does not fit goes on in the '
+        'next', () {
       final info = open('two-columns.pdf');
       final m = read(info.doc);
       final (width, _) = info.sizes[0];
@@ -789,10 +782,10 @@ void main() {
       final para = m.paras.firstWhere(
         (p) => p.wraps && p.lines.length >= 4 && left(m.lines[p.lines.first]),
       );
-      final right = [
-        for (final l in m.lines)
-          if (!left(l)) (l.text, l.quad.bounds.left, l.quad.bounds.top),
-      ];
+      // The last lines of the left column, whose paragraph goes on in the
+      // right one: as low as its text goes.
+      final over = m.paras.firstWhere((p) => p.split > 0);
+      final foot = m.lines[over.lines[over.split - 1]].quad.bounds.top;
       final cut = para.text.indexOf(' ', para.text.length ~/ 2);
       final want =
           '${para.text.substring(0, cut)} and so the walls are read twice${para.text.substring(cut)}';
@@ -804,11 +797,38 @@ void main() {
         ),
         isTrue,
       );
-      // The other column stands as it stood.
-      expect([
-        for (final l in after.lines)
-          if (!left(l)) (l.text, l.quad.bounds.left, l.quad.bounds.top),
-      ], right);
+      // The left column is no longer than it was: the line it has too many
+      // stands at the head of the right one, with the rest of its paragraph.
+      final now = after.paras.firstWhere((p) => p.split > 0);
+      expect(now.text, over.text);
+      expect(now.split, over.split - 1);
+      expect(
+        after.lines[now.lines[now.split - 1]].quad.bounds.top,
+        closeTo(foot, 0.1),
+      );
+      final head = after.lines[now.lines[now.split]];
+      expect(left(head), isFalse);
+      expect(
+        head.quad.bounds.top,
+        closeTo(m.lines[over.lines[over.split]].quad.bounds.top, 0.1),
+      );
+      expect(
+        head.text,
+        m.lines[over.lines[over.split - 1]].text,
+        reason: 'the very line that had no room',
+      );
+      // Every other paragraph reads as it did.
+      List<String> texts(PageModel pm, PagePara but) => [
+        for (final p in pm.paras)
+          if (p != but) p.text,
+      ]..sort();
+      expect(
+        texts(
+          after,
+          after.paras.firstWhere((p) => p.text.contains('are read twice')),
+        ),
+        texts(m, para),
+      );
     });
 
     test('a squeezed line reads with its spaces and ends at the margin', () {

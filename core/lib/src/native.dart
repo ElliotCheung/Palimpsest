@@ -24,8 +24,9 @@ typedef _FreePixelsDart = void Function(Pointer<Uint8>);
 ///
 /// Codes: `not-pdf`, `locked`, `wrong-password`, `stale` (the page changed
 /// since it was read), `not-found`, `ambiguous`, `no-glyph`, `no-item`,
-/// `no-page`, `no-document`, `write`, `bad-request`, `pdf` (MuPDF's own
-/// complaint) and `failed`.
+/// `no-room` (the text finds no place on its pages), `no-page`,
+/// `no-document`, `write`, `bad-request`, `pdf` (MuPDF's own complaint) and
+/// `failed`.
 class EngineError implements Exception {
   final String code, message;
   const EngineError(this.code, this.message);

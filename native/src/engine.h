@@ -118,6 +118,40 @@ struct Donor {
 
 // ---------------------------------------------------------------- model ---
 
+// What text is painted with, as the page's stream said it: kept, so that a
+// word that moves to another line takes its colour along.
+struct Paint {
+  char kind = 'g';       // g grey, r RGB, k CMYK, s a colour space of its own, p a pattern or a shading
+  std::string space;     // s and p: the name of the colour space
+  std::string pattern;   // p: the name of the pattern
+  std::vector<float> v;  // the numbers; none right after a space was named
+  bool operator==(const Paint& o) const {
+    return kind == o.kind && space == o.space && pattern == o.pattern && v == o.v;
+  }
+};
+
+// A paragraph as the person made it: how wide it is, how far apart its lines
+// stand, where it starts and ends. A PDF holds no paragraphs, and the next
+// reading would go by the look of the lines alone; so this is written into
+// the page's stream around each piece of the paragraph's text
+// (/Palimpsest <<...>> BDC ... EMC), where any other reader passes over it.
+struct Mark {
+  int id = 0;           // one number for all its lines; 0: none
+  int part = 0;         // which of the columns or pages it runs over, from 0 on
+  float width = 0;      // from the left edge of its lines to the right one, points on the page
+  float indent = 0;     // how far in its first line starts (below 0: out)
+  float leading = 0;    // baseline to baseline
+  bool justified = false;
+  // How its line reads on in the next one: 1 the hyphen it ends with is the
+  // break's alone, 2 there is no space between the two; 0 it is not said.
+  int ends = 0;
+  // The column of the page it was made in: how far to the right of that
+  // one's left edge its own stands, and how wide the column is (0: it is not
+  // said). The page's text stays as wide as it was, whatever shape its
+  // paragraphs take.
+  float in = 0, column = 0;
+};
+
 struct Atom {
   enum Kind : uint8_t { Glyph, Kern } kind = Glyph;
   uint32_t code = 0;
@@ -154,6 +188,9 @@ struct Run {
   fz_quad quad{};
   int line = -1;
   const char* locked = nullptr;  // why its text cannot be edited, if so
+  std::shared_ptr<const Paint> fill;
+  Mark mark;                     // the paragraph of the person's it is written as part of
+  int sheet = 0;                 // which page, in a model of several
 };
 
 // An image, form XObject or inline image drawn by the page.
@@ -164,12 +201,35 @@ struct Drawing {
   fz_matrix ctm = fz_identity;
   fz_quad quad{};
   int width = 0, height = 0;
+  int sheet = 0;
+};
+
+// How a thin rule is drawn: all it takes to draw it again, as long as its
+// words are now, on this page or on another.
+struct Shape {
+  struct Step {
+    char kind;  // m l c v y h, as the operators are called, and r for a box
+    float v[6];
+  };
+  std::vector<Step> steps;
+  char paint = 'f';             // S s f F B b, with 1 2 3 for f* B* b*
+  fz_matrix ctm = fz_identity;  // its numbers to PDF user space at the page's top level
+  std::shared_ptr<const Paint> fill, stroke;
+  float width = 1, miter = 10, phase = 0;
+  int cap = 0, join = 0;
+  std::vector<float> dash;
+  bool loose = true;            // nothing else is in force that a copy would lack, such as transparency
 };
 
 // A line, box or other shape drawn by the page itself.
 struct PathInfo {
   int op = -1;
   fz_rect box{};  // on the page
+  int sheet = 0;
+  std::shared_ptr<const Shape> shape;  // of a thin one that is only drawn, and clips nothing
+  // The line of text it is drawn with, where it is an underline, a line
+  // through words, the bar of a root or of a fraction (along.cpp).
+  int line = -1;
 };
 
 struct LineAtom {
@@ -194,6 +254,8 @@ struct Line {
   const char* locked = nullptr;
   bool flushRight = false;  // reaches the right edge of its block, and is not its last line
   int para = -1;
+  Mark mark;                // the person's paragraph most of it is written as part of
+  int sheet = 0;            // which page, in a model of several
 };
 
 // Lines that read on from one to the next: text typed into one of them can
@@ -211,11 +273,27 @@ struct Para {
   float leading = 0;          // baseline to baseline
   bool justified = false;
   bool wraps = true;          // false: each change stays in its line
-  // A paragraph that goes on in the next column: its first `split` lines
-  // stand in the one it starts in, whose right edge is `right0`; `right`,
-  // `left` and the room under it are those of the column it ends in.
-  int split = 0;
-  float right0 = 0;
+  // The columns it stands in, in reading order: one, or more when it is cut
+  // by the foot of a column or of a page and goes on at the head of the
+  // next. Which of its lines starts each, and that column's edges; `left`,
+  // `right` and the room under the paragraph are those of the last.
+  struct Part {
+    int from = 0;
+    float left = 0, right = 0;
+  };
+  std::vector<Part> parts;
+  int partOf(int slot) const {
+    size_t p = 0;
+    while (p + 1 < parts.size() && parts[p + 1].from <= slot) p++;
+    return static_cast<int>(p);
+  }
+  int lastPart() const { return parts.empty() ? 0 : parts.back().from; }  // its first line there
+  Mark mark;                  // as the person made it, when they did
+  // What the lines around it say, to tell whether it goes on in the next
+  // column or overleaf: the edges of its column where it ends, whether that
+  // column is set to its right edge, whether no line of its size is by it.
+  float edge = 0, inner = 0;
+  bool flushColumn = false, lone = false;
 };
 
 struct Block {
@@ -223,17 +301,33 @@ struct Block {
   fz_rect box{};
 };
 
+// A page in a model. A paragraph that runs over several pages is read and set
+// in a model of all of them, laid side by side as columns are (flow.cpp).
+struct Sheet {
+  int page = 0;
+  float dx = 0;          // what was added to the page's own x
+  fz_rect bounds{};      // where the page lies in the model
+  int firstLine = 0;     // the first of its lines
+  fz_matrix ctm = fz_identity;  // from the page's user space to the model
+};
+
 struct PageModel {
   int page = 0;
   int revision = 0;
   fz_matrix pageCtm = fz_identity;
   fz_rect bounds{};
+  std::vector<Sheet> sheets;
   std::vector<Run> runs;
   std::vector<Drawing> drawings;
   std::vector<PathInfo> paths;
   std::vector<Line> lines;
   std::vector<Block> blocks;
   std::vector<Para> paras;
+  std::set<std::u32string> words;  // its words, to tell a word's own hyphen from a line break's
+  bool setsIn = false;             // a new paragraph starts further in than its other lines
+  mutable std::shared_ptr<const struct Sketch> sketch;  // its running text, when flow.cpp asked (kept there)
+  int pageOfLine(int line) const { return sheets[static_cast<size_t>(lines[static_cast<size_t>(line)].sheet)].page; }
+  int pageOfRun(int run) const { return sheets[static_cast<size_t>(runs[static_cast<size_t>(run)].sheet)].page; }
 };
 
 // ---------------------------------------------------------------- edits ---
@@ -243,6 +337,12 @@ struct Segment {
   float size = 0;                      // text-space font size; 0: the run's own
   bool lifted = false;                 // set at `rise` and not at the run's own
   float rise = 0;
+  std::shared_ptr<const Paint> fill;   // null: the run's own colour
+  // Text set again elsewhere just as it stood brings its spacing, its
+  // stretch and the way it is drawn along; other text takes the run's.
+  bool own = false;
+  float charSpace = 0, wordSpace = 0, scale = 1;
+  int render = 0;
   struct Item {
     bool kern = false;
     float number = 0;   // TJ number
@@ -263,8 +363,19 @@ struct ShowMod {
   struct Tail {
     fz_matrix tm = fz_identity;
     std::vector<Segment> segments;
+    bool first = false;   // written before the run's own text, for a line that is read before it
+    bool marked = false;  // part of the paragraph `mark` names, and not of the run's
+    Mark mark;
   };
   std::vector<Tail> tails;
+  bool marked = false;    // its text belongs to the paragraph `mark` names from now on
+  Mark mark;
+  // Whether it is drawn at a place given outright, and not where the pen is.
+  bool placed() const {
+    for (const Tail& tail : tails)
+      if (tail.first) return true;
+    return move;
+  }
 };
 
 struct DrawMod {
@@ -278,15 +389,25 @@ struct DrawMod {
   fz_matrix place = fz_identity;
 };
 
+struct PathMod {
+  bool remove = false;
+  fz_point delta{0, 0};  // drawn elsewhere, in PDF user space at the page's top level
+  bool fitted = false;   // its numbers are changed instead, by `place` in that space: its thickness stays
+  fz_matrix place = fz_identity;
+};
+
 struct Mods {
   std::map<int, ShowMod> shows;
   std::map<int, DrawMod> draws;
-  std::map<int, fz_point> paths;  // shapes moved, in PDF user space at the page's top level
+  std::map<int, PathMod> paths;
   // Content to draw after everything the page has, written in PDF user
-  // space at the page's top level (a new text block, a new picture).
+  // space at the page's top level (a new text block, a new picture, a rule).
   std::string append;
   bool empty() const { return shows.empty() && draws.empty() && paths.empty() && append.empty(); }
 };
+
+// What a change does to each page it reaches, by the page's number.
+using Changes = std::map<int, Mods>;
 
 // ---------------------------------------------------------------- doc -----
 
@@ -304,11 +425,30 @@ struct Doc {
   std::map<int, std::shared_ptr<PageModel>> models;
   std::map<int, fz_stext_page*> stext;
   std::map<pdf_font_desc*, std::weak_ptr<FontInfo>> fonts;
+  // What each step of the undo history did, in the same order: undoing one
+  // changes only the pages it reached, and they are then as they were read
+  // before it.
+  struct Step {
+    bool known = false;           // false: it may have changed any page
+    bool added = false;           // it put a font, a width or a picture in the file
+    bool leads = false;           // some links, names or entries of the contents lead elsewhere since
+    std::map<int, int> pages;     // the pages it changed, and their revisions before it
+    std::map<int, std::shared_ptr<PageModel>> read;  // what was read of them on the other side of it
+  };
+  std::vector<Step> steps;
+  Step running;                // the change under way
+  int position = 0;            // how many steps there were when it began
+  int depth = 0;               // a change made of changes is one step
+  std::set<int> reached;       // the pages the last call changed
+  bool reachedAll = false;     // it may have changed any page
+  bool led = false;            // it changed where some links or the contents lead
   std::map<std::string, Donor> donors;  // font file path#index -> its copy here
   int donorSeq = 0;
   bool fontsAdded = false;     // a stand-in font was put in the file this session
   bool widthsAdded = false;    // a font's list of widths grew: what MuPDF keeps of it is stale
   std::vector<std::string> fontFolders;
+  std::shared_ptr<struct Leads> leads;  // what leads where, when links.cpp asked (kept there)
+  std::map<int, std::shared_ptr<struct Made>> made;  // how pages were laid out before any change (flow.cpp)
 
   ~Doc();
   void touched(int page);   // a page changed
@@ -322,9 +462,14 @@ int pageOf(Doc& doc, const json& request);
 // content.cpp
 std::shared_ptr<PageModel> modelOf(Doc& doc, int page);
 void rewritePage(Doc& doc, int page, const Mods& mods);
+// A rule as text for Mods::append, its numbers changed by `place` as those of
+// PathMod are, in colours that go by their names on that page.
+std::string drawnAgain(const Shape& shape, const fz_matrix& place, const Paint& fill, const Paint& stroke);
+std::string numbers(std::initializer_list<float> values);  // as a content stream has them
 json describeModel(Doc& doc, const PageModel& model, bool detail, bool carets = false);
 bool isCjk(char32_t ch);
 bool isGlue(const LineAtom& atom);
+bool isHyphen(char32_t ch);
 void ensureOwnResources(Doc& doc, pdf_page* page);
 
 // edit.cpp
@@ -336,12 +481,20 @@ json replaceImage(Doc& doc, const json& request);
 json insertText(Doc& doc, const json& request);
 json insertImage(Doc& doc, const json& request);
 json placeDrawing(Doc& doc, const json& request);
+// The line, and the run of text, that starts at a place; -1 when none does.
 int lineAt(const PageModel& model, fz_point origin);
+int runAt(const PageModel& model, fz_point origin);
 
 // para.cpp
 json typeText(Doc& doc, const json& request);
 json styleText(Doc& doc, const json& request);
 json paraJson(const PageModel& model, const Para& para);
+
+// lay.cpp
+json paragraphAt(Doc& doc, const json& request);
+json shapeParagraph(Doc& doc, const json& request);
+json splitParagraph(Doc& doc, const json& request);
+json joinParagraphs(Doc& doc, const json& request);
 
 // fonts.cpp
 std::shared_ptr<FontInfo> fontInfo(Doc& doc, pdf_font_desc* desc, pdf_obj* obj);
@@ -376,6 +529,11 @@ json selectText(Doc& doc, const json& request);
 json outlineOf(Doc& doc);
 json linksOf(Doc& doc, const json& request);
 uint8_t* renderPage(Doc& doc, const json& request, int* width, int* height);
+
+// links.cpp
+// The links of a page changed, or of all (-1): what is known of them is let
+// go of.
+void forgetLeads(Doc& doc, int page);
 
 // forms.cpp
 json widgetsOf(Doc& doc, const json& request);
