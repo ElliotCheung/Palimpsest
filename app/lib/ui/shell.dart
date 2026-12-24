@@ -111,6 +111,8 @@ class AppShellState extends State<AppShell> {
   void _setSession(DocSession? session) {
     final old = _session;
     final oldImages = _images, oldThumbs = _thumbs;
+    old?.unplaced.removeListener(_unplaced);
+    session?.unplaced.addListener(_unplaced);
     _session = session;
     _images = session == null ? null : PageImages(session);
     _thumbs = session == null
@@ -120,6 +122,57 @@ class AppShellState extends State<AppShell> {
     oldImages?.dispose();
     oldThumbs?.dispose();
     old?.dispose();
+  }
+
+  /// A typing ended by itself with words the page did not take.
+  void _unplaced() {
+    final session = _session;
+    final typed = session?.unplaced.value;
+    if (session == null || typed == null) return;
+    session.unplaced.value = null;
+    if (!mounted) return;
+    if (_saving) {
+      // The save says it, with what it has to say of itself.
+      _missing = typed.trouble;
+      return;
+    }
+    notify(
+      context,
+      'Not all of it is on the page',
+      message: typed.trouble,
+      severity: InfoBarSeverity.warning,
+    );
+  }
+
+  bool _saving = false;
+  String? _missing;
+
+  /// Runs a save. A typing it ends with words the page did not take is told
+  /// with the save ([_wrote]), not in a message the next one would cover.
+  Future<String?> _write(Future<String> Function() save) async {
+    _saving = true;
+    _missing = null;
+    try {
+      return await attempt(context, save);
+    } finally {
+      _saving = false;
+    }
+  }
+
+  /// Says that a file was written, in [words].
+  void _wrote(String words) {
+    final missing = _missing;
+    _missing = null;
+    if (missing == null) {
+      showToast(context, words);
+      return;
+    }
+    notify(
+      context,
+      '$words, but not all that was typed is on the page',
+      message: missing,
+      severity: InfoBarSeverity.warning,
+    );
   }
 
   // -------------------------------------------------------------------
@@ -258,10 +311,8 @@ class AppShellState extends State<AppShell> {
       notify(context, 'Nothing has changed since the file was saved');
       return;
     }
-    final path = await attempt(context, session.save);
-    if (path != null && mounted) {
-      showToast(context, 'Saved ${p.basename(path)}');
-    }
+    final path = await _write(session.save);
+    if (path != null && mounted) _wrote('Saved ${p.basename(path)}');
   }
 
   Future<String?> _pickTarget(DocSession session, String suggested) async {
@@ -291,10 +342,8 @@ class AppShellState extends State<AppShell> {
       // The file itself: that is a plain save.
       return _save();
     }
-    final path = await attempt(context, () => session.saveCopy(target));
-    if (path != null && mounted) {
-      showToast(context, 'Saved a copy: ${p.basename(path)}');
-    }
+    final path = await _write(() => session.saveCopy(target));
+    if (path != null && mounted) _wrote('Saved a copy: ${p.basename(path)}');
   }
 
   Future<void> _saveProtected() async {
@@ -304,8 +353,7 @@ class AppShellState extends State<AppShell> {
     if (choice == null || !mounted) return;
     final target = await _pickTarget(session, session.name);
     if (target == null || !mounted) return;
-    final path = await attempt(
-      context,
+    final path = await _write(
       () => session.save(
         to: target,
         protect: choice.protect,
@@ -313,7 +361,7 @@ class AppShellState extends State<AppShell> {
       ),
     );
     if (path != null && mounted) {
-      showToast(context, switch (choice.protect) {
+      _wrote(switch (choice.protect) {
         'none' => 'Saved ${p.basename(path)} without protection',
         'password' => 'Saved ${p.basename(path)} with its new password',
         _ => 'Saved ${p.basename(path)}',

@@ -485,6 +485,7 @@ class DocSession extends ChangeNotifier {
     _letGo();
     jump.dispose();
     busy.dispose();
+    unplaced.dispose();
     _caretMoves.dispose();
     // The engine lets go of the file; nothing waits for it.
     unawaited(
@@ -827,8 +828,17 @@ class DocSession extends ChangeNotifier {
   /// was done so far is kept.
   Future<void> _finish() async {
     if (_shaping != null) await endShaping();
-    if (_typing != null) await endTyping();
+    if (_typing != null) {
+      final t = await endTyping();
+      // Nobody pressed "Done": the window still has to say what is missing.
+      if (t?.trouble != null && !_disposed) unplaced.value = t;
+    }
   }
+
+  /// A typing that another change ended (a save, another tool, a step) while
+  /// the page had no room for all of it. The window tells the person, and
+  /// sets this back to null.
+  final unplaced = ValueNotifier<Typing?>(null);
 
   // -------------------------------------------------------------------
   // Typing into a paragraph.
@@ -1463,7 +1473,11 @@ class DocSession extends ChangeNotifier {
         if (t != null && s.live) {
           // The typing goes on from the paragraph as it stands now, with
           // what was typed while the hand held it.
-          final want = t.want == t.shown ? t.para.text : t.want;
+          // Words the page had no room for are still wanted: another
+          // shape may be just what makes room for them.
+          final want = t.want == t.shown && t.trouble == null
+              ? t.para.text
+              : t.want;
           _goOn(
             t,
             t.para,

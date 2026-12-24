@@ -681,6 +681,49 @@ void main() {
       await closeShell(tester);
     }, variant: windows);
 
+    testWidgets('what found no room is still wanted after the block is sized, '
+        'and a save says that it is missing', (tester) async {
+      final desk = await open(tester, Tool.edit, file: 'two-columns.pdf');
+      final session = desk.session;
+      final model = await session.model(0);
+      final para = model.paras.firstWhere(
+        (p) => p.text.startsWith('A no-U-turn trajectory'),
+      );
+      final b = model.lines[para.lines.first].quad.bounds;
+      await desk.click(0, (b.left + b.right) / 2, (b.top + b.bottom) / 2);
+      final t = desk.typing;
+      final fits = '${t.original} And then it stops.';
+      final more = List.filled(80, 'and it goes on and on and on').join(' ');
+      await tester.enterText(
+        find.byKey(const ValueKey('page-typing')),
+        '$fits $more',
+      );
+      await desk.settle();
+      expect(desk.typing.trouble, contains('no room'));
+      expect(desk.typing.para.text, isNot(contains('goes on and on')));
+      // The hand makes the block narrower: no more room than before, but the
+      // words that wait for some are not forgotten.
+      final part = desk.typing.para.parts.first;
+      expect(session.startShaping(desk.typing.para, 0), isTrue);
+      session.shapeTo(right: part.box.right - 12);
+      await session.endShaping();
+      await desk.settle();
+      expect(desk.typing.want, '$fits $more');
+      expect(desk.typing.trouble, contains('no room'));
+      expect(
+        desk.said('typing-note'),
+        startsWith('The page does not show all of this yet.'),
+      );
+      // Saved like that, nobody pressed Done: the person is told all the same.
+      await desk.press(LogicalKeyboardKey.keyS, control: true);
+      expect(session.typing, isNull);
+      expect(
+        find.textContaining('but not all that was typed is on the page'),
+        findsOneWidget,
+      );
+      await closeShell(tester);
+    }, variant: windows);
+
     testWidgets('where it is not told where the text stands, nothing is done '
         'by where it stood', (tester) async {
       final desk = await open(tester, Tool.edit, page: 1, engine: _Silent());
