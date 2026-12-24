@@ -1,7 +1,7 @@
 import 'package:flutter/foundation.dart';
 
 /// What the sidebar lists of the open file.
-enum SideView { pages, contents, changes }
+enum SideView { pages, contents, bookmarks, comments, changes }
 
 /// How the window is laid out, apart from any one file: whether the sidebar
 /// shows and what it lists, how large the pages are drawn, whether the find

@@ -19,6 +19,19 @@ See "What is tested" below. The design is in [docs/design.md](docs/design.md).
 
 - **View**: any PDF MuPDF reads, damaged ones repaired on the way; pages,
   contents, links, search, zoom, text selection and copy.
+- **Contents**: the file's own outline beside the pages, with the entry you
+  are at marked. Add a place to it, by the heading you selected or the line at
+  the top of the window; rename, move, nest and remove entries. It is the PDF's
+  outline, so other readers show what you made.
+- **Bookmarks**: Ctrl+D bookmarks the page, a right click any place on it. They
+  are yours: kept beside the settings on your computer and not in the file, so
+  a file nobody may change can have them too.
+- **Comments**: highlight, underline or strike out what you selected, or take a
+  marker from Comment above the pages and drag over one stretch after another;
+  put a note anywhere, and write what you think of it. All of them are listed
+  beside the pages, with those other people made and the answers to them. They
+  are the PDF's own annotations, which other readers show and change too. Your
+  name goes on them only if you give one in Settings.
 - **Protected files**: asks for the password of a locked file; keeps to what a
   file's owner allowed until you type the owner password; saves with the
   protection kept, removed or set anew.
@@ -44,9 +57,9 @@ See "What is tested" below. The design is in [docs/design.md](docs/design.md).
   lines went there, and "Text runs on to the next page" under Paragraph turns
   it off.
 - **What belongs to words goes with them**: links such as citations,
-  underlines, and the highlights and comments you put on with a PDF reader stay
-  on their words when these move, also to another page, and links and the
-  contents still lead to the right place.
+  underlines, highlights and other comments, made here or with another reader,
+  stay on their words when these move, also to another page; a note stays beside
+  its line, and links and the contents still lead to the right place.
 - **Fonts**: while you type, the bar under the page sets what is selected (or
   the whole paragraph) in another font family of your computer, another size,
   bold or italic.
@@ -81,8 +94,8 @@ See "What is tested" below. The design is in [docs/design.md](docs/design.md).
   as suggestions you accept or dismiss, and an assistant can only save a copy.
   [How to set one up](docs/assistants.md).
 
-Not in it: making PDFs from other formats, annotations, page reorder or
-merge, signing with a certificate, OCR.
+Not in it: making PDFs from other formats, drawing on a page, answering
+somebody's comment, page reorder or merge, signing with a certificate, OCR.
 
 ## Build
 
@@ -212,7 +225,8 @@ underlined words):
   paragraph that runs from one into the other, text and lists that run from
   page to page, paragraphs made narrower, higher, two of one and one of two,
   links and what they lead to, underlines, notes and a reader's marks that go
-  with their words, squeezed lines, double spacing, letter widths, fonts and
+  with their words, the contents changed, comments made, read, changed and
+  removed, squeezed lines, double spacing, letter widths, fonts and
   sizes, new text, pictures, their size and their saving to a file, forms,
   undo, save and protection);
 - the window through `app/test` (open, password, find, select and copy, type
@@ -220,7 +234,9 @@ underlined words):
   columns and from page to page, links and contents after that, size a
   paragraph by its handles, split and join paragraphs, set words in another
   size, add text, a picture and a signature, move a paragraph, move, size and
-  remove a picture, save a picture to a file, fill a form, save, close with
+  remove a picture, save a picture to a file, highlight words and write about
+  them, a note that is dragged, bookmarks, entries of the contents, fill a
+  form, save, close with
   changes, accept and dismiss an assistant's suggestions);
 - the assistant link through `app/test/agent*` (permission, every tool, the MCP
   protocol itself), and on Linux and macOS the socket itself

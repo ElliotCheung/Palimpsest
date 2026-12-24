@@ -47,7 +47,7 @@ void main() {
     expect(find.textContaining('page 1 of 3'), findsOneWidget);
     // The sidebar lists the pages, and its own contents.
     expect(find.byKey(const ValueKey('thumb-0')), findsOneWidget);
-    await tester.tap(find.text('Contents'));
+    await tester.tap(find.byKey(const ValueKey('side-view-SideView.contents')));
     await tester.pumpAndSettle();
     expect(find.text('Chapter 2'), findsOneWidget);
     await tester.tap(find.text('Chapter 2'));
@@ -455,8 +455,10 @@ void main() {
         ],
       });
       await tester.pumpAndSettle();
-      expect(find.text('Changes (2)'), findsOneWidget);
-      await tester.tap(find.text('Changes (2)'));
+      expect(find.byTooltip('Changes (2)'), findsOneWidget);
+      await tester.tap(
+        find.byKey(const ValueKey('side-view-SideView.changes')),
+      );
       await tester.pumpAndSettle();
       expect(find.text('The report covers July to September.'), findsOneWidget);
       expect(session.changed, isFalse);

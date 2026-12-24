@@ -6,6 +6,7 @@ import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
 import 'package:path/path.dart' as p;
 
+import 'bookmarks.dart';
 import 'host.dart';
 
 enum ThemeChoice { system, light, dark }
@@ -35,6 +36,12 @@ class AppSettings extends ChangeNotifier {
   List<String> _recent;
   late bool _assistants, _sharePages;
   late List<AssistantHost> _hosts;
+  late String _author;
+
+  /// The places the person bookmarked, in a file of their own beside this one.
+  late final bookmarks = BookmarkStore(
+    path == null ? null : p.join(p.dirname(path!), 'bookmarks.json'),
+  );
 
   AppSettings._(
     this.path,
@@ -43,10 +50,12 @@ class AppSettings extends ChangeNotifier {
     bool assistants = true,
     bool sharePages = true,
     List<AssistantHost> hosts = const [],
+    String author = '',
   }) {
     _assistants = assistants;
     _sharePages = sharePages;
     _hosts = hosts;
+    _author = author;
   }
 
   /// In memory only (tests).
@@ -68,6 +77,7 @@ class AppSettings extends ChangeNotifier {
     var recent = <String>[];
     var assistants = true, sharePages = true;
     var hosts = <AssistantHost>[];
+    var author = '';
     if (file != null) {
       try {
         final j = jsonDecode(File(file).readAsStringSync());
@@ -78,6 +88,7 @@ class AppSettings extends ChangeNotifier {
             for (final r in (j['recent'] as List? ?? const []))
               if (r is String) r,
           ];
+          if (j['author'] case final String name) author = name;
           if (j['assistants'] case final Map a) {
             assistants = a['enabled'] != false;
             sharePages = a['sharePages'] != false;
@@ -102,6 +113,7 @@ class AppSettings extends ChangeNotifier {
       assistants: assistants,
       sharePages: sharePages,
       hosts: hosts,
+      author: author,
     );
   }
 
@@ -109,6 +121,16 @@ class AppSettings extends ChangeNotifier {
   set theme(ThemeChoice value) {
     if (value == _theme) return;
     _theme = value;
+    _save();
+  }
+
+  /// The name the person's comments carry, for whoever reads them in the
+  /// file; none when empty, as it is until they say one.
+  String get author => _author;
+  set author(String value) {
+    final name = value.trim();
+    if (name == _author) return;
+    _author = name;
     _save();
   }
 
@@ -204,6 +226,7 @@ class AppSettings extends ChangeNotifier {
           const JsonEncoder.withIndent('  ').convert({
             'theme': _theme.name,
             'recent': _recent,
+            if (_author.isNotEmpty) 'author': _author,
             'assistants': {
               'enabled': _assistants,
               'sharePages': _sharePages,

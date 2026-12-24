@@ -37,23 +37,48 @@ void forgetLeads(Doc& doc, int page) {
     doc.leads->links.erase(page);
 }
 
-namespace {
-
-// A PDF object that is held on to.
-class Held {
- public:
-  explicit Held(pdf_obj* obj) : obj_(obj) {}
-  Held(Held&& o) noexcept : obj_(o.obj_) { o.obj_ = nullptr; }
-  Held& operator=(Held&& o) noexcept {
-    std::swap(obj_, o.obj_);
-    return *this;
+std::map<int, Held> refsOf(Doc& doc, const std::set<int>& pages) {
+  fz_context* c = ctx();
+  std::map<int, Held> out;
+  for (int page : pages) {
+    pdf_obj* ref = nullptr;
+    guard([&] {
+      pdf_obj* obj = pdf_lookup_page_obj(c, doc.pdf, page);
+      const int num = pdf_is_indirect(c, obj) ? pdf_to_num(c, obj) : pdf_obj_parent_num(c, obj);
+      ref = pdf_new_indirect(c, doc.pdf, num, 0);
+    });
+    out.emplace(page, Held(ref));
   }
-  ~Held() { pdf_drop_obj(ctx(), obj_); }
-  pdf_obj* get() const { return obj_; }
+  return out;
+}
 
- private:
-  pdf_obj* obj_ = nullptr;
-};
+void takeAlong(fz_context* c, pdf_obj* mark, pdf_obj* from, pdf_obj* to, std::vector<int>& group) {
+  if (!pdf_is_indirect(c, mark)) return;
+  pdf_obj* const annots = pdf_resolve_indirect_chain(c, pdf_dict_get(c, from, PDF_NAME(Annots)));
+  pdf_obj* const there = to ? pdf_resolve_indirect_chain(c, pdf_dict_get(c, to, PDF_NAME(Annots))) : nullptr;
+  if (annots == there) return;  // two pages of a damaged file have one list
+  auto known = [&](pdf_obj* obj) { return pdf_is_indirect(c, obj) && std::find(group.begin(), group.end(), pdf_to_num(c, obj)) != group.end(); };
+  group.assign(1, pdf_to_num(c, mark));
+  for (int i = 0; i < pdf_array_len(c, annots); i++) {
+    pdf_obj* one = pdf_array_get(c, annots, i);
+    if (!pdf_is_indirect(c, one) || known(one)) continue;
+    if (!known(pdf_dict_get(c, one, PDF_NAME(Parent))) && !known(pdf_dict_get(c, one, PDF_NAME(IRT)))) continue;
+    group.push_back(pdf_to_num(c, one));
+    pdf_obj* const kept = pdf_keep_obj(c, one);
+    fz_try(c) {
+      pdf_array_delete(c, annots, i);
+      if (there) {
+        pdf_array_push(c, there, kept);
+        if (pdf_dict_get(c, kept, PDF_NAME(P))) pdf_dict_put(c, kept, PDF_NAME(P), to);
+      }
+    }
+    fz_always(c) pdf_drop_obj(c, kept);
+    fz_catch(c) fz_rethrow(c);
+    i = -1;  // what stands before it in the list may belong to it
+  }
+}
+
+namespace {
 
 // ----------------------------------------------------- where things go ----
 
@@ -640,22 +665,6 @@ class Links {
   std::vector<Act> acts_;
 };
 
-// The pages by number, as something in the file refers to them.
-std::map<int, Held> refsOf(Doc& doc, const std::set<int>& pages) {
-  fz_context* c = ctx();
-  std::map<int, Held> out;
-  for (int page : pages) {
-    pdf_obj* ref = nullptr;
-    guard([&] {
-      pdf_obj* obj = pdf_lookup_page_obj(c, doc.pdf, page);
-      const int num = pdf_is_indirect(c, obj) ? pdf_to_num(c, obj) : pdf_obj_parent_num(c, obj);
-      ref = pdf_new_indirect(c, doc.pdf, num, 0);
-    });
-    out.emplace(page, Held(ref));
-  }
-  return out;
-}
-
 void putPoints(fz_context* c, pdf_obj* obj, const std::vector<fz_quad>& quads) {
   pdf_obj* points = pdf_dict_put_array(c, obj, PDF_NAME(QuadPoints), static_cast<int>(quads.size()) * 8);
   for (const fz_quad& q : quads)
@@ -667,36 +676,6 @@ void putPoints(fz_context* c, pdf_obj* obj, const std::vector<fz_quad>& quads) {
 
 fz_quad quadBy(const fz_quad& q, const fz_matrix& m) {
   return {fz_transform_point(q.ul, m), fz_transform_point(q.ur, m), fz_transform_point(q.ll, m), fz_transform_point(q.lr, m)};
-}
-
-// What belongs to a mark on its page, the window its comment opens in and the
-// answers to that, with theirs, goes with it to another one, or with it from
-// the file. `group`: the numbers of all these, kept by the caller, as MuPDF
-// may leave this by longjmp.
-void takeAlong(fz_context* c, pdf_obj* mark, pdf_obj* from, pdf_obj* to, std::vector<int>& group) {
-  if (!pdf_is_indirect(c, mark)) return;
-  pdf_obj* const annots = pdf_resolve_indirect_chain(c, pdf_dict_get(c, from, PDF_NAME(Annots)));
-  pdf_obj* const there = to ? pdf_resolve_indirect_chain(c, pdf_dict_get(c, to, PDF_NAME(Annots))) : nullptr;
-  if (annots == there) return;  // two pages of a damaged file have one list
-  auto known = [&](pdf_obj* obj) { return pdf_is_indirect(c, obj) && std::find(group.begin(), group.end(), pdf_to_num(c, obj)) != group.end(); };
-  group.assign(1, pdf_to_num(c, mark));
-  for (int i = 0; i < pdf_array_len(c, annots); i++) {
-    pdf_obj* one = pdf_array_get(c, annots, i);
-    if (!pdf_is_indirect(c, one) || known(one)) continue;
-    if (!known(pdf_dict_get(c, one, PDF_NAME(Parent))) && !known(pdf_dict_get(c, one, PDF_NAME(IRT)))) continue;
-    group.push_back(pdf_to_num(c, one));
-    pdf_obj* const kept = pdf_keep_obj(c, one);
-    fz_try(c) {
-      pdf_array_delete(c, annots, i);
-      if (there) {
-        pdf_array_push(c, there, kept);
-        if (pdf_dict_get(c, kept, PDF_NAME(P))) pdf_dict_put(c, kept, PDF_NAME(P), to);
-      }
-    }
-    fz_always(c) pdf_drop_obj(c, kept);
-    fz_catch(c) fz_rethrow(c);
-    i = -1;  // what stands before it in the list may belong to it
-  }
 }
 
 // Draws marks of a page again, as long as their words are now.
@@ -1221,16 +1200,82 @@ bool carryLeads(Doc& doc, const Changes& changes, const Moves& moves) {
   return true;
 }
 
+// The notes of a page.
+std::vector<Link> notesOn(Doc& doc, int page) {
+  fz_context* c = ctx();
+  std::vector<Link> out;
+  guard([&] {
+    pdf_obj* const annots = pdf_dict_get(c, pdf_lookup_page_obj(c, doc.pdf, page), PDF_NAME(Annots));
+    for (int i = 0, n = pdf_array_len(c, annots); i < n; i++) {
+      pdf_obj* const obj = pdf_array_get(c, annots, i);
+      if (!pdf_name_eq(c, pdf_dict_get(c, obj, PDF_NAME(Subtype)), PDF_NAME(Text))) continue;
+      if (pdf_is_dict(c, pdf_dict_get(c, obj, PDF_NAME(IRT)))) continue;  // it goes with what it answers
+      out.emplace_back();
+      out.back().page = page;
+      out.back().obj = Held(pdf_keep_obj(c, obj));
+      out.back().mark = true;
+      out.back().rect = pdf_dict_get_rect(c, obj, PDF_NAME(Rect));
+    }
+  });
+  return out;
+}
+
+// Where a note at `box` goes: with the nearest line whose height it is at, or
+// with the picture it is on. False when it stays, also where those go from the
+// file: what was noted is kept.
+bool besideOf(const Moves& moves, const PageModel& m, const fz_rect& box, int* page, fz_matrix* seen) {
+  const fz_point mid = fz_make_point((box.x0 + box.x1) / 2, (box.y0 + box.y1) / 2);
+  int near = -1;
+  float away = 1e9f;
+  for (size_t i = 0; i < m.lines.size(); i++) {
+    const Line& line = m.lines[i];
+    if (blank(line) || !upright(line)) continue;
+    const fz_rect own = fz_rect_from_quad(line.quad);
+    const float down = std::max(0.0f, std::max(own.y0 - mid.y, mid.y - own.y1));
+    if (down > line.em) continue;
+    const float far = std::max(0.0f, std::max(own.x0 - mid.x, mid.x - own.x1)) + 20 * down;
+    if (far < away) away = far, near = static_cast<int>(i);
+  }
+  fz_point by{0, 0};
+  if (near >= 0) {
+    if (!wordsGo(moves, m, near, -1e9f, page, &by)) return false;
+    *seen = fz_translate(by.x, by.y);
+  } else {
+    int on = -1;
+    for (size_t i = 0; i < m.drawings.size() && on < 0; i++)
+      if (fz_is_point_inside_rect(mid, fz_rect_from_quad(m.drawings[i].quad))) on = static_cast<int>(i);
+    fz_matrix to;
+    if (on < 0 || !moves.drawing(m.page, on, &to)) return false;
+    // The icon keeps its size.
+    const fz_rect was = fz_rect_from_quad(m.drawings[static_cast<size_t>(on)].quad);
+    const fz_point corner = fz_transform_point_xy(was.x0, was.y0, to);
+    *page = m.page;
+    *seen = fz_translate(corner.x - was.x0, corner.y - was.y0);
+  }
+  return *page != m.page || std::fabs(seen->e) > 0.01f || std::fabs(seen->f) > 0.01f;
+}
+
 }  // namespace
 
 void carryLinks(Doc& doc, const Changes& changes, const Anew* anew, const Flow* flow) {
   const Moves moves(doc, changes, anew, flow);
   if (carryLeads(doc, changes, moves)) doc.running.leads = doc.led = true;
-  std::vector<Link> links;
-  for (const auto& entry : changes)
+  std::vector<Link> links, notes;
+  for (const auto& entry : changes) {
     for (Link& link : linksOn(doc, entry.first)) links.push_back(std::move(link));
-  if (links.empty()) return;
-  write(doc, Links(doc, moves).settle(links));
+    for (Link& note : notesOn(doc, entry.first)) notes.push_back(std::move(note));
+  }
+  if (links.empty() && notes.empty()) return;
+  std::vector<Act> acts = Links(doc, moves).settle(links);
+  // A note is beside a line, or on a picture, and goes where that goes.
+  for (const Link& note : notes) {
+    const auto m = modelOf(doc, note.page);
+    Act act;
+    act.link = &note;
+    act.whole = true;
+    if (besideOf(moves, *m, fz_transform_rect(note.rect, m->pageCtm), &act.page, &act.seen)) acts.push_back(act);
+  }
+  write(doc, acts);
 }
 
 // ----------------------------------------- links the person puts there ----

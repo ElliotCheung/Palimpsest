@@ -19,7 +19,9 @@ endif()
 set(SOURCES
   src/along.cpp
   src/api.cpp
+  src/comments.cpp
   src/content.cpp
+  src/contents.cpp
   src/document.cpp
   src/edit.cpp
   src/flow.cpp

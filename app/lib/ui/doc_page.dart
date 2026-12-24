@@ -8,6 +8,7 @@ import 'package:paper_clay/tokens.dart';
 import '../host.dart';
 import '../session.dart';
 import '../view_state.dart';
+import 'comments.dart';
 import 'dialogs.dart';
 import 'page_images.dart';
 import 'page_sheet.dart' show runOnItems;
@@ -36,6 +37,23 @@ class DocActions {
   /// it already, or [at] names one, that one is changed.
   final Future<void> Function({(int, PageLink)? at}) link;
   final ValueChanged<Suggestion> showSuggestion;
+
+  /// Marks the words in hand, or those the next drags go over: highlight,
+  /// underline or strike. With write, to say something about them.
+  final Future<void> Function(String kind, {bool write}) mark;
+
+  /// A note, where the next click is.
+  final VoidCallback note;
+
+  /// Bookmarks the page in view, or takes its bookmark away.
+  final VoidCallback bookmark;
+
+  /// Bookmarks a place, called by the words there.
+  final Future<void> Function(int page, double y, {String words}) bookmarkPlace;
+
+  /// Asks for the name of an entry of the contents, and puts it there: for
+  /// the place given, or the words selected, or the place in view.
+  final Future<void> Function({(int, double)? at}) addEntry;
   const DocActions({
     required this.save,
     required this.saveCopy,
@@ -54,6 +72,11 @@ class DocActions {
     required this.openAddress,
     required this.link,
     required this.showSuggestion,
+    required this.mark,
+    required this.note,
+    required this.bookmark,
+    required this.bookmarkPlace,
+    required this.addEntry,
   });
 }
 
@@ -118,6 +141,7 @@ class DocPage extends StatelessWidget {
               images: images,
               view: view,
               onAddress: actions.openAddress,
+              actions: actions,
               onSavePicture: actions.savePicture,
               onLink: (page, link) => unawaited(actions.link(at: (page, link))),
               onAddLink: () => unawaited(actions.link()),
@@ -136,7 +160,7 @@ class DocPage extends StatelessWidget {
 
 /// Runs what a menu item opens once the menu itself has closed, so that a
 /// dialog is not opened under it.
-void _afterMenu(Future<void> Function() action) =>
+void afterMenu(Future<void> Function() action) =>
     unawaited(Future<void>.delayed(Duration.zero, action));
 
 /// The bar over the pages: the tool in hand, undo and redo, how large the
@@ -153,80 +177,132 @@ class _Bar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final locked = session.locked;
-    final last = session.lastStep, next = session.nextStep;
     return Container(
       padding: const EdgeInsets.fromLTRB(8, 6, 12, 6),
       decoration: BoxDecoration(
         color: context.pageFill,
         border: Border(bottom: BorderSide(color: context.divider)),
       ),
-      child: Row(
-        children: [
-          if (!view.sidebarOpen) ...[
-            SidebarToggle(onPressed: () => view.sidebarOpen = true),
-            const SizedBox(width: 4),
-          ],
-          SizedBox(
-            width: 156,
-            child: Segmented<Tool>(
-              keyPrefix: 'tool',
-              items: const [(Tool.read, 'Read'), (Tool.edit, 'Edit')],
-              selected: session.tool,
-              onChanged: locked ? null : (tool) => session.tool = tool,
-            ),
+      child: LayoutBuilder(
+        builder: (context, room) => _row(context, room.maxWidth),
+      ),
+    );
+  }
+
+  /// The bar in [room]: in a narrow window icons do without their names, and
+  /// then the wheel and the keys are left to change the size.
+  Widget _row(BuildContext context, double room) {
+    final locked = session.locked;
+    final last = session.lastStep, next = session.nextStep;
+    final named = room > 900, sizes = room > 720;
+    return Row(
+      children: [
+        if (!view.sidebarOpen) ...[
+          SidebarToggle(onPressed: () => view.sidebarOpen = true),
+          const SizedBox(width: 4),
+        ],
+        SizedBox(
+          width: 156,
+          child: Segmented<Tool>(
+            keyPrefix: 'tool',
+            items: const [(Tool.read, 'Read'), (Tool.edit, 'Edit')],
+            selected: session.tool,
+            onChanged: locked ? null : (tool) => session.tool = tool,
+          ),
+        ),
+        const SizedBox(width: 8),
+        if (!locked) ...[
+          DropDownButton(
+            key: const ValueKey('bar-insert'),
+            disabled: !session.info.mayChange,
+            title: named
+                ? iconLabel(AppIcons.add, 'Add')
+                : const Icon(AppIcons.add, size: 16, semanticLabel: 'Add'),
+            items: [
+              MenuFlyoutItem(
+                key: const ValueKey('insert-text'),
+                leading: const Icon(AppIcons.text, size: 16),
+                text: const Text('Text'),
+                onPressed: () => session.placing = const PlacingText(),
+              ),
+              MenuFlyoutItem(
+                key: const ValueKey('insert-picture'),
+                leading: const Icon(AppIcons.image, size: 16),
+                text: const Text('Picture…'),
+                onPressed: () => afterMenu(actions.insertPicture),
+              ),
+              MenuFlyoutItem(
+                key: const ValueKey('insert-signature'),
+                leading: const Icon(AppIcons.signature, size: 16),
+                text: const Text('Signature…'),
+                onPressed: () => afterMenu(actions.insertSignature),
+              ),
+            ],
+          ),
+          const SizedBox(width: 4),
+          DropDownButton(
+            key: const ValueKey('bar-comment'),
+            disabled: !session.info.mayComment,
+            title: named
+                ? iconLabel(AppIcons.comment, 'Comment')
+                : const Icon(
+                    AppIcons.comment,
+                    size: 16,
+                    semanticLabel: 'Comment',
+                  ),
+            items: [
+              MenuFlyoutItem(
+                key: const ValueKey('comment-highlight'),
+                leading: const Icon(AppIcons.highlight, size: 16),
+                text: const Text('Highlight'),
+                onPressed: () => unawaited(actions.mark('highlight')),
+              ),
+              MenuFlyoutItem(
+                key: const ValueKey('comment-underline'),
+                leading: const Icon(AppIcons.underline, size: 16),
+                text: const Text('Underline'),
+                onPressed: () => unawaited(actions.mark('underline')),
+              ),
+              MenuFlyoutItem(
+                key: const ValueKey('comment-strike'),
+                leading: const Icon(AppIcons.strike, size: 16),
+                text: const Text('Strike out'),
+                onPressed: () => unawaited(actions.mark('strike')),
+              ),
+              const MenuFlyoutSeparator(),
+              MenuFlyoutItem(
+                key: const ValueKey('comment-note'),
+                leading: const Icon(AppIcons.note, size: 16),
+                text: const Text('Note'),
+                onPressed: actions.note,
+              ),
+            ],
           ),
           const SizedBox(width: 8),
-          if (!locked) ...[
-            DropDownButton(
-              key: const ValueKey('bar-insert'),
-              disabled: !session.info.mayChange,
-              title: iconLabel(AppIcons.add, 'Add'),
-              items: [
-                MenuFlyoutItem(
-                  key: const ValueKey('insert-text'),
-                  leading: const Icon(AppIcons.text, size: 16),
-                  text: const Text('Text'),
-                  onPressed: () => session.placing = const PlacingText(),
-                ),
-                MenuFlyoutItem(
-                  key: const ValueKey('insert-picture'),
-                  leading: const Icon(AppIcons.image, size: 16),
-                  text: const Text('Picture…'),
-                  onPressed: () => _afterMenu(actions.insertPicture),
-                ),
-                MenuFlyoutItem(
-                  key: const ValueKey('insert-signature'),
-                  leading: const Icon(AppIcons.signature, size: 16),
-                  text: const Text('Signature…'),
-                  onPressed: () => _afterMenu(actions.insertSignature),
-                ),
-              ],
-            ),
-            const SizedBox(width: 8),
-          ],
-          Tooltip(
-            message: last == null
-                ? 'Nothing to undo'
-                : 'Undo: ${last.words} (Ctrl Z)',
-            child: IconButton(
-              key: const ValueKey('bar-undo'),
-              icon: const Icon(AppIcons.undo, size: 16),
-              onPressed: session.canUndo ? actions.undo : null,
-            ),
+        ],
+        Tooltip(
+          message: last == null
+              ? 'Nothing to undo'
+              : 'Undo: ${last.words} (Ctrl Z)',
+          child: IconButton(
+            key: const ValueKey('bar-undo'),
+            icon: const Icon(AppIcons.undo, size: 16),
+            onPressed: session.canUndo ? actions.undo : null,
           ),
-          Tooltip(
-            message: next == null
-                ? 'Nothing to put back'
-                : 'Put back: ${next.words} (Ctrl Y)',
-            child: IconButton(
-              key: const ValueKey('bar-redo'),
-              icon: const Icon(AppIcons.redo, size: 16),
-              onPressed: session.canRedo ? actions.redo : null,
-            ),
+        ),
+        Tooltip(
+          message: next == null
+              ? 'Nothing to put back'
+              : 'Put back: ${next.words} (Ctrl Y)',
+          child: IconButton(
+            key: const ValueKey('bar-redo'),
+            icon: const Icon(AppIcons.redo, size: 16),
+            onPressed: session.canRedo ? actions.redo : null,
           ),
-          const SizedBox(width: 8),
-          if (!locked) ...[
+        ),
+        const SizedBox(width: 8),
+        if (!locked) ...[
+          if (sizes)
             Tooltip(
               message: 'Smaller (Ctrl −)',
               child: IconButton(
@@ -234,6 +310,7 @@ class _Bar extends StatelessWidget {
                 onPressed: () => view.zoomTo(view.shownZoom.value / 1.2),
               ),
             ),
+          if (room > 620)
             ValueListenableBuilder<double>(
               valueListenable: view.shownZoom,
               builder: (context, zoom, _) => Tooltip(
@@ -250,6 +327,7 @@ class _Bar extends StatelessWidget {
                 ),
               ),
             ),
+          if (sizes)
             Tooltip(
               message: 'Larger (Ctrl +)',
               child: IconButton(
@@ -257,92 +335,109 @@ class _Bar extends StatelessWidget {
                 onPressed: () => view.zoomTo(view.shownZoom.value * 1.2),
               ),
             ),
-          ],
-          Expanded(
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 12),
-              child: Text(
-                locked
-                    ? session.name
-                    : '${session.name}  ·  page ${session.page + 1} of ${session.pageCount}',
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                textAlign: TextAlign.center,
-                style: context.caption,
-              ),
-            ),
-          ),
-          ValueListenableBuilder<String?>(
-            valueListenable: session.busy,
-            builder: (context, busy, _) => busy == null
-                ? const SizedBox.shrink()
-                : Padding(
-                    padding: const EdgeInsets.only(right: 12),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        const SizedBox(
-                          width: 14,
-                          height: 14,
-                          child: ProgressRing(strokeWidth: 2),
-                        ),
-                        const SizedBox(width: 8),
-                        Text('$busy…', style: context.caption),
-                      ],
-                    ),
-                  ),
-          ),
-          if (!locked) ...[
-            Tooltip(
-              message: 'Find words in the file (Ctrl F)',
-              child: IconButton(
-                key: const ValueKey('bar-find'),
-                icon: const Icon(AppIcons.search, size: 16),
-                onPressed: view.find,
-              ),
-            ),
-            const SizedBox(width: 4),
-            DropDownButton(
-              key: const ValueKey('bar-file'),
-              title: const Text('File'),
-              items: [
-                MenuFlyoutItem(
-                  leading: const Icon(AppIcons.save_copy, size: 16),
-                  text: const Text('Save a copy…'),
-                  onPressed: actions.saveCopy,
-                ),
-                MenuFlyoutItem(
-                  leading: const Icon(AppIcons.key, size: 16),
-                  text: const Text('Save with other protection…'),
-                  onPressed: actions.saveProtected,
-                ),
-                MenuFlyoutItem(
-                  leading: const Icon(AppIcons.info, size: 16),
-                  text: const Text('File facts'),
-                  onPressed: actions.facts,
-                ),
-                const MenuFlyoutSeparator(),
-                MenuFlyoutItem(
-                  leading: const Icon(AppIcons.cancel, size: 16),
-                  text: const Text('Close this file'),
-                  onPressed: actions.close,
-                ),
-              ],
-            ),
-            const SizedBox(width: 8),
-            Tooltip(
-              message: session.changed
-                  ? 'Save the changes to ${session.name} (Ctrl S)'
-                  : 'Nothing has changed since the file was saved',
-              child: FilledButton(
-                key: const ValueKey('bar-save'),
-                onPressed: session.changed ? actions.save : null,
-                child: iconLabel(AppIcons.save, 'Save'),
-              ),
-            ),
-          ],
         ],
-      ),
+        Expanded(
+          child: Padding(
+            padding: EdgeInsets.symmetric(horizontal: sizes ? 12 : 4),
+            child: Text(
+              locked
+                  ? session.name
+                  : '${session.name}  ·  page ${session.page + 1} of ${session.pageCount}',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              textAlign: TextAlign.center,
+              style: context.caption,
+            ),
+          ),
+        ),
+        ValueListenableBuilder<String?>(
+          valueListenable: session.busy,
+          builder: (context, busy, _) => busy == null
+              ? const SizedBox.shrink()
+              : Padding(
+                  padding: const EdgeInsets.only(right: 12),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      const SizedBox(
+                        width: 14,
+                        height: 14,
+                        child: ProgressRing(strokeWidth: 2),
+                      ),
+                      const SizedBox(width: 8),
+                      Text('$busy…', style: context.caption),
+                    ],
+                  ),
+                ),
+        ),
+        if (!locked) ...[
+          Tooltip(
+            message: session.pageMark(session.page) == null
+                ? 'Bookmark this page (Ctrl D)'
+                : 'Take the bookmark off this page (Ctrl D)',
+            child: IconButton(
+              key: const ValueKey('bar-bookmark'),
+              icon: Icon(
+                AppIcons.bookmark,
+                size: 16,
+                color: session.pageMark(session.page) == null
+                    ? null
+                    : context.accent,
+              ),
+              onPressed: actions.bookmark,
+            ),
+          ),
+          Tooltip(
+            message: 'Find words in the file (Ctrl F)',
+            child: IconButton(
+              key: const ValueKey('bar-find'),
+              icon: const Icon(AppIcons.search, size: 16),
+              onPressed: view.find,
+            ),
+          ),
+          const SizedBox(width: 4),
+          DropDownButton(
+            key: const ValueKey('bar-file'),
+            title: const Text('File'),
+            items: [
+              MenuFlyoutItem(
+                leading: const Icon(AppIcons.save_copy, size: 16),
+                text: const Text('Save a copy…'),
+                onPressed: actions.saveCopy,
+              ),
+              MenuFlyoutItem(
+                leading: const Icon(AppIcons.key, size: 16),
+                text: const Text('Save with other protection…'),
+                onPressed: actions.saveProtected,
+              ),
+              MenuFlyoutItem(
+                leading: const Icon(AppIcons.info, size: 16),
+                text: const Text('File facts'),
+                onPressed: actions.facts,
+              ),
+              const MenuFlyoutSeparator(),
+              MenuFlyoutItem(
+                leading: const Icon(AppIcons.cancel, size: 16),
+                text: const Text('Close this file'),
+                onPressed: actions.close,
+              ),
+            ],
+          ),
+          const SizedBox(width: 8),
+          Tooltip(
+            message: session.changed
+                ? 'Save the changes to ${session.name} (Ctrl S)'
+                : 'Nothing has changed since the file was saved',
+            child: FilledButton(
+              key: const ValueKey('bar-save'),
+              onPressed: session.changed ? actions.save : null,
+              child: sizes
+                  ? iconLabel(AppIcons.save, 'Save')
+                  : const Icon(AppIcons.save, size: 16, semanticLabel: 'Save'),
+            ),
+          ),
+        ],
+      ],
     );
   }
 }
@@ -638,6 +733,12 @@ class _PickedPanel extends StatelessWidget {
           session: session,
           picked: picked,
         ),
+        PickedComment() => CommentPanel(
+          key: ValueKey('comment-${picked.page}-${picked.comment.comment}'),
+          session: session,
+          picked: picked,
+          onUndo: actions.undo,
+        ),
         PickedText() => _SelectionBar(
           session: session,
           picked: picked,
@@ -672,6 +773,26 @@ class _PlacingBar extends StatelessWidget {
         'Where the text continues',
         'Click the block it should run on in, also on a page after this one. Or drag out a new block where the page is empty: it takes the last lines.',
       ),
+      PlacingMark(kind: 'underline') => (
+        AppIcons.underline,
+        'Underline',
+        'Drag over the words to underline. Each drag marks some, until you are done.',
+      ),
+      PlacingMark(kind: 'strike') => (
+        AppIcons.strike,
+        'Strike out',
+        'Drag over the words to strike out. Each drag marks some, until you are done.',
+      ),
+      PlacingMark() => (
+        AppIcons.highlight,
+        'Highlight',
+        'Drag over the words to highlight. Each drag marks some, until you are done.',
+      ),
+      PlacingNote() => (
+        AppIcons.note,
+        'A note',
+        'Click on a page where it should be, then write what it says.',
+      ),
       PlacingPicture(signature: true) => (
         AppIcons.signature,
         'Your signature',
@@ -702,7 +823,7 @@ class _PlacingBar extends StatelessWidget {
         Button(
           key: const ValueKey('placing-cancel'),
           onPressed: () => session.placing = null,
-          child: const Text('Leave it'),
+          child: Text(placing is PlacingMark ? 'Done' : 'Leave it'),
         ),
       ],
     );
@@ -1680,6 +1801,28 @@ class _SelectionBar extends StatelessWidget {
             style: context.caption,
           ),
         ),
+        if (session.info.mayComment) ...[
+          for (final (kind, name, icon) in const [
+            ('highlight', 'Highlight', AppIcons.highlight),
+            ('underline', 'Underline', AppIcons.underline),
+            ('strike', 'Strike out', AppIcons.strike),
+          ])
+            Tooltip(
+              message: name,
+              child: IconButton(
+                key: ValueKey('selection-$kind'),
+                icon: Icon(icon, size: 16),
+                onPressed: () => unawaited(actions.mark(kind)),
+              ),
+            ),
+          const SizedBox(width: 4),
+          Button(
+            key: const ValueKey('selection-comment'),
+            onPressed: () => unawaited(actions.mark('highlight', write: true)),
+            child: iconLabel(AppIcons.comment, 'Comment'),
+          ),
+          const SizedBox(width: 8),
+        ],
         Button(
           onPressed: () => session.pick(null),
           child: const Text('Let go'),

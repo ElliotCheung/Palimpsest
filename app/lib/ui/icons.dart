@@ -22,6 +22,9 @@ abstract final class AppIcons {
   /// text-b
   static const bold = IconData(0xe5be, fontFamily: _font);
 
+  /// bookmark
+  static const bookmark = IconData(0xe0ea, fontFamily: _font);
+
   /// x
   static const cancel = IconData(0xe4f6, fontFamily: _font);
 
@@ -36,6 +39,9 @@ abstract final class AppIcons {
 
   /// caret-up
   static const chevron_up = IconData(0xe13c, fontFamily: _font);
+
+  /// chat-text
+  static const comment = IconData(0xe17a, fontFamily: _font);
 
   /// check-circle
   static const completed = IconData(0xe184, fontFamily: _font);
@@ -69,6 +75,9 @@ abstract final class AppIcons {
 
   /// textbox
   static const form = IconData(0xeb0a, fontFamily: _font);
+
+  /// highlighter
+  static const highlight = IconData(0xec76, fontFamily: _font);
 
   /// clock-counter-clockwise
   static const history = IconData(0xe1a0, fontFamily: _font);
@@ -106,8 +115,14 @@ abstract final class AppIcons {
   /// lock-open
   static const lock_open = IconData(0xe306, fontFamily: _font);
 
+  /// dots-three
+  static const more = IconData(0xe1fe, fontFamily: _font);
+
   /// arrows-out-cardinal
   static const move = IconData(0xe0a4, fontFamily: _font);
+
+  /// note
+  static const note = IconData(0xe348, fontFamily: _font);
 
   /// tree-structure
   static const outline = IconData(0xe67c, fontFamily: _font);
@@ -148,11 +163,17 @@ abstract final class AppIcons {
   /// split-vertical
   static const split = IconData(0xe876, fontFamily: _font);
 
+  /// text-strikethrough
+  static const strike = IconData(0xe5c2, fontFamily: _font);
+
   /// swap
   static const swap = IconData(0xe83c, fontFamily: _font);
 
   /// text-t
   static const text = IconData(0xe48a, fontFamily: _font);
+
+  /// text-underline
+  static const underline = IconData(0xe5c4, fontFamily: _font);
 
   /// arrow-u-up-left
   static const undo = IconData(0xe08a, fontFamily: _font);

@@ -10,7 +10,9 @@ import 'package:paper_clay/tokens.dart';
 
 import '../host.dart';
 import '../session.dart';
+import 'comments.dart';
 import 'dialogs.dart';
+import 'doc_page.dart' show DocActions, afterMenu;
 import 'page_images.dart';
 import 'theme.dart';
 import 'typing_field.dart';
@@ -59,6 +61,9 @@ class PageSheet extends StatefulWidget {
   /// The link [PageLink] of a page is to be changed.
   final void Function(int page, PageLink link)? onLink;
 
+  /// What the menu of a right click offers besides, when the window gives it.
+  final DocActions? actions;
+
   /// "Save the picture as…" was chosen from the menu of a picture.
   final ValueChanged<PickedDrawing>? onSavePicture;
 
@@ -73,6 +78,7 @@ class PageSheet extends StatefulWidget {
     this.onTyped,
     this.onSavePicture,
     this.onLink,
+    this.actions,
   });
 
   /// Room between one sheet and the next, where they stand one under the
@@ -153,6 +159,10 @@ class _PageSheetState extends State<PageSheet> {
 
   // A drag over empty paper: what it goes round is picked.
   bool _circling = false;
+
+  // A note that is dragged to another place, and the comment the pointer is
+  // over.
+  PageComment? _carried, _overComment;
 
   // A paragraph's block being sized: what of its frame is held, and the
   // block as it was.
@@ -892,6 +902,25 @@ class _PageSheetState extends State<PageSheet> {
     return null;
   }
 
+  /// The comment at a point: a note before a mark, and the smaller of two.
+  PageComment? _commentAt(double x, double y) {
+    PageComment? best;
+    double size(PageComment c) =>
+        c.boxes.fold(c.marks ? 1e6 : 0, (n, b) => n + b.width * b.height);
+    for (final c in session.commentsNow(page)) {
+      if (c.contains(x, y) && (best == null || size(c) < size(best))) best = c;
+    }
+    return best;
+  }
+
+  /// One that a plain click picks: while editing, words are typed in though
+  /// they are marked, and only a note is at hand.
+  PageComment? _commentUnder(double x, double y) {
+    final c = _commentAt(x, y);
+    if (c == null || session.tool == Tool.read) return c;
+    return c.kind == 'note' ? c : null;
+  }
+
   Suggestion? _suggestionAt(double x, double y) {
     for (final s in session.waiting) {
       if (s.page == page && session.marksOf(s).any((b) => b.contains(x, y))) {
@@ -903,8 +932,117 @@ class _PageSheetState extends State<PageSheet> {
 
   final _menu = FlyoutController();
 
-  /// A right click on a picture: what can be done with it apart from the
-  /// tools, whichever of them is in use.
+  /// What a right click offers wherever it is: a comment there, the words that
+  /// are selected, or the place itself.
+  List<MenuFlyoutItemBase> _placeItems(double x, double y) {
+    final actions = widget.actions;
+    if (actions == null) return const [];
+    final info = session.info;
+    final comment = _commentAt(x, y);
+    MenuFlyoutItem item(
+      String key,
+      IconData icon,
+      String words,
+      VoidCallback act,
+    ) => MenuFlyoutItem(
+      key: ValueKey(key),
+      leading: Icon(icon, size: 16),
+      text: Text(words),
+      onPressed: act,
+    );
+    if (comment != null) {
+      return [
+        item(
+          'comment-open',
+          AppIcons.comment,
+          comment.text.trim().isEmpty && comment.mayWrite && info.mayComment
+              ? 'Write a comment'
+              : 'Show the comment',
+          () => session.pick(PickedComment(comment, write: true)),
+        ),
+        if (info.mayComment && comment.mayChange)
+          item(
+            'comment-delete',
+            AppIcons.delete,
+            'Remove the ${commentKind(comment.kind).$1.toLowerCase()}',
+            () => unawaited(
+              attempt(context, () => session.removeComment(comment)),
+            ),
+          ),
+      ];
+    }
+    if (session.picked case PickedText(
+      page: final on,
+      :final quads,
+      :final text,
+    ) when on == page && quads.any((q) => q.contains(x, y))) {
+      final top = quads.first.bounds.top;
+      return [
+        item('text-copy', AppIcons.copy, 'Copy', actions.copy),
+        if (info.mayComment) ...[
+          const MenuFlyoutSeparator(),
+          for (final (kind, icon, words) in const [
+            ('highlight', AppIcons.highlight, 'Highlight'),
+            ('underline', AppIcons.underline, 'Underline'),
+            ('strike', AppIcons.strike, 'Strike out'),
+          ])
+            item(
+              'text-$kind',
+              icon,
+              words,
+              () => unawaited(actions.mark(kind)),
+            ),
+          item(
+            'text-comment',
+            AppIcons.comment,
+            'Comment on it',
+            () => unawaited(actions.mark('highlight', write: true)),
+          ),
+        ],
+        const MenuFlyoutSeparator(),
+        item(
+          'text-bookmark',
+          AppIcons.bookmark,
+          'Bookmark this place',
+          () => unawaited(actions.bookmarkPlace(page, top, words: text)),
+        ),
+        if (info.mayArrange)
+          item(
+            'text-entry',
+            AppIcons.outline,
+            'Add to the contents…',
+            () => afterMenu(actions.addEntry),
+          ),
+      ];
+    }
+    return [
+      if (info.mayComment)
+        item(
+          'place-note',
+          AppIcons.note,
+          'Add a note here',
+          () => unawaited(
+            attempt(context, () => session.putNote(page, x - 10, y - 10)),
+          ),
+        ),
+      item(
+        'place-bookmark',
+        AppIcons.bookmark,
+        'Bookmark this place',
+        () => unawaited(actions.bookmarkPlace(page, y)),
+      ),
+      if (info.mayArrange)
+        item(
+          'place-entry',
+          AppIcons.outline,
+          'Add to the contents…',
+          () => afterMenu(() => actions.addEntry(at: (page, y))),
+        ),
+    ];
+  }
+
+  /// A right click: what can be done with a picture, a link or a block there
+  /// apart from the tools, whichever of them is in use, and with the place.
   Future<void> _menuAt(Offset local, Offset global) async {
     if (session.placing != null) return;
     final (x, y) = _points(local);
@@ -916,24 +1054,34 @@ class _PageSheetState extends State<PageSheet> {
         ? null
         : PickedDrawing(page, drawing);
     final link = _linkAt(x, y);
-    // A block of text: only its running on is asked for from here.
+    final more = _placeItems(x, y);
+    // A block of text: its running on is asked for from here.
     final block = link == null && picked == null ? _blockNear(local) : null;
     if (block != null) {
       final para = await session
           .paragraph(page, block.at.line)
           .then<PagePara?>((p) => p, onError: (_) => null);
-      if (!mounted || para == null || para.fixed != null) return;
-      final whole = PickedBlock(page, block.lines, block.at, para: para);
+      if (!mounted) return;
+      final whole = para == null || para.fixed != null
+          ? null
+          : PickedBlock(page, block.lines, block.at, para: para);
+      if (whole == null && more.isEmpty) return;
       await _menu.showFlyout<void>(
         position: global,
         placementMode: FlyoutPlacementMode.bottomLeft,
         builder: (context) => MenuFlyout(
-          items: runOnItems(this.context, session, whole, pick: true),
+          items: [
+            if (whole != null) ...[
+              ...runOnItems(this.context, session, whole, pick: true),
+              if (more.isNotEmpty) const MenuFlyoutSeparator(),
+            ],
+            ...more,
+          ],
         ),
       );
       return;
     }
-    if (picked == null && link == null) return;
+    if (picked == null && link == null && more.isEmpty) return;
     final change =
         link != null &&
         link.link >= 0 &&
@@ -984,6 +1132,9 @@ class _PageSheetState extends State<PageSheet> {
               text: const Text('Save the picture as…'),
               onPressed: () => widget.onSavePicture?.call(picked),
             ),
+          if ((link != null || picked != null) && more.isNotEmpty)
+            const MenuFlyoutSeparator(),
+          ...more,
         ],
       ),
     );
@@ -1029,6 +1180,20 @@ class _PageSheetState extends State<PageSheet> {
       final line = session.modelNow(page)?.lineAt(x, y);
       final to = line == null ? y : math.max(0.0, line.quad.bounds.top - 2);
       await attempt(context, () => placing.put(page, to));
+      return;
+    }
+    if (placing is PlacingNote) {
+      // The middle of its icon is where the click is.
+      await attempt(context, () => session.putNote(page, x - 10, y - 10));
+      return;
+    }
+    if (placing is PlacingMark) {
+      if (again) {
+        await attempt(context, () async {
+          await session.selectText(page, (x, y), (x, y), unit: 'words');
+          if (session.picked is PickedText) await session.mark(placing.kind);
+        });
+      }
       return;
     }
     if (placing is PlacingPicture) {
@@ -1085,6 +1250,16 @@ class _PageSheetState extends State<PageSheet> {
       return;
     }
 
+    final comment = _commentUnder(x, y);
+    if (comment != null && !(comment.marks && _linkAt(x, y) != null)) {
+      await _endTyping();
+      if (!mounted) return;
+      // Two clicks on a mark are for the word, as anywhere in the text.
+      if (!(again && comment.marks)) {
+        session.pick(PickedComment(comment));
+        return;
+      }
+    }
     if (session.tool == Tool.read) {
       final link = _linkAt(x, y);
       if (link != null) {
@@ -1145,6 +1320,36 @@ class _PageSheetState extends State<PageSheet> {
     await _endTyping();
     if (!mounted) return;
     session.pick(line != null ? PickedLine(page, line) : thing);
+  }
+
+  /// Where a note is while it is dragged.
+  Box _carriedBox(Box b) {
+    final by = switch ((_dragFrom, _dragTo)) {
+      (final from?, final to?) => (to - from) / widget.zoom,
+      _ => Offset.zero,
+    };
+    return Box(
+      b.left + by.dx,
+      b.top + by.dy,
+      b.right + by.dx,
+      b.bottom + by.dy,
+    );
+  }
+
+  /// What comment [c] says, under it or over it, where there is room on the
+  /// sheet.
+  Widget _cardOf(PageComment c, Size sheet) {
+    final at = c.boxes.last;
+    final under = at.bottom * widget.zoom + 6 < sheet.height - 90;
+    return Positioned(
+      left: (c.box.left * widget.zoom).clamp(
+        0.0,
+        math.max(0.0, sheet.width - 288),
+      ),
+      top: under ? at.bottom * widget.zoom + 6 : null,
+      bottom: under ? null : sheet.height - c.box.top * widget.zoom + 6,
+      child: IgnorePointer(child: CommentCard(c)),
+    );
   }
 
   /// The one line of [block] that was pointed at.
@@ -1332,6 +1537,11 @@ class _PageSheetState extends State<PageSheet> {
       return;
     }
     _circling = false;
+    if (_commentUnder(x, y) case final note?
+        when note.kind == 'note' && note.mayChange && session.info.mayComment) {
+      setState(() => _carried = note);
+      return;
+    }
     if (session.tool == Tool.read) {
       setState(() {});
       return;
@@ -1458,7 +1668,12 @@ class _PageSheetState extends State<PageSheet> {
       setState(() {});
       return;
     }
-    if (session.tool == Tool.read && _dragFrom != null) {
+    if (_carried != null) {
+      setState(() {});
+      return;
+    }
+    if ((session.tool == Tool.read || session.placing is PlacingMark) &&
+        _dragFrom != null) {
       unawaited(
         session
             .selectText(page, _points(_dragFrom!), _points(local))
@@ -1487,6 +1702,30 @@ class _PageSheetState extends State<PageSheet> {
       return;
     }
     final from = _dragFrom, to = _dragTo;
+    if (_carried case final note?) {
+      final by = from == null || to == null
+          ? Offset.zero
+          : (to - from) / widget.zoom;
+      setState(() {
+        _carried = null;
+        _dragFrom = _dragTo = null;
+      });
+      if (by.distance < 1) return;
+      await attempt(
+        context,
+        () => session.changeComment(
+          note,
+          at: (note.box.left + by.dx, note.box.top + by.dy),
+        ),
+      );
+      return;
+    }
+    if (session.placing case PlacingMark(:final kind)) {
+      setState(() => _dragFrom = _dragTo = null);
+      // The selection under the last bit of the drag may still be on its way.
+      await attempt(context, () => session.markDragged(kind));
+      return;
+    }
     final moving = _moving;
     final sized = _sized, drewWidth = _drawingWidth;
     final circled = _circling;
@@ -1582,7 +1821,15 @@ class _PageSheetState extends State<PageSheet> {
       hover = text ? null : (line ?? model?.drawingAt(x, y));
       action = action || hover != null;
     }
+    final comment = session.placing == null && _dragFrom == null
+        ? _commentAt(x, y)
+        : null;
+    if (session.placing == null && _commentUnder(x, y) != null) {
+      action = true;
+      text = false;
+    }
     if (!identical(hover, _hover) ||
+        !identical(comment, _overComment) ||
         action != _overAction ||
         text != _overText ||
         corner != _overCorner ||
@@ -1592,6 +1839,7 @@ class _PageSheetState extends State<PageSheet> {
         overPicked != _overPicked) {
       setState(() {
         _hover = hover;
+        _overComment = comment;
         _overAction = action;
         _overText = text;
         _overCorner = corner;
@@ -1783,6 +2031,7 @@ class _PageSheetState extends State<PageSheet> {
             onHover: (e) => _pointerAt(e.localPosition),
             onExit: (_) {
               if (_hover != null ||
+                  _overComment != null ||
                   _overAction ||
                   _overPicked ||
                   _overBlock != null ||
@@ -1790,6 +2039,7 @@ class _PageSheetState extends State<PageSheet> {
                   _overCorner != null) {
                 setState(() {
                   _hover = null;
+                  _overComment = null;
                   _overAction = false;
                   _overPicked = false;
                   _overBlock = null;
@@ -1882,6 +2132,18 @@ class _PageSheetState extends State<PageSheet> {
                       caret: _caretOn || typedSelection.isNotEmpty
                           ? caret
                           : null,
+                      comments: [
+                        if (picked is PickedComment && picked.page == page)
+                          for (final b in picked.comment.boxes)
+                            _carried == null ? b : _carriedBox(b),
+                        if (_carried case final note?
+                            when picked is! PickedComment)
+                          _carriedBox(note.box),
+                      ],
+                      bookmarks: [
+                        for (final m in session.bookmarks)
+                          if (m.page == page) m.y,
+                      ],
                       ink: context.accent,
                       frameColor:
                           (session.typing?.trouble ?? shaping?.trouble) == null
@@ -1889,6 +2151,9 @@ class _PageSheetState extends State<PageSheet> {
                           : context.warn,
                     ),
                   ),
+                  if (_overComment case final c?
+                      when c.text.trim().isNotEmpty && picked is! PickedComment)
+                    _cardOf(c, size),
                 ],
               ),
             ),
@@ -1992,6 +2257,12 @@ class _Marks extends CustomPainter {
   final Box? pickedField;
   final Offset drag;
   final List<Box> fields, suggested, links;
+
+  /// The lines of the comment that is picked, or where a note is dragged to.
+  final List<Box> comments;
+
+  /// The heights that are bookmarked; null for the page as a whole.
+  final List<double?> bookmarks;
   final Color paper,
       hitColor,
       hitNow,
@@ -2041,6 +2312,8 @@ class _Marks extends CustomPainter {
     required this.agentSoft,
     required this.typedSelection,
     required this.caret,
+    required this.comments,
+    required this.bookmarks,
     required this.ink,
     required this.frameColor,
   });
@@ -2266,6 +2539,28 @@ class _Marks extends CustomPainter {
         line
           ..color = accent
           ..strokeWidth = 1.5,
+      );
+    }
+    for (final b in comments) {
+      canvas.drawRRect(
+        RRect.fromRectAndRadius(_rect(b, 2), const Radius.circular(3)),
+        line
+          ..color = accent
+          ..strokeWidth = 1.5,
+      );
+    }
+    // A ribbon at the edge of the sheet for each bookmark.
+    for (final y in bookmarks) {
+      final top = y == null ? 0.0 : y * zoom, right = size.width - 14;
+      canvas.drawPath(
+        Path()..addPolygon([
+          Offset(right - 12, top),
+          Offset(right, top),
+          Offset(right, top + 20),
+          Offset(right - 6, top + 15),
+          Offset(right - 12, top + 20),
+        ], true),
+        fill..color = accent.withValues(alpha: .8),
       );
     }
     for (final q in typedSelection) {

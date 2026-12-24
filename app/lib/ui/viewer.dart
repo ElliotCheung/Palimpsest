@@ -7,6 +7,7 @@ import 'package:palimpsest_core/palimpsest_core.dart';
 import '../host.dart';
 import '../session.dart';
 import '../view_state.dart';
+import 'doc_page.dart' show DocActions;
 import 'page_images.dart';
 import 'page_sheet.dart';
 import 'theme.dart';
@@ -20,6 +21,9 @@ class DocViewer extends StatefulWidget {
   final DocSession session;
   final PageImages images;
   final ViewState view;
+
+  /// What the menus over the pages offer.
+  final DocActions? actions;
   final ValueChanged<String>? onAddress;
   final ValueChanged<Suggestion>? onSuggestion;
   final void Function(Typing typed, bool kept)? onTyped;
@@ -36,6 +40,7 @@ class DocViewer extends StatefulWidget {
     required this.session,
     required this.images,
     required this.view,
+    this.actions,
     this.onAddress,
     this.onSuggestion,
     this.onTyped,
@@ -131,6 +136,18 @@ class _DocViewerState extends State<DocViewer> {
   void _scrolled() {
     if (_tops.isEmpty || !_vertical.hasClients) return;
     session.page = _pageAt(_vertical.offset + _viewport * 0.35);
+    _sayPlace();
+  }
+
+  /// The place at the head of the window, as a jump to it would put it there.
+  void _sayPlace() {
+    final at = _vertical.offset + 60;
+    final page = _pageAt(at);
+    session.place.value = (
+      page: page,
+      y: ((at - _tops[page]) / _zoom).clamp(0.0, session.info.sizes[page].$2),
+      top: _tops[page] >= _vertical.offset,
+    );
   }
 
   void _jump() {
@@ -286,6 +303,7 @@ class _DocViewerState extends State<DocViewer> {
                 images: widget.images,
                 page: index,
                 zoom: zoom,
+                actions: widget.actions,
                 onAddress: widget.onAddress,
                 onSuggestion: widget.onSuggestion,
                 onTyped: widget.onTyped,

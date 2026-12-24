@@ -81,6 +81,13 @@ void Doc::touched(int page) {
   }
 }
 
+void Doc::marked(int page) {
+  const auto have = models.find(page);
+  const bool holds = have != models.end() && have->second->revision == pageRev(page);
+  touched(page);
+  if (holds) models[page]->revision = pageRev(page);
+}
+
 void Doc::touchedAll() {
   reachedAll = true;
   forgetLeads(*this, -1);
@@ -225,6 +232,17 @@ json documentInfo(Doc& doc) {
     canUndo = pdf_can_undo(c, doc.pdf);
     canRedo = pdf_can_redo(c, doc.pdf);
   });
+  // The name a PDF gives itself: it stays the same when the file is moved,
+  // and when it is saved again.
+  std::string id;
+  guard([&] {
+    pdf_obj* const own = pdf_array_get(c, pdf_dict_get(c, pdf_trailer(c, doc.pdf), PDF_NAME(ID)), 0);
+    const unsigned char* const bytes = reinterpret_cast<const unsigned char*>(pdf_to_str_buf(c, own));
+    for (size_t i = 0, n = std::min<size_t>(pdf_to_str_len(c, own), 32); i < n; i++) {
+      id += "0123456789abcdef"[bytes[i] >> 4];
+      id += "0123456789abcdef"[bytes[i] & 15];
+    }
+  });
   // The file as the last save left it, where that save set or took off a
   // password: whoever did that has every right over it.
   const bool left = !doc.protectAs.empty();
@@ -257,7 +275,10 @@ json documentInfo(Doc& doc) {
       {"mayCopy", free || (permissions & PDF_PERM_COPY) != 0},
       {"mayChange", free || (permissions & PDF_PERM_MODIFY) != 0},
       {"mayFill", free || (permissions & (PDF_PERM_FORM | PDF_PERM_ANNOTATE | PDF_PERM_MODIFY)) != 0},
+      {"mayComment", free || (permissions & PDF_PERM_ANNOTATE) != 0},
+      {"mayArrange", free || (permissions & (PDF_PERM_MODIFY | PDF_PERM_ASSEMBLE)) != 0},
       {"mayUnprotect", free},
+      {"id", id},
       {"repaired", repaired != 0},
       {"fields", fields},
       {"xfa", xfa != 0},
@@ -398,6 +419,8 @@ json undoRedo(Doc& doc, bool redo) {
       doc.touchedAll();
     } else {
       doc.led = doc.led || step->leads;
+      // An entry of the contents may have come or gone.
+      if (step->leads) forgetLeads(doc, -1);
       // Each of its pages is as it was read on the other side of the step.
       std::map<int, std::shared_ptr<PageModel>> read;
       for (const auto& entry : step->pages) {

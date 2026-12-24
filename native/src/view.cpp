@@ -2,12 +2,72 @@
 // selection, the outline and links.
 #include "engine.h"
 
+#include <cmath>
 #include <cstdlib>
 #include <cstring>
 
 namespace palimpsest {
 
 namespace {
+
+// So many letters in a row without a space are no word, but a line that was
+// set tight: its spaces are too narrow for MuPDF to see them.
+bool tight(const fz_stext_line* line) {
+  int row = 0;
+  for (const fz_stext_char* ch = line->first_char; ch; ch = ch->next) {
+    row = ch->c == ' ' || ch->c == '-' || ch->c == '/' || isCjk(static_cast<char32_t>(ch->c)) ? 0 : row + 1;
+    if (row > 24) return true;
+  }
+  return false;
+}
+
+// Puts the spaces of tight lines in, where the page as it is edited has them:
+// words are found, copied and read as they stand there.
+void spaceOut(Doc& doc, int page, fz_stext_page* text) {
+  std::shared_ptr<PageModel> model;
+  for (fz_stext_block* block = text->first_block; block; block = block->next) {
+    if (block->type != FZ_STEXT_BLOCK_TEXT) continue;
+    for (fz_stext_line* line = block->u.t.first_line; line; line = line->next) {
+      if (!tight(line)) continue;
+      if (!model) model = modelOf(doc, page);
+      const fz_point at = line->first_char->origin, end = line->last_char->origin;
+      for (const Line& own : model->lines) {
+        // The same line: it starts on this one's baseline.
+        const fz_point from = fz_make_point(at.x - own.origin.x, at.y - own.origin.y);
+        const fz_point to = fz_make_point(end.x - own.origin.x, end.y - own.origin.y);
+        if (std::fabs(dot(from, own.up)) > 0.1f * own.em || std::fabs(dot(to, own.up)) > 0.1f * own.em) continue;
+        fz_stext_char* ch = line->first_char;
+        float along = 0;
+        for (const LineAtom& atom : own.atoms) {
+          const float mid = along + atom.w / 2;
+          along += atom.w;
+          if (atom.text != U" ") continue;
+          auto start = [&](const fz_stext_char* one) {
+            return dot(fz_make_point(one->origin.x - own.origin.x, one->origin.y - own.origin.y), own.dir);
+          };
+          while (ch->next && start(ch->next) < mid) ch = ch->next;
+          if (!ch->next || start(ch) > mid || ch->c == ' ' || ch->next->c == ' ') continue;
+          guard([&] {
+            fz_context* c = ctx();
+            fz_stext_char* const made = static_cast<fz_stext_char*>(fz_pool_alloc(c, text->pool, sizeof(fz_stext_char)));
+            *made = *ch;
+            made->c = ' ';
+            made->flags |= FZ_STEXT_SYNTHETIC;
+            made->origin = fz_make_point(own.origin.x + own.dir.x * (mid - atom.w / 2), own.origin.y + own.dir.y * (mid - atom.w / 2));
+            made->quad = fz_make_quad(ch->quad.ur.x, ch->quad.ur.y, ch->next->quad.ul.x, ch->next->quad.ul.y,
+                                      ch->quad.lr.x, ch->quad.lr.y, ch->next->quad.ll.x, ch->next->quad.ll.y);
+            made->font = fz_keep_font(c, ch->font);
+            made->next = ch->next;
+            ch->next = made;
+          });
+          ch = ch->next->next;
+        }
+      }
+    }
+  }
+}
+
+}  // namespace
 
 fz_stext_page* stextOf(Doc& doc, int page) {
   auto found = doc.stext.find(page);
@@ -26,10 +86,15 @@ fz_stext_page* stextOf(Doc& doc, int page) {
     text = fz_new_stext_page_from_page_number(c, &doc.pdf->super, page, &options);
   });
   doc.stext[page] = text;
+  try {
+    spaceOut(doc, page, text);
+  } catch (const Error&) {
+    // The page is read as MuPDF reads it.
+  }
   return text;
 }
 
-fz_point pointOf(const json& value) {
+static fz_point pointOf(const json& value) {
   if (!value.is_array() || value.size() != 2) throw Error("bad-request", "A point is [x, y].");
   return fz_make_point(value[0].get<float>(), value[1].get<float>());
 }
@@ -40,14 +105,21 @@ void appendUtf8(std::string& out, int ch) {
   out.append(buffer, n);
 }
 
-json outlineJson(fz_context* c, fz_document* base, fz_outline* node, int depth) {
+namespace {
+
+// `item`: the same entry as the file has it, for its number; null once the two
+// no longer go together (a file may be damaged).
+json outlineJson(fz_context* c, fz_document* base, fz_outline* node, pdf_obj* item, int depth) {
   json list = json::array();
-  for (; node; node = node->next) {
-    json item = {{"title", node->title ? node->title : ""}, {"page", node->page.page}};
-    if (node->page.page >= 0) item["y"] = node->y;
-    if (node->uri && fz_is_external_link(c, node->uri)) item["uri"] = node->uri;
-    if (node->down && depth < 12) item["children"] = outlineJson(c, base, node->down, depth + 1);
-    list.push_back(std::move(item));
+  for (; node; node = node->next, item = pdf_dict_get(c, item, PDF_NAME(Next))) {
+    const char* const title = node->title ? node->title : "";
+    if (item && std::strcmp(title, pdf_dict_get_text_string(c, item, PDF_NAME(Title))) != 0) item = nullptr;
+    json entry = {{"title", title}, {"page", node->page.page}, {"entry", pdf_is_indirect(c, item) ? pdf_to_num(c, item) : 0}};
+    if (node->page.page >= 0) entry["y"] = std::isfinite(node->y) ? node->y : 0.0f;
+    if (node->uri && fz_is_external_link(c, node->uri)) entry["uri"] = node->uri;
+    if (node->down && depth < 12)
+      entry["children"] = outlineJson(c, base, node->down, pdf_dict_get(c, item, PDF_NAME(First)), depth + 1);
+    list.push_back(std::move(entry));
   }
   return list;
 }
@@ -387,7 +459,8 @@ json outlineOf(Doc& doc) {
     fz_var(outline);
     fz_try(c) {
       outline = fz_load_outline(c, &doc.pdf->super);
-      items = outlineJson(c, &doc.pdf->super, outline, 0);
+      pdf_obj* const root = pdf_dict_getp(c, pdf_trailer(c, doc.pdf), "Root/Outlines");
+      items = outlineJson(c, &doc.pdf->super, outline, pdf_dict_get(c, root, PDF_NAME(First)), 0);
     }
     fz_always(c) fz_drop_outline(c, outline);
     fz_catch(c) fz_rethrow(c);

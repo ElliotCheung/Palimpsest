@@ -456,6 +456,22 @@ using Changes = std::map<int, Mods>;
 
 // ---------------------------------------------------------------- doc -----
 
+// A PDF object that is held on to.
+class Held {
+ public:
+  explicit Held(pdf_obj* obj) : obj_(obj) {}
+  Held(Held&& o) noexcept : obj_(o.obj_) { o.obj_ = nullptr; }
+  Held& operator=(Held&& o) noexcept {
+    std::swap(obj_, o.obj_);
+    return *this;
+  }
+  ~Held() { pdf_drop_obj(ctx(), obj_); }
+  pdf_obj* get() const { return obj_; }
+
+ private:
+  pdf_obj* obj_ = nullptr;
+};
+
 struct Doc {
   int id = 0;
   std::string path;
@@ -507,6 +523,7 @@ struct Doc {
 
   ~Doc();
   void touched(int page);   // a page changed
+  void marked(int page);    // only what lies over it did: its words and pictures are as they were read
   void touchedAll();
   int pageRev(int page) const;
 };
@@ -585,6 +602,8 @@ json exportImage(Doc& doc, const json& request);
 // drop; null when that draw shows none.
 fz_image* imageOfDraw(Doc& doc, int page, int op);
 json pageText(Doc& doc, const json& request);
+fz_stext_page* stextOf(Doc& doc, int page);
+void appendUtf8(std::string& out, int ch);
 // The words of a page (wordsIn), read from the page as it stands now.
 const std::set<std::u32string>& wordsOfPage(Doc& doc, int page);
 json searchText(Doc& doc, const json& request);
@@ -598,6 +617,22 @@ uint8_t* renderPage(Doc& doc, const json& request, int* width, int* height);
 // The links of a page changed, or of all (-1): what is known of them is let
 // go of.
 void forgetLeads(Doc& doc, int page);
+// The pages by number, as something in the file refers to them.
+std::map<int, Held> refsOf(Doc& doc, const std::set<int>& pages);
+// What belongs to a mark on its page, the window its comment opens in and the
+// answers to that, with theirs, goes with it to another one, or with it from
+// the file. `group`: the numbers of all these, kept by the caller, as MuPDF
+// may leave this by longjmp.
+void takeAlong(fz_context* c, pdf_obj* mark, pdf_obj* from, pdf_obj* to, std::vector<int>& group);
+
+// contents.cpp
+json editContents(Doc& doc, const json& request);
+
+// comments.cpp
+json commentsOf(Doc& doc, const json& request);
+json addComment(Doc& doc, const json& request);
+json changeComment(Doc& doc, const json& request);
+json removeComment(Doc& doc, const json& request);
 
 // forms.cpp
 json widgetsOf(Doc& doc, const json& request);

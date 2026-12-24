@@ -3,22 +3,27 @@ import 'dart:async';
 import 'package:fluent_ui/fluent_ui.dart';
 import 'package:palimpsest_core/palimpsest_core.dart';
 import 'package:paper_clay/agent.dart';
-import 'package:paper_clay/lists.dart';
 import 'package:paper_clay/tokens.dart';
 
 import '../session.dart';
 import '../view_state.dart';
+import 'comments.dart';
 import 'dialogs.dart';
+import 'doc_page.dart' show DocActions;
 import 'page_images.dart';
 import 'page_sheet.dart';
+import 'side_places.dart';
 import 'theme.dart';
 import 'widgets/common.dart';
 import 'widgets/kit.dart';
+import 'widgets/side_tabs.dart';
 
 /// What the sidebar lists of the open file: its pages, its own table of
-/// contents, or what was changed and what an assistant suggests.
+/// contents, the places the person bookmarked, the comments on it, or what was
+/// changed and what an assistant suggests.
 class SidePane extends StatelessWidget {
   final DocSession session;
+  final DocActions actions;
 
   /// The pages drawn small.
   final PageImages thumbs;
@@ -26,6 +31,7 @@ class SidePane extends StatelessWidget {
   const SidePane({
     super.key,
     required this.session,
+    required this.actions,
     required this.thumbs,
     required this.view,
   });
@@ -41,16 +47,20 @@ class SidePane extends StatelessWidget {
         children: [
           Padding(
             padding: const EdgeInsets.fromLTRB(8, 6, 8, 8),
-            child: Segmented<SideView>(
+            child: SideTabs<SideView>(
               keyPrefix: 'side-view',
               items: [
-                (SideView.pages, 'Pages'),
-                (SideView.contents, 'Contents'),
+                (SideView.pages, AppIcons.pages, 'Pages'),
+                (SideView.contents, AppIcons.outline, 'Contents'),
+                (SideView.bookmarks, AppIcons.bookmark, 'Bookmarks'),
+                (SideView.comments, AppIcons.comment, 'Comments'),
                 (
                   SideView.changes,
+                  AppIcons.history,
                   waiting == 0 ? 'Changes' : 'Changes ($waiting)',
                 ),
               ],
+              waiting: {SideView.changes: waiting},
               selected: view.view,
               onChanged: (v) => view.view = v,
             ),
@@ -58,7 +68,15 @@ class SidePane extends StatelessWidget {
           Expanded(
             child: switch (view.view) {
               SideView.pages => _Pages(session: session, thumbs: thumbs),
-              SideView.contents => _Contents(session: session),
+              SideView.contents => ContentsPane(
+                session: session,
+                actions: actions,
+              ),
+              SideView.bookmarks => BookmarksPane(
+                session: session,
+                actions: actions,
+              ),
+              SideView.comments => CommentsPane(session: session),
               SideView.changes => _Changes(session: session),
             },
           ),
@@ -250,65 +268,6 @@ class _PagesState extends State<_Pages> {
                 ),
               ],
             ),
-          ),
-        );
-      },
-    );
-  }
-}
-
-class _Contents extends StatefulWidget {
-  final DocSession session;
-  const _Contents({required this.session});
-
-  @override
-  State<_Contents> createState() => _ContentsState();
-}
-
-class _ContentsState extends State<_Contents> {
-  @override
-  void initState() {
-    super.initState();
-    unawaited(widget.session.outline().then((_) {}, onError: (_) {}));
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final outline = widget.session.outlineNow;
-    if (outline == null) return const SizedBox.shrink();
-    if (outline.isEmpty) {
-      return Padding(
-        padding: const EdgeInsets.all(16),
-        child: Text(
-          'This file has no table of contents of its own.',
-          style: context.caption,
-        ),
-      );
-    }
-    final rows = <(OutlineItem, int)>[];
-    void add(List<OutlineItem> items, int depth) {
-      for (final item in items) {
-        rows.add((item, depth));
-        add(item.children, depth + 1);
-      }
-    }
-
-    add(outline, 0);
-    return SideList(
-      itemCount: rows.length,
-      itemBuilder: (context, i) {
-        final (item, depth) = rows[i];
-        return Padding(
-          padding: EdgeInsets.only(left: 12.0 * depth.clamp(0, 4)),
-          child: SideRow(
-            item.title,
-            trailing: item.page < 0
-                ? null
-                : Text('${item.page + 1}', style: context.fine),
-            selected: false,
-            onPressed: item.page < 0
-                ? null
-                : () => widget.session.goTo(item.page, y: item.y),
           ),
         );
       },

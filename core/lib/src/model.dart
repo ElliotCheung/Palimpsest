@@ -75,6 +75,13 @@ class DocInfo {
   /// What may be done now. All true unless the file is protected and was
   /// not opened with its owner password.
   final bool mayPrint, mayCopy, mayChange, mayFill, mayUnprotect;
+
+  /// Whether comments may be made, and the contents changed.
+  final bool mayComment, mayArrange;
+
+  /// The name the PDF gives itself, or nothing: it stays the same when the
+  /// file is moved or saved again.
+  final String id;
   final int fields;
   final int revision;
   final bool changed, canUndo, canRedo;
@@ -97,6 +104,9 @@ class DocInfo {
     this.mayChange = true,
     this.mayFill = true,
     this.mayUnprotect = true,
+    this.mayComment = true,
+    this.mayArrange = true,
+    this.id = '',
     this.repaired = false,
     this.xfa = false,
     this.fields = 0,
@@ -129,6 +139,9 @@ class DocInfo {
     mayChange: j['mayChange'] != false,
     mayFill: j['mayFill'] != false,
     mayUnprotect: j['mayUnprotect'] != false,
+    mayComment: j['mayComment'] != false,
+    mayArrange: j['mayArrange'] != false,
+    id: j['id'] as String? ?? '',
     repaired: j['repaired'] == true,
     xfa: j['xfa'] == true,
     fields: j['fields'] as int? ?? 0,
@@ -723,21 +736,120 @@ class OutlineItem {
   final String title;
   final int page;
   final double y;
+
+  /// Its number in the file, to change it by; 0 when it cannot be changed.
+  final int entry;
   final List<OutlineItem> children;
   const OutlineItem({
     required this.title,
     required this.page,
     this.y = 0,
+    this.entry = 0,
     this.children = const [],
   });
   factory OutlineItem.fromJson(Json j) => OutlineItem(
     title: j['title'] as String? ?? '',
     page: j['page'] as int? ?? -1,
     y: _d(j['y'] ?? 0),
+    entry: j['entry'] as int? ?? 0,
     children: [
       for (final c in j['children'] as List? ?? const [])
         OutlineItem.fromJson(c as Json),
     ],
+  );
+
+  /// How many entries stand under it, with all of theirs.
+  int get under => children.fold(0, (n, c) => n + 1 + c.under);
+}
+
+/// What was answered to a comment, or the comment's own words.
+typedef Remark = ({String text, String author, DateTime? at});
+
+Remark _remark(Json j) => (
+  text: (j['text'] as String? ?? '')
+      .replaceAll('\r\n', '\n')
+      .replaceAll('\r', '\n'),
+  author: j['author'] as String? ?? '',
+  at: j['at'] == null
+      ? null
+      : DateTime.fromMillisecondsSinceEpoch((j['at'] as int) * 1000),
+);
+
+/// What a reader put over a page: words marked in a colour, underlined or
+/// struck out, a note, or something another program drew there.
+class PageComment {
+  final int page;
+
+  /// Its number among the annotations of its page, to change it by.
+  final int comment;
+
+  /// highlight, underline, strike, squiggly, note, box, drawing, stamp,
+  /// insertion or attachment.
+  final String kind;
+  final Box box;
+
+  /// The lines it lies over: [box] alone, or a box for each.
+  final List<Box> boxes;
+
+  /// What it says, who says it and when.
+  final Remark says;
+
+  /// The words it marks.
+  final String words;
+
+  /// Red, green and blue from 0 to 1; null when it has no colour.
+  final (double, double, double)? color;
+  final List<Remark> answers;
+
+  /// Whether it can be moved, coloured and removed, and whether what it says
+  /// can be changed.
+  final bool mayChange, mayWrite;
+
+  PageComment({
+    required this.page,
+    required this.comment,
+    required this.kind,
+    required this.box,
+    List<Box>? boxes,
+    this.says = (text: '', author: '', at: null),
+    this.words = '',
+    this.color,
+    this.answers = const [],
+    this.mayChange = true,
+    this.mayWrite = true,
+  }) : boxes = boxes ?? [box];
+
+  String get text => says.text;
+
+  /// Whether it lies over words, as a line or a colour.
+  bool get marks =>
+      const {'highlight', 'underline', 'strike', 'squiggly'}.contains(kind);
+
+  bool contains(double x, double y) => boxes.any((b) => b.contains(x, y));
+
+  factory PageComment.fromJson(Json j) => PageComment(
+    page: j['page'] as int,
+    comment: j['comment'] as int,
+    kind: j['kind'] as String,
+    box: Box.fromJson(j['box']),
+    boxes: j['boxes'] == null
+        ? null
+        : [for (final b in j['boxes'] as List) Box.fromJson(b)],
+    says: _remark(j),
+    words: j['words'] as String? ?? '',
+    color: switch (j['color']) {
+      [final num r, final num g, final num b] => (
+        r.toDouble(),
+        g.toDouble(),
+        b.toDouble(),
+      ),
+      _ => null,
+    },
+    answers: [
+      for (final a in j['answers'] as List? ?? const []) _remark(a as Json),
+    ],
+    mayChange: j['mayChange'] != false,
+    mayWrite: j['mayWrite'] != false,
   );
 }
 

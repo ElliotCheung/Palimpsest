@@ -590,6 +590,7 @@ class ShortcutsSheet extends StatelessWidget {
         ('Ctrl 0', 'Fit the page to the window’s width'),
         ('Ctrl wheel', 'Larger or smaller'),
         ('F2', 'Switch between reading and editing'),
+        ('Ctrl D', 'Bookmark the page, or take its bookmark off'),
       ],
     ),
     (
@@ -597,6 +598,19 @@ class ShortcutsSheet extends StatelessWidget {
       [
         ('Drag', 'Select text; double-click selects a word'),
         ('Ctrl C', 'Copy what is selected'),
+      ],
+    ),
+    (
+      'Comments and contents',
+      [
+        ('Ctrl Shift H', 'Highlight what is selected, or what you drag over'),
+        ('Ctrl Shift U', 'Underline it'),
+        ('Ctrl Shift X', 'Strike it out'),
+        ('Ctrl Shift M', 'Comment on what is selected, or put a note'),
+        ('Click', 'On a highlight or a note: read it and write in it'),
+        ('Drag', 'Move a note'),
+        ('Right click', 'Bookmark a place, or add it to the contents'),
+        ('Ctrl Enter', 'Done with the comment; Esc takes back what you wrote'),
       ],
     ),
     (

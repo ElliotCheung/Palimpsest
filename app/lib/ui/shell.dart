@@ -10,6 +10,7 @@ import 'package:path/path.dart' as p;
 
 import '../agent/bridge.dart';
 import '../app_settings.dart';
+import '../bookmarks.dart';
 import '../engine.dart';
 import '../host.dart';
 import '../session.dart';
@@ -282,7 +283,12 @@ class AppShellState extends State<AppShell> {
     });
     final DocSession session;
     try {
-      session = await DocSession.open(widget.engine, path);
+      session = await DocSession.open(
+        widget.engine,
+        path,
+        bookmarks: widget.settings.bookmarks,
+      );
+      session.author = widget.settings.author;
     } finally {
       if (mounted) setState(() => _opening = null);
     }
@@ -675,6 +681,109 @@ class AppShellState extends State<AppShell> {
     session.takeKeys();
   }
 
+  // -------------------------------------------------------------------
+  // Comments, bookmarks and the contents.
+
+  Future<void> _markWords(String kind, {bool write = false}) async {
+    final session = _session;
+    if (session == null || session.locked) return;
+    session.author = widget.settings.author;
+    await attempt(context, () => session.mark(kind, write: write));
+  }
+
+  /// A comment on the words in hand, or a note where the next click is.
+  void _comment() {
+    final session = _session;
+    if (session == null || session.locked) return;
+    if (session.hasToMark) {
+      unawaited(_markWords('highlight', write: true));
+    } else {
+      _note();
+    }
+  }
+
+  void _note() {
+    final session = _session;
+    if (session == null || session.locked) return;
+    session.author = widget.settings.author;
+    session.placing = const PlacingNote();
+  }
+
+  void _bookmark() {
+    final session = _session;
+    if (session == null || session.locked) return;
+    session.toggleBookmark(session.page);
+    showToast(
+      context,
+      session.pageMark(session.page) == null
+          ? 'Took the bookmark off page ${session.page + 1}'
+          : 'Bookmarked page ${session.page + 1}',
+    );
+  }
+
+  static String _oneLine(String words) {
+    final line = words.trim().replaceAll(RegExp(r'\s+'), ' ');
+    return line.length <= 80 ? line : '${line.substring(0, 80).trimRight()}…';
+  }
+
+  Future<void> _bookmarkPlace(int page, double y, {String words = ''}) async {
+    final session = _session;
+    if (session == null) return;
+    await attempt(context, () async {
+      var name = _oneLine(words), at = y;
+      if (name.isEmpty) {
+        final line = await session.lineFrom(page, y);
+        (name, at) = (line.words, line.y);
+      }
+      // Bookmarks are kept outside the file: nothing it says goes there when
+      // it is protected.
+      if (name.isEmpty || session.info.encrypted) name = 'Page ${page + 1}';
+      session.bookmarks = [...session.bookmarks, Bookmark(page, name, at)];
+      _view.sidebarOpen = true;
+      _view.view = SideView.bookmarks;
+    });
+  }
+
+  Future<void> _addEntry({(int, double)? at}) async {
+    final session = _session;
+    if (session == null || session.locked) return;
+    final found = await attempt(context, () async {
+      if (at == null) {
+        if (session.picked case PickedText(
+          :final page,
+          :final quads,
+          :final text,
+        )) {
+          return (
+            page: page,
+            y: quads.first.bounds.top - 2,
+            name: _oneLine(text),
+          );
+        }
+      }
+      final here = session.place.value;
+      final (page, y) = at ?? (here.page, here.top ? 0.0 : here.y);
+      final line = await session.lineFrom(page, y);
+      return (page: page, y: line.y, name: line.words);
+    });
+    if (found == null || !mounted) return;
+    final name = await showTextPrompt(
+      context,
+      title: 'Add to the contents',
+      label: 'Its name, for page ${found.page + 1}',
+      initial: found.name,
+      action: 'Add',
+    );
+    if (name == null || name.trim().isEmpty || !mounted || session.disposed) {
+      return;
+    }
+    await attempt(context, () async {
+      await session.addEntry(name, found.page, found.y < 0 ? 0 : found.y);
+      _view.sidebarOpen = true;
+      _view.view = SideView.contents;
+    });
+  }
+
   /// A link that leaves the file: says where it goes, and opens it only on
   /// the person's word.
   void _openAddress(String address) {
@@ -809,6 +918,11 @@ class AppShellState extends State<AppShell> {
     openAddress: _openAddress,
     link: _link,
     showSuggestion: _showSuggestion,
+    mark: _markWords,
+    note: _note,
+    bookmark: _bookmark,
+    bookmarkPlace: _bookmarkPlace,
+    addEntry: _addEntry,
   );
 
   // -------------------------------------------------------------------
@@ -868,6 +982,58 @@ class AppShellState extends State<AppShell> {
             onRun: _insertSignature,
           ),
         ],
+        if (session.info.mayComment) ...[
+          PaletteItem(
+            group: 'Actions',
+            icon: AppIcons.highlight,
+            label: 'Highlight words',
+            detail: shortcut('Ctrl Shift H'),
+            keywords: 'comment mark annotate marker',
+            onRun: () => _markWords('highlight'),
+          ),
+          PaletteItem(
+            group: 'Actions',
+            icon: AppIcons.underline,
+            label: 'Underline words',
+            detail: shortcut('Ctrl Shift U'),
+            keywords: 'comment mark annotate',
+            onRun: () => _markWords('underline'),
+          ),
+          PaletteItem(
+            group: 'Actions',
+            icon: AppIcons.strike,
+            label: 'Strike words out',
+            detail: shortcut('Ctrl Shift X'),
+            keywords: 'comment mark annotate cross',
+            onRun: () => _markWords('strike'),
+          ),
+          PaletteItem(
+            group: 'Actions',
+            icon: AppIcons.note,
+            label: 'Add a note',
+            detail: shortcut('Ctrl Shift M'),
+            keywords: 'comment sticky annotate remark',
+            onRun: _note,
+          ),
+        ],
+        PaletteItem(
+          group: 'Actions',
+          icon: AppIcons.bookmark,
+          label: session.pageMark(session.page) == null
+              ? 'Bookmark this page'
+              : 'Take the bookmark off this page',
+          detail: shortcut('Ctrl D'),
+          keywords: 'favourite favorite remember place',
+          onRun: _bookmark,
+        ),
+        if (session.info.mayArrange)
+          PaletteItem(
+            group: 'Actions',
+            icon: AppIcons.outline,
+            label: 'Add the place in view to the contents',
+            keywords: 'outline toc chapter heading entry',
+            onRun: _addEntry,
+          ),
         if (session.changed)
           PaletteItem(
             group: 'Actions',
@@ -1001,6 +1167,17 @@ class AppShellState extends State<AppShell> {
       }
 
       outline(session.outlineNow ?? const []);
+      for (final m in session.bookmarks) {
+        items.add(
+          PaletteItem(
+            group: 'Bookmarks',
+            icon: AppIcons.bookmark,
+            label: m.name,
+            detail: 'Page ${m.page + 1}',
+            onRun: () => session.goTo(m.page, y: m.y),
+          ),
+        );
+      }
       for (var i = 0; i < session.pageCount; i++) {
         items.add(
           PaletteItem(
@@ -1067,6 +1244,14 @@ class AppShellState extends State<AppShell> {
           const SingleActivator(LogicalKeyboardKey.f3): session.nextHit,
           const SingleActivator(LogicalKeyboardKey.f3, shift: true): () =>
               session.nextHit(-1),
+          command(LogicalKeyboardKey.keyD): _bookmark,
+          command(LogicalKeyboardKey.keyH, shift: true): () =>
+              _markWords('highlight'),
+          command(LogicalKeyboardKey.keyU, shift: true): () =>
+              _markWords('underline'),
+          command(LogicalKeyboardKey.keyX, shift: true): () =>
+              _markWords('strike'),
+          command(LogicalKeyboardKey.keyM, shift: true): _comment,
           command(LogicalKeyboardKey.keyS): _save,
           command(LogicalKeyboardKey.keyS, shift: true): _saveCopy,
           command(LogicalKeyboardKey.keyZ): _undo,
@@ -1102,6 +1287,10 @@ class AppShellState extends State<AppShell> {
                 unawaited(_removePicked(picked));
               case final PickedSeveral picked:
                 unawaited(_removePicked(picked));
+              case PickedComment(:final comment) when comment.mayChange:
+                unawaited(
+                  attempt(context, () => session.removeComment(comment)),
+                );
               default:
             }
           },
@@ -1226,7 +1415,12 @@ class AppShellState extends State<AppShell> {
               : null,
         ),
       ],
-      body: SidePane(session: session, thumbs: _thumbs!, view: _view),
+      body: SidePane(
+        actions: _actions,
+        session: session,
+        thumbs: _thumbs!,
+        view: _view,
+      ),
       foot: foot,
     );
   }

@@ -17,7 +17,13 @@
 //   picture {doc, page, scale?, clip?}        -> {png (base64), width, height}
 //   search {doc, query, from?, to?, limit?}   -> hits, each with its quads
 //   select {doc, page, a, b, unit?}           -> quads and the text between two points
-//   outline {doc}                 links {doc, page}
+//   outline {doc}                 -> the contents: title, page, y, entry (its
+//        number) and children of each
+//   links {doc, page}
+//   comments {doc, page?}         -> what readers put over the pages: kind
+//        (highlight, underline, strike, squiggly, note, box, drawing, stamp,
+//        insertion, attachment), box, boxes, text, author, at, color, words
+//        (those it marks), answers
 //   widgets {doc, page}           field {doc, page, widget, value? | on?}
 //   editLine {doc, page, line, text, fit?, revision?}
 //   replace {doc, page, find, replace, occurrence?, fit?, revision?}
@@ -53,6 +59,16 @@
 //   exportImage {doc, page, drawing, path?}   a picture as the file holds it,
 //        written as a JPEG (byte for byte) or a PNG; without path, only
 //        which of the two and its size in pixels
+//   editContents {doc, add: {title, to: {page, y}, under?, after?} |
+//        entry, title?, to? | entry, move: {under?, after?} | entry,
+//        remove: true}            -> entry
+//        An entry is named by its number; under 0 is the list itself, after 0
+//        the first place there. What stands under an entry goes with it.
+//   addComment {doc, kind, parts: [{page, boxes | quads, revision?}] |
+//        page, x, y (kind note), text?, color?: [r, g, b], author?}
+//        -> made: [{page, comment}]
+//   changeComment {doc, page, comment, text?, color?, x?, y?, revision?}
+//   removeComment {doc, page, comment, revision?}
 //   fontList {}                   the font families of this computer
 //   undo {doc}   redo {doc}   history {doc}
 //   What changes a document answers with touched: [pages], the pages to read
@@ -67,7 +83,8 @@
 // A protected file that was not opened with its owner password keeps to what
 // its owner allowed: a change, a filled field or a change of protection is
 // refused with the code "restricted". unlock with the owner password lifts
-// that; info says so in restricted, mayChange, mayCopy and mayPrint.
+// that; info says so in restricted, mayChange, mayComment, mayArrange (the
+// contents), mayCopy and mayPrint.
 //   version {}
 //
 // palimpsest_render takes {doc, page, scale, clip?} and returns RGBA pixels, four
@@ -148,6 +165,7 @@ json dispatch(const json& request) {
   if (op == "select") return selectText(doc, request);
   if (op == "outline") return outlineOf(doc);
   if (op == "links") return linksOf(doc, request);
+  if (op == "comments") return commentsOf(doc, request);
   if (op == "widgets") return widgetsOf(doc, request);
   if (op == "field") {
     requirePermission(doc, PDF_PERM_FORM | PDF_PERM_ANNOTATE | PDF_PERM_MODIFY,
@@ -168,6 +186,20 @@ json dispatch(const json& request) {
                       "This file's owner does not allow changes. With the owner password they can "
                       "be made.");
     return changed(change->second(doc, request));
+  }
+  static const std::map<std::string, Change> comments = {
+      {"addComment", addComment}, {"changeComment", changeComment}, {"removeComment", removeComment}};
+  if (const auto change = comments.find(op); change != comments.end()) {
+    requirePermission(doc, PDF_PERM_ANNOTATE,
+                      "This file's owner does not allow comments. With the owner password they can be "
+                      "made.");
+    return changed(change->second(doc, request));
+  }
+  if (op == "editContents") {
+    requirePermission(doc, PDF_PERM_MODIFY | PDF_PERM_ASSEMBLE,
+                      "This file's owner does not allow its contents to be changed. With the owner "
+                      "password they can be.");
+    return changed(editContents(doc, request));
   }
   if (op == "undo") return changed(undoRedo(doc, false));
   if (op == "redo") return changed(undoRedo(doc, true));

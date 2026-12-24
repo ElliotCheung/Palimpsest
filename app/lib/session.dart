@@ -6,6 +6,7 @@ import 'package:flutter/foundation.dart';
 import 'package:palimpsest_core/palimpsest_core.dart';
 import 'package:path/path.dart' as p;
 
+import 'bookmarks.dart';
 import 'engine.dart';
 
 /// What a click on the page does: [read] selects text, follows links and
@@ -237,6 +238,19 @@ class PlacingBlock extends Placing {
   const PlacingBlock(this.from);
 }
 
+/// Words to be marked as a comment: each drag over some marks them, until it is
+/// put away.
+class PlacingMark extends Placing {
+  /// highlight, underline or strike.
+  final String kind;
+  const PlacingMark(this.kind);
+}
+
+/// A note: the next click says where.
+class PlacingNote extends Placing {
+  const PlacingNote();
+}
+
 /// New text being typed where there was none: where it starts and how it
 /// is set.
 class NewText {
@@ -276,6 +290,41 @@ class PickedText extends Picked {
   final String text;
   PickedText(this.page, this.quads, this.text);
 }
+
+/// A comment on a page, picked to be read, answered to or changed.
+class PickedComment extends Picked {
+  @override
+  int get page => comment.page;
+  final PageComment comment;
+
+  /// What the person has it say now. It is kept when they go on to anything
+  /// else ([DocSession.keepDraft]).
+  String draft;
+
+  /// Whether the keys go to its words at once: it was just made for them.
+  final bool write;
+  bool _kept = false;
+  PickedComment(this.comment, {this.write = false}) : draft = comment.text;
+
+  bool get edited => !_kept && draft.trimRight() != comment.text.trimRight();
+}
+
+/// The ways an entry of the contents can go in the list.
+enum EntryMove { up, down, inward, outward }
+
+/// The colours a comment can have, as other readers have them too: red, green
+/// and blue from 0 to 1. They are the file's, whatever the window looks like.
+const commentColors = <(String, (double, double, double))>[
+  ('Yellow', (1, 0.82, 0.28)),
+  ('Green', (0.45, 0.78, 0.45)),
+  ('Blue', (0.42, 0.68, 0.95)),
+  ('Pink', (0.96, 0.55, 0.68)),
+  ('Red', (0.85, 0.25, 0.2)),
+];
+
+/// The place at the head of the window: a page and how far down it, and
+/// whether the page's own head is in view there.
+typedef PlaceInView = ({int page, double y, bool top});
 
 /// Where a caret is drawn: its page, and its foot and its head there, in
 /// points.
@@ -548,13 +597,23 @@ class DocSession extends ChangeNotifier {
     changed: false,
   );
 
-  DocSession._(this.engine, this._info);
+  DocSession._(this.engine, this._info, this._store);
+
+  final BookmarkStore _store;
 
   /// Opens [path]. A file that needs a password comes back [locked]; call
   /// [unlock] with what the person types.
-  static Future<DocSession> open(Engine engine, String path) async {
+  static Future<DocSession> open(
+    Engine engine,
+    String path, {
+    BookmarkStore? bookmarks,
+  }) async {
     final info = DocInfo.fromJson(await engine.call('open', {'path': path}));
-    final session = DocSession._(engine, info);
+    final session = DocSession._(
+      engine,
+      info,
+      bookmarks ?? BookmarkStore.memory(),
+    );
     if (!info.locked) await session._refreshHistory();
     return session;
   }
@@ -568,6 +627,7 @@ class DocSession extends ChangeNotifier {
     _disposed = true;
     _letGo();
     jump.dispose();
+    place.dispose();
     busy.dispose();
     unplaced.dispose();
     _caretMoves.dispose();
@@ -775,9 +835,11 @@ class DocSession extends ChangeNotifier {
         : para.inBlocksOf(await _paragraph(para.pages.first, para.lines.first));
   }
 
-  /// Reads [page]'s form fields and links, once, for the viewer.
+  /// Reads [page]'s form fields, links and comments, once, for the viewer.
   Future<void> extras(int page) {
-    if (_fields.containsKey(page) && _links.containsKey(page)) {
+    if (_fields.containsKey(page) &&
+        _links.containsKey(page) &&
+        _comments.containsKey(page)) {
       return Future.value();
     }
     return _extrasWork[page] ??= _serial(() async {
@@ -794,6 +856,7 @@ class DocSession extends ChangeNotifier {
           for (final l in (await engine.call('links', args))['links'] as List)
             PageLink.fromJson(l as Json),
         ];
+        _comments[page] = await _commentsOf(page);
         _changed();
       } finally {
         _extrasWork.remove(page);
@@ -834,12 +897,16 @@ class DocSession extends ChangeNotifier {
     _models.remove(page);
     _fields.remove(page);
     _links.remove(page);
+    _comments.remove(page);
+    _commentsOld = true;
     _stamps[page] = (_stamps[page] ?? 0) + 1;
   }
 
   void _touchedAll() {
     _models.clear();
     _fields.clear();
+    _comments.clear();
+    _commentsOld = true;
     _allStamp++;
   }
 
@@ -860,6 +927,7 @@ class DocSession extends ChangeNotifier {
   set tool(Tool value) {
     if (value == _tool) return;
     _tool = value;
+    _leave(_picked);
     _picked = null;
     _letGo();
     unawaited(_finish().catchError((_) {}));
@@ -876,6 +944,10 @@ class DocSession extends ChangeNotifier {
     _changed();
   }
 
+  /// The place at the head of the window: a page and how far down it. The
+  /// viewer says it.
+  final place = ValueNotifier<PlaceInView>((page: 0, y: 0, top: true));
+
   /// Where the viewer is asked to go; it listens.
   final jump = ValueNotifier<Jump?>(null);
 
@@ -889,6 +961,7 @@ class DocSession extends ChangeNotifier {
   Picked? get picked => _picked;
 
   void pick(Picked? value) {
+    if (!identical(value, _picked)) _leave(_picked);
     _picked = value;
     _letGo();
     if (value != null) unawaited(_finish().catchError((_) {}));
@@ -937,6 +1010,7 @@ class DocSession extends ChangeNotifier {
     if (!identical(value, _placing)) _letGo();
     _placing = value;
     if (value != null) {
+      _leave(_picked);
       _picked = null;
       unawaited(_finish().catchError((_) {}));
     }
@@ -946,6 +1020,7 @@ class DocSession extends ChangeNotifier {
   /// Ends what follows the hand: a block being sized, text being typed. What
   /// was done so far is kept.
   Future<void> _finish() async {
+    await keepDraft();
     if (_shaping != null) await endShaping();
     if (_typing != null) {
       final t = await endTyping();
@@ -1229,10 +1304,19 @@ class DocSession extends ChangeNotifier {
       await extras(page);
       return;
     }
-    // The typing goes on, from the pages with the link on them.
-    final base = typing.base, extent = typing.extent;
+    await _besideTyping(what, page, () => _ask('editLinks', args));
+  }
+
+  /// A step that puts something over the words being typed, which stay as they
+  /// are: the typing goes on, from the pages with it on them.
+  Future<void> _besideTyping(
+    String what,
+    int page,
+    Future<void> Function() change,
+  ) async {
+    final base = _typing!.base, extent = _typing!.extent;
     await _onTyped((t, text) async {
-      await _ask('editLinks', args);
+      await change();
       final para = await _paragraph(t.para.pages.first, t.para.lines.first);
       await _renew(need: para.pages);
       await _refreshHistory();
@@ -2038,6 +2122,398 @@ class DocSession extends ChangeNotifier {
   }
 
   // -------------------------------------------------------------------
+  // Comments: what the person, or anybody else, put over the pages.
+
+  final _comments = <int, List<PageComment>>{};
+  List<PageComment>? _allComments;
+  Future<void>? _commentsWork;
+  bool _commentsOld = true;
+
+  /// The comments of [page], if they are read already, from its head down.
+  List<PageComment> commentsNow(int page) => _comments[page] ?? const [];
+
+  /// The comments of all pages, as they were last read ([comments]).
+  List<PageComment>? get allCommentsNow => _allComments;
+
+  Future<List<PageComment>> _commentsOf([int? page]) async => [
+    for (final c
+        in (await engine.call('comments', {
+              'doc': doc,
+              'page': ?page,
+            }))['comments']
+            as List)
+      PageComment.fromJson(c as Json),
+  ];
+
+  /// Reads the comments of all pages, when they are not known or changed.
+  Future<void> comments() {
+    if (!_commentsOld && _allComments != null) return Future.value();
+    return _commentsWork ??= _serial(() async {
+      try {
+        _commentsOld = false;
+        _allComments = await _commentsOf();
+        _changed();
+      } finally {
+        _commentsWork = null;
+      }
+    });
+  }
+
+  /// Comment [was] among [now]: its number changes when another one goes.
+  static PageComment? _sameAs(PageComment was, List<PageComment> now) {
+    bool there(PageComment c) =>
+        c.kind == was.kind &&
+        (c.box.left - was.box.left).abs() < 1.5 &&
+        (c.box.top - was.box.top).abs() < 1.5;
+    return now.where((c) => c.comment == was.comment && there(c)).firstOrNull ??
+        now.where((c) => there(c) && c.text == was.text).firstOrNull ??
+        now
+            .where((c) => c.comment == was.comment && c.kind == was.kind)
+            .firstOrNull;
+  }
+
+  void _mayComment() {
+    _mayChange();
+    if (!info.mayComment) {
+      throw const Refused(
+        'This file\'s owner does not allow comments. With the owner password they can be made.',
+      );
+    }
+  }
+
+  /// The colour the next comment of each kind gets: the last one chosen.
+  final _colors = <String, (double, double, double)>{
+    'highlight': commentColors[0].$2,
+    'note': commentColors[0].$2,
+    'underline': commentColors[1].$2,
+    'strike': commentColors[4].$2,
+  };
+
+  static List<double> _rgb((double, double, double) c) => [c.$1, c.$2, c.$3];
+
+  /// Who the comments made here are by, as other readers show it; nobody when
+  /// empty. The person says it in the settings.
+  String author = '';
+
+  /// The words in hand that can be marked: what is selected to read, what is
+  /// selected of the text being typed, or the lines that are picked.
+  List<Json> get _toMark {
+    Json boxed(LinkPlace place) => {
+      'page': place.page,
+      'boxes': [
+        for (final b in place.boxes) [b.left, b.top, b.right, b.bottom],
+      ],
+    };
+    if (_typing != null) return [for (final p in typedPlaces) boxed(p)];
+    return switch (_picked) {
+      PickedText(:final page, :final quads) => [
+        {
+          'page': page,
+          'quads': [for (final q in quads) q.points],
+        },
+      ],
+      final PickedBlock b => [for (final p in placesOf(b)) boxed(p)],
+      final PickedLine l => [for (final p in placesOf(l)) boxed(p)],
+      _ => const [],
+    };
+  }
+
+  /// Whether there are words in hand that [mark] would mark.
+  bool get hasToMark => _toMark.isNotEmpty;
+
+  /// Marks the words in hand as a comment of [kind]: highlight, underline or
+  /// strike. With none in hand each drag marks some from now on
+  /// ([PlacingMark]). With [write] the keys go to what it says.
+  Future<void> mark(String kind, {bool write = false}) async {
+    _mayComment();
+    final parts = _toMark;
+    if (parts.isEmpty) {
+      placing = PlacingMark(kind);
+      return;
+    }
+    final going = _placing is PlacingMark;
+    await _addComment(
+      switch (kind) {
+        'highlight' => 'Highlighted text',
+        'underline' => 'Underlined text',
+        _ => 'Struck text out',
+      },
+      parts.first['page'] as int,
+      {'kind': kind, 'parts': parts, 'color': _rgb(_colors[kind]!)},
+      write: write,
+      pick: !going,
+    );
+  }
+
+  /// Marks what a drag went over ([PlacingMark]), once it is known; the next
+  /// drag marks more.
+  Future<void> markDragged(String kind) async {
+    await _serial(() async {});
+    if (_picked is! PickedText || _toMark.isEmpty) return;
+    await mark(kind);
+  }
+
+  /// Puts a note at a point of [page], for the person to write in.
+  Future<void> putNote(int page, double x, double y) {
+    _mayComment();
+    placing = null;
+    return _addComment('Added a note', page, {
+      'kind': 'note',
+      'page': page,
+      'x': x,
+      'y': y,
+      'color': _rgb(_colors['note']!),
+    }, write: true);
+  }
+
+  Future<void> _addComment(
+    String what,
+    int page,
+    Json args, {
+    bool write = false,
+    bool pick = true,
+  }) async {
+    final all = {...args, if (author.isNotEmpty) 'author': author};
+    if (_typing != null && _typing!.fresh == null) {
+      // The typing goes on; its words are marked under it.
+      await _besideTyping(what, page, () => _ask('addComment', all));
+      return;
+    }
+    await _step(
+      StepNote(what, page: page),
+      () => _ask('addComment', all),
+      repick: (r, _) async {
+        final made = (r['made'] as List).first as Json;
+        final now = _comments[page] = await _commentsOf(page);
+        final one = now.where((c) => c.comment == made['comment']).firstOrNull;
+        return !pick || one == null ? null : PickedComment(one, write: write);
+      },
+    );
+    await extras(page);
+  }
+
+  /// Changes what [was] says, its colour, or where it is (a note).
+  Future<void> changeComment(
+    PageComment was, {
+    String? text,
+    (double, double, double)? color,
+    (double, double)? at,
+  }) async {
+    _mayComment();
+    if (color != null) _colors[was.kind] = color;
+    await _step(
+      StepNote(
+        at == null ? 'Changed a comment' : 'Moved a note',
+        page: was.page,
+      ),
+      () => _onComment('changeComment', was, {
+        'text': ?text,
+        if (color != null) 'color': _rgb(color),
+        if (at != null) ...{'x': at.$1, 'y': at.$2},
+      }),
+    );
+    await extras(was.page);
+  }
+
+  Future<void> removeComment(PageComment was) async {
+    _mayComment();
+    if (_picked case final PickedComment picked) picked._kept = true;
+    await _step(
+      StepNote('Removed a comment', page: was.page),
+      () => _onComment('removeComment', was, const {}),
+      repick: (_, _) async => null,
+    );
+    await extras(was.page);
+  }
+
+  Future<Json> _onComment(String op, PageComment was, Json args) async {
+    final now = _sameAs(was, await _commentsOf(was.page));
+    if (now == null) throw const Refused('That comment is no longer there.');
+    return _ask(op, {'page': was.page, 'comment': now.comment, ...args});
+  }
+
+  /// What was written in the comment that is picked goes into the file.
+  Future<void> keepDraft([Picked? picked]) async {
+    final p = picked ?? _picked;
+    if (p is! PickedComment || !p.edited) return;
+    p._kept = true;
+    await changeComment(p.comment, text: p.draft.trimRight());
+  }
+
+  /// The person goes on from what was picked.
+  void _leave(Picked? was) {
+    if (was is PickedComment && was.edited) {
+      unawaited(keepDraft(was).catchError((_) {}));
+    }
+  }
+
+  // -------------------------------------------------------------------
+  // The contents, as the person changes them.
+
+  void _mayArrange() {
+    _mayChange();
+    if (!info.mayArrange) {
+      throw const Refused(
+        'This file\'s owner does not allow its contents to be changed. With the owner password they can be.',
+      );
+    }
+  }
+
+  Future<Json> _contentsStep(String what, Json args) {
+    _mayArrange();
+    return _step(StepNote(what), () => _ask('editContents', args));
+  }
+
+  /// Puts an entry in the contents that leads to a height on [page]: after
+  /// the last one that leads to a place before it, beside that.
+  Future<void> addEntry(String title, int page, double y) async {
+    _mayArrange();
+    OutlineItem? before;
+    void look(List<OutlineItem> items) {
+      for (final o in items) {
+        if (o.entry > 0 &&
+            o.page >= 0 &&
+            (o.page < page || (o.page == page && o.y <= y + 1))) {
+          before = o;
+        }
+        look(o.children);
+      }
+    }
+
+    look(await outline());
+    await _contentsStep('Added to the contents', {
+      'add': {
+        'title': title,
+        'to': {'page': page, 'y': y},
+        'after': before?.entry ?? 0,
+      },
+    });
+    await outline();
+  }
+
+  Future<void> renameEntry(OutlineItem item, String title) => _contentsStep(
+    'Renamed an entry of the contents',
+    {'entry': item.entry, 'title': title},
+  );
+
+  /// Lets [item] lead to another place.
+  Future<void> leadEntry(OutlineItem item, int page, double y) =>
+      _contentsStep('Changed an entry of the contents', {
+        'entry': item.entry,
+        'to': {'page': page, 'y': y},
+      });
+
+  Future<void> removeEntry(OutlineItem item) => _contentsStep(
+    'Removed an entry of the contents',
+    {'entry': item.entry, 'remove': true},
+  );
+
+  /// The entries whose own entries the window does not list, by their number.
+  final closedEntries = <int>{};
+
+  /// The ways [item] can go in the contents, and where each leads it.
+  Map<EntryMove, Json> movesOf(OutlineItem item) {
+    Map<EntryMove, Json>? found;
+    void look(List<OutlineItem> items, OutlineItem? parent) {
+      final i = items.indexWhere((o) => o.entry == item.entry);
+      if (i < 0) {
+        for (final o in items) {
+          if (found == null) look(o.children, o);
+        }
+        return;
+      }
+      final under = parent?.entry ?? 0;
+      found = {
+        if (i > 0)
+          EntryMove.up: {
+            'under': under,
+            'after': i > 1 ? items[i - 2].entry : 0,
+          },
+        if (i + 1 < items.length) EntryMove.down: {'after': items[i + 1].entry},
+        if (i > 0)
+          EntryMove.inward: {
+            'under': items[i - 1].entry,
+            'after': items[i - 1].children.lastOrNull?.entry ?? 0,
+          },
+        if (parent != null) EntryMove.outward: {'after': parent.entry},
+      };
+    }
+
+    if (item.entry > 0) look(_outline ?? const [], null);
+    return found ?? const {};
+  }
+
+  Future<void> moveEntry(OutlineItem item, EntryMove way) async {
+    final to = movesOf(item)[way];
+    if (to == null) return;
+    await _contentsStep('Moved an entry of the contents', {
+      'entry': item.entry,
+      'move': to,
+    });
+  }
+
+  // -------------------------------------------------------------------
+  // Bookmarks: the person's own, beside the file and not in it.
+
+  List<Bookmark>? _marks;
+
+  /// The places the person bookmarked, in the order of the pages.
+  List<Bookmark> get bookmarks {
+    if (locked) return const [];
+    return _marks ??= [
+      for (final m in _store.of(path, info.id))
+        if (m.page >= 0 && m.page < pageCount) m,
+    ];
+  }
+
+  set bookmarks(List<Bookmark> value) {
+    _marks = [...value]
+      ..sort((a, b) {
+        final pages = a.page.compareTo(b.page);
+        return pages != 0 ? pages : (a.y ?? -1).compareTo(b.y ?? -1);
+      });
+    _store.keep(path, info.id, _marks!);
+    _changed();
+  }
+
+  /// The bookmark of [page] as a whole, if it has one.
+  Bookmark? pageMark(int page) =>
+      bookmarks.where((m) => m.page == page && m.y == null).firstOrNull;
+
+  /// Bookmarks [page], or takes its bookmark away.
+  void toggleBookmark(int page) {
+    final had = pageMark(page);
+    bookmarks = [
+      for (final m in bookmarks)
+        if (!identical(m, had)) m,
+      if (had == null) Bookmark(page, 'Page ${page + 1}'),
+    ];
+  }
+
+  // -------------------------------------------------------------------
+  // The file's own text, for what is made of a place.
+
+  /// The line at a height of [page], or the next one under it: its words, to
+  /// call a place there by, and the height just over it. What leads there goes
+  /// with that line then.
+  Future<({String words, double y})> lineFrom(int page, double y) async {
+    final lines = (await model(page)).lines.where(
+      (l) => l.text.trim().isNotEmpty && l.quad.bounds.bottom > y + 2,
+    );
+    if (lines.isEmpty) return (words: '', y: y);
+    final top = lines.reduce(
+      (a, b) => b.quad.bounds.top < a.quad.bounds.top ? b : a,
+    );
+    final words = top.text.trim();
+    return (
+      words: words.length <= 80
+          ? words
+          : '${words.substring(0, 80).trimRight()}…',
+      y: math.max(0.0, top.quad.bounds.top - 2),
+    );
+  }
+
+  // -------------------------------------------------------------------
   // Search.
 
   String _query = '';
@@ -2135,7 +2611,12 @@ class DocSession extends ChangeNotifier {
   History get history => _history;
 
   /// Whether there are changes that are not saved yet.
-  bool get changed => _history.changed;
+  bool get changed =>
+      _history.changed ||
+      switch (_picked) {
+        final PickedComment c => c.edited,
+        _ => false,
+      };
   bool get canUndo => _history.canUndo;
   bool get canRedo => _history.canRedo;
 
@@ -2297,6 +2778,17 @@ class DocSession extends ChangeNotifier {
           final line = _again(m, picked.line);
           if (_picked == null && line != null) {
             _picked = PickedLine(picked.page, line);
+            _changed();
+          }
+        }, onError: (_) {}),
+      );
+    }
+    if (picked is PickedComment) {
+      unawaited(
+        extras(picked.page).then((_) {
+          final now = _sameAs(picked.comment, commentsNow(picked.page));
+          if (_picked == null && now != null) {
+            _picked = PickedComment(now);
             _changed();
           }
         }, onError: (_) {}),
@@ -2783,7 +3275,12 @@ class DocSession extends ChangeNotifier {
         'protect': protect,
         if (protect == 'password') 'userPassword': password ?? '',
       });
+      final from = _info.path, had = bookmarks;
       await _refreshHistory();
+      // Saved under another name: that file has them too.
+      if (had.isNotEmpty && !p.equals(from, _info.path)) {
+        _store.keep(_info.path, _info.id, had);
+      }
       _changed();
       return r['path'] as String;
     } finally {

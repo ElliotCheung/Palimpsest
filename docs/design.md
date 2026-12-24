@@ -37,7 +37,9 @@ A page is read into a model: glyph runs joined into **lines**, lines into
 **blocks**, and the pictures and form XObjects as **drawings**. Each line says
 whether it can be edited and why not when it cannot (a rotated line, a Type 3
 font, text inside a figure). Search, selection, the outline, links and form
-fields read from the same model.
+fields read from the same model. Finding, selecting and copying go by the text
+as MuPDF reads it, which sees no spaces in a line that was set very tight; there
+the spaces of the model are put in.
 
 ## Changing text and keeping the layout
 
@@ -186,9 +188,11 @@ of those letters went; and they are put there again, in the same undo step.
 - **What links lead to**: places with a name, those a link or an entry of the
   outline gives outright. Each goes with the line that stood next under it, so
   a citation still finds its reference on the page before or after.
-- **What a reader marked** with some other program: a highlight, an underline,
+- **What a reader marked**, here or with some other program: a highlight, an underline,
   a wavy line, a strike-out, with the comment on it. One whose words come to
-  stand on two pages is there twice, as a mark lies on one page only.
+  stand on two pages is there twice, as a mark lies on one page only. A note
+  goes with the line whose height it is at, or with the picture it is on, and
+  stays when that is removed.
 - **Notes at the foot** (`flow.cpp`): a note stands on the page that has its
   mark. When the mark goes over, so does the note, set in its order among those
   that are there or under a rule of its own, and the text gives it the room it
@@ -201,6 +205,41 @@ Typed words belong to an underline, a link or a mark when they stand between
 two of its words. Letters typed onto its first or last word belong to an
 underline, not to a link or to what a reader marked. When all of its words are
 taken out, it goes too, and undo brings it back.
+
+## Contents, comments and bookmarks
+
+Three things a person adds to a file without changing its text.
+
+- **Contents** (`contents.cpp`, `editContents`) are the PDF's outline. The
+  engine changes the entry that was asked for and its neighbours' pointers and
+  counts, and nothing else of the list: what another program keeps with an
+  entry (its colour, whether it is shown closed) stays. An entry is named by
+  its number in the file, so that a list that changed meanwhile is not mistaken
+  for the one the window shows. One that leads to a place leads just over the
+  line there, and goes with it. This is a step without a page: `touched` is
+  empty and `leads` says that the contents have to be read again.
+- **Comments** (`comments.cpp`) are annotations: Highlight, Underline,
+  StrikeOut and Text (a note) are made here, those and FreeText, drawings,
+  stamps and carets are read, with the answers to them (`IRT`). What a comment
+  says is changed without drawing it again, so that one from another program
+  keeps its look; only a new colour draws a mark or a note anew. One that its
+  maker locked is not changed. Removing one takes its answers and its window
+  along, and undo brings all of it back. Making them needs the owner's
+  permission for comments, which is not the one for changes.
+  A note is put where it is asked for and moves by hand; the page's text is not
+  read anew for any of this (`Doc::marked`).
+- **Bookmarks** (`app/lib/bookmarks.dart`) are not in the PDF. Other programs
+  call the contents bookmarks, and a person who wants to find a page again does
+  not want to change, save and pass on the file for it. They are in
+  `bookmarks.json` beside the settings, by the path of the file, and by the
+  name the PDF gives itself once it was moved. The names of places in a
+  protected file are page numbers: its words are not written outside it.
+
+A comment being written is kept when the person goes on to anything else, and
+before a save; Esc takes it back. Author names are written only when the person
+gave one.
+
+## One line, and what assistants ask for
 
 A change to one line alone (`editLine`, which assistants use) stays in that
 line: `fit` says whether its right edge is kept (`auto` for a justified
@@ -334,7 +373,8 @@ marked as a block of that width from the start.
 ## Protected files
 
 A file opened without its owner password keeps to what its owner allowed:
-changing needs the "modify" permission, filling a form the form permission,
+changing needs the "modify" permission, comments the one for annotations, the
+contents "modify" or "assemble", filling a form the form permission,
 copying text the copy permission, and removing the protection the owner
 password. The engine refuses the rest with `restricted`, and the window says
 why. Typing the owner password (File facts) lifts the limits for that window.
@@ -400,7 +440,7 @@ are read through the same tools.
 - Text runs on past a picture only where a paragraph is cut there: a page
   that starts with one, after a page that ends with a whole paragraph, gets
   no lines from it.
-- Form fields, and the notes, boxes and drawings that a reader put on a page
+- Form fields, and the boxes, drawings and stamps that a reader put on a page
   with another program, stay where they are when the words under them move.
   The page numbers printed in a list of contents are text like any other, and
   stay as they were printed.
@@ -414,8 +454,10 @@ are read through the same tools.
   place; the figure can be moved, replaced or removed as a whole.
 - Vector drawings cannot be picked. Vertical text and Type 3 fonts are read
   but not edited.
-- No annotations or highlights are made here (those that are there go with
-  their words), no page reorder or merge, no OCR for scans (an assistant can
+- Comments are highlights, underlines, strike-outs and notes: no text boxes or
+  drawings are made here, and no answers to somebody's comment (they are shown).
+  A drag marks words on one page. Assistants neither see comments nor make them.
+- No page reorder or merge, no OCR for scans (an assistant can
   read a scan from its picture).
 - No signing with a certificate: a signature is a picture on the page and
   proves nothing by itself. A drawn signature is not kept for the next file.

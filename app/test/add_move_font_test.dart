@@ -204,6 +204,8 @@ void main() {
     );
     await tester.pumpAndSettle();
     expect(find.byKey(const ValueKey('picture-save')), findsNothing);
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
     // On the picture there is, whichever tool is in use.
     expect(session.tool, Tool.read);
     await tester.tapAt(

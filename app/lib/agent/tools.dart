@@ -122,6 +122,11 @@ class DocTools {
             'page': page + 1,
             'field': field.name,
           },
+          PickedComment(:final page, :final comment) => {
+            'page': page + 1,
+            'comment': comment.kind,
+            'says': _cut(comment.text, 2000),
+          },
           null => null,
         },
         'suggestions': [
