@@ -119,12 +119,22 @@ class _Desk {
     if (wait) await settle();
   }
 
-  Future<void> press(LogicalKeyboardKey key, {bool control = false}) async {
-    if (control) {
-      await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
-    }
+  /// Presses [key]. With [command], together with the key that goes with a
+  /// letter on the computer the test runs on, Control or a Mac's Command:
+  /// host.dart asks the computer, not the platform a test is set to.
+  Future<void> press(
+    LogicalKeyboardKey key, {
+    bool control = false,
+    bool command = false,
+  }) async {
+    final held = command && Platform.isMacOS
+        ? LogicalKeyboardKey.metaLeft
+        : control || command
+        ? LogicalKeyboardKey.controlLeft
+        : null;
+    if (held != null) await tester.sendKeyDownEvent(held);
     await tester.sendKeyEvent(key);
-    if (control) await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+    if (held != null) await tester.sendKeyUpEvent(held);
     await settle();
   }
 
@@ -1034,7 +1044,7 @@ void main() {
       await desk.press(LogicalKeyboardKey.keyZ, control: true);
       expect(desk.typing.want, second);
       expect(desk.steps, ['Split a paragraph on page 2']);
-      await desk.press(LogicalKeyboardKey.keyY, control: true);
+      await desk.press(LogicalKeyboardKey.keyY, command: true);
       expect(desk.typing.want, 'So $second');
       await desk.press(LogicalKeyboardKey.keyZ, control: true);
       // Nothing typed is left: the split itself goes back.
@@ -1049,7 +1059,7 @@ void main() {
       expect(desk.typing.want, text);
       expect(await desk.everything(), before);
       // And on again.
-      await desk.press(LogicalKeyboardKey.keyY, control: true);
+      await desk.press(LogicalKeyboardKey.keyY, command: true);
       expect(desk.typing.want, second);
       expect(desk.steps, ['Split a paragraph on page 2']);
       await closeShell(tester);
