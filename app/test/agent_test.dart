@@ -45,6 +45,12 @@ class Rig {
     return s;
   }
 
+  /// Opens the file at [path] itself.
+  Future<DocSession> openAt(String path) async {
+    session?.dispose();
+    return bridge.session = session = await DocSession.open(engine, path);
+  }
+
   /// One call from the helper [client], as the pipe would deliver it.
   Future<Map<String, dynamic>> call(
     String tool, [
@@ -113,6 +119,18 @@ void main() {
         contains('connected'),
       );
       expect((await r.call('palimpsest_status'))['document']['pages'], 1);
+    });
+
+    test('one that is not let in yet hears nothing of the file', () async {
+      await r.open('writer.pdf');
+      await r.call('palimpsest_connect', {'client': 'Claude Code'});
+      await r.open('form.pdf');
+      await r.session!.addText(0, 'New', x: 60, y: 60);
+      final heard = await r.call('palimpsest_wait', {'since': 0, 'timeout': 0});
+      expect(
+        {for (final e in heard['events'] as List) (e as Map)['kind']},
+        {'connection'},
+      );
     });
 
     test('a declined host is refused without asking again', () async {
@@ -315,6 +333,115 @@ void main() {
         );
       },
     );
+  });
+
+  test('nor is it shown, or told what line is picked', () async {
+    final s = await r.open('enc-user.pdf', password: 'open sesame');
+    r.settings.sharePages = true;
+    await r.connect();
+    await expectLater(
+      r.call('palimpsest_page', {'page': 1}),
+      refusesWith('does not allow its text to be copied out'),
+    );
+    final line = (await s.model(0)).lines.last;
+    s.pick(PickedLine(0, line));
+    expect(
+      jsonEncode(await r.call('palimpsest_status')),
+      isNot(contains(line.text)),
+    );
+    await expectLater(
+      s.startTyping(0, line),
+      throwsA(isA<Refused>()),
+      reason: 'refused before the first key',
+    );
+  });
+
+  group('what was asked for holds for the page as it was read', () {
+    Future<Map> edit(String op, Map<String, dynamic> args) async =>
+        ((await r.call('palimpsest_edit', {
+                      'changes': [
+                        {'op': op, 'args': args},
+                      ],
+                    }))['results']
+                    as List)
+                .single
+            as Map;
+
+    test('a second press on Accept changes nothing', () async {
+      final s = await r.open('writer.pdf');
+      await r.connect();
+      await edit('add', {'page': 1, 'x': 60, 'y': 60, 'text': 'Once'});
+      final waits = s.suggestions.single;
+      await Future.wait([s.accept(waits), s.accept(waits)]);
+      expect(waits.state, SuggestionState.accepted);
+      expect(s.stepsStanding, 1);
+    });
+
+    test('of two lines that read the same the other is left alone', () async {
+      final s = await r.open('writer.pdf');
+      await s.addText(0, 'Total', x: 420, y: 60);
+      await s.addText(0, 'Total', x: 420, y: 90);
+      await r.connect();
+      int second() => s
+          .modelNow(0)!
+          .lines
+          .where((l) => l.text == 'Total')
+          .reduce((a, b) => a.quad.bounds.top > b.quad.bounds.top ? a : b)
+          .line;
+      await s.model(0);
+      final said = await edit('text', {
+        'page': 1,
+        'line': second(),
+        'after': 'Sum',
+      });
+      expect(said['error'], isNull);
+      await s.remove(0, lines: [second()]);
+      final waits = s.suggestions.single;
+      await s.accept(waits);
+      expect(waits.state, SuggestionState.stale);
+      expect(
+        (await s.model(0)).lines.where((l) => l.text == 'Total'),
+        hasLength(1),
+      );
+    });
+
+    test('a change for a page that is another by now is refused', () async {
+      final s = await r.open('writer.pdf');
+      await r.connect();
+      final read = (await s.model(0)).revision;
+      await s.addText(0, 'New', x: 60, y: 60);
+      expect(
+        (await edit('text', {
+          'page': 1,
+          'line': 0,
+          'after': 'x',
+          'revision': read,
+        }))['error'],
+        contains('Read the page again'),
+      );
+      final now = (await s.model(0)).revision;
+      expect(
+        (await edit('text', {
+          'page': 1,
+          'line': 0,
+          'after': 'x',
+          'revision': now,
+        }))['error'],
+        isNull,
+      );
+    });
+
+    test('a line is not taken by its number once it has another', () async {
+      final s = await r.open('writer.pdf');
+      final had = await s.model(0);
+      final last = had.lines.last;
+      // Asked for before the removal above it is done.
+      final first = s.remove(0, lines: [had.lines.first.line]);
+      final then = s.remove(0, lines: [last.line]);
+      await first;
+      await expectLater(then, throwsA(anything));
+      expect((await s.model(0)).lines.map((l) => l.text), contains(last.text));
+    });
   });
 
   group('suggestions', () {
@@ -845,6 +972,60 @@ void main() {
   });
 
   group('files', () {
+    test(
+      'of the buttons of a group, the one that is named is ticked',
+      () async {
+        final path = p.join(tmp.path, 'group.pdf');
+        String button(String state, int x) =>
+            '<< /Type /Annot /Subtype /Widget /Parent 4 0 R /F 4 '
+            '/Rect [$x 300 ${x + 12} 312] /AS /Off '
+            '/AP << /N << /$state 7 0 R /Off 7 0 R >> >> >>';
+        writeObjects(path, [
+          '<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [4 0 R] >> >>',
+          '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+          '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 400 400] '
+              '/Annots [5 0 R 6 0 R] >>',
+          '<< /FT /Btn /Ff 49152 /T (size) /V /Off /Kids [5 0 R 6 0 R] >>',
+          button('Small', 50),
+          button('Large', 90),
+          '<< /Type /XObject /Subtype /Form /BBox [0 0 12 12] /Length 0 >>\n'
+              'stream\n\nendstream',
+        ]);
+        final s = await r.openAt(path);
+        await r.connect();
+        final read = await r.call('palimpsest_read', {'page': 1});
+        final fields =
+            (((read['pages'] as List).single as Map)['fields'] as List)
+                .cast<Map>();
+        expect(fields.map((f) => (f['field'], f['nth'])), [
+          ('size', 0),
+          ('size', 1),
+        ]);
+        Future<Map> tick(Map<String, dynamic> which) async =>
+            ((await r.call('palimpsest_edit', {
+                          'changes': [
+                            {
+                              'op': 'fill',
+                              'args': {
+                                'page': 1,
+                                'field': 'size',
+                                'on': true,
+                                ...which,
+                              },
+                            },
+                          ],
+                        }))['results']
+                        as List)
+                    .single
+                as Map;
+        expect((await tick({}))['error'], contains('Say which with nth'));
+        expect((await tick({'nth': 1}))['error'], isNull);
+        await s.accept(s.waiting.single);
+        await s.extras(0);
+        expect(s.fieldsNow(0).map((f) => f.on), [false, true]);
+      },
+    );
+
     test('save writes a copy beside the original, never over it', () async {
       final s = await r.open('writer.pdf');
       await r.connect();

@@ -421,6 +421,10 @@ class Suggestion {
   /// Why it could not be made, when it could not.
   String? note;
 
+  /// Which of the lines that read alike it is about, how many there were,
+  /// and where that one stood.
+  ({int nth, int of, Box where})? _among;
+
   Suggestion({
     required this.id,
     required this.by,
@@ -552,7 +556,18 @@ class DocSession extends ChangeNotifier {
   /// Asks the engine for a change, and remembers which pages it reached:
   /// words that find no room go on to the next page, or come back from it.
   Future<Json> _ask(String op, [Json args = const {}]) async {
-    final r = await engine.call(op, {'doc': doc, ...args});
+    // Lines and pictures are named by their numbers, which hold for the page
+    // as it was read. The engine refuses them (`stale`) if it changed since.
+    final basis = _basis;
+    _basis = null;
+    final r = await engine.call(op, {
+      'doc': doc,
+      ...args,
+      if (basis != null &&
+          basis.page == args['page'] &&
+          const {'line', 'lines', 'drawing', 'drawings'}.any(args.containsKey))
+        'revision': basis.revision,
+    });
     if (touchedPages(r) case final pages?) {
       _reached.addAll(pages);
     } else {
@@ -561,6 +576,9 @@ class DocSession extends ChangeNotifier {
     if (leadsMoved(r)) _reachedLeads = true;
     return r;
   }
+
+  // The page the change under way was asked for, as it was read then.
+  ({int page, int revision})? _basis;
 
   /// Lets go of what was read of the pages the last changes reached, and of
   /// [also], so that they are read and drawn again. Those in [need] are read
@@ -892,7 +910,7 @@ class DocSession extends ChangeNotifier {
   /// its columns and pages. What was being typed elsewhere is kept first.
   Future<Typing?> startTyping(int page, PageLine line) async {
     await _finish();
-    _mayChange();
+    _mayType();
     return _serial(() async {
       final para = await _paragraph(page, line.line);
       await _renew(need: para.pages);
@@ -920,7 +938,7 @@ class DocSession extends ChangeNotifier {
   /// something is typed.
   Future<Typing?> putText(int page, double x, double y, {double? width}) async {
     await _finish();
-    _mayChange();
+    _mayType();
     final m = await model(page);
     if (_disposed) return null;
     // As large as most of the page's own text.
@@ -1158,6 +1176,11 @@ class DocSession extends ChangeNotifier {
           }
           if (t.trouble case final why?) throw Refused(why);
           if (t.para.lines.isNotEmpty) await change(t, t.want);
+        } catch (_) {
+          // It may have failed after the engine had changed the page.
+          await _renew();
+          await _refreshHistory();
+          rethrow;
         } finally {
           _changed();
         }
@@ -1706,6 +1729,16 @@ class DocSession extends ChangeNotifier {
     if (locked) throw const Refused('This file needs its password first.');
   }
 
+  /// Typing is refused before the first key, and not at each of them.
+  void _mayType() {
+    _mayChange();
+    if (!info.mayChange) {
+      throw const Refused(
+        'This file\'s owner does not allow changes. With the owner password they can be made.',
+      );
+    }
+  }
+
   /// Words for the step that was taken last.
   void _noteStep(StepNote note) {
     final at = _history.position;
@@ -1726,8 +1759,10 @@ class DocSession extends ChangeNotifier {
     bool Function(T result)? made,
     Future<Picked?> Function(T result, Picked? had)? repick,
   }) async {
+    final page = note.page;
+    final basis = page == null ? null : _models[page]?.revision;
     await _finish();
-    return _stepNow(note, change, made: made, repick: repick);
+    return _stepNow(note, change, made: made, repick: repick, basis: basis);
   }
 
   Future<T> _stepNow<T>(
@@ -1735,13 +1770,19 @@ class DocSession extends ChangeNotifier {
     Future<T> Function() change, {
     bool Function(T result)? made,
     Future<Picked?> Function(T result, Picked? had)? repick,
+    int? basis,
   }) => _serial(() async {
     _mayChange();
     final before = _history.position;
     final T result;
+    final page = note.page;
+    _basis = page == null || basis == null
+        ? null
+        : (page: page, revision: basis);
     try {
       result = await change();
     } finally {
+      _basis = null;
       await _renew(also: note.page);
       await _refreshHistory();
     }
@@ -1779,14 +1820,17 @@ class DocSession extends ChangeNotifier {
     if (picked is PickedBlock) {
       unawaited(
         model(picked.page).then((m) {
+          final now = [for (final l in picked.lines) ?_again(m, l)];
+          final at = _again(m, picked.at);
           if (_picked != null ||
-              picked.lines.any((l) => l.line >= m.lines.length)) {
+              at == null ||
+              now.length != picked.lines.length) {
             return;
           }
           final again = PickedBlock(
             picked.page,
-            [for (final l in picked.lines) m.lines[l.line]],
-            m.lines[picked.at.line],
+            now,
+            at,
             narrowed: picked.narrowed,
           );
           _picked = again;
@@ -1798,8 +1842,9 @@ class DocSession extends ChangeNotifier {
     if (picked is PickedLine) {
       unawaited(
         model(picked.page).then((m) {
-          if (_picked == null && picked.line.line < m.lines.length) {
-            _picked = PickedLine(picked.page, m.lines[picked.line.line]);
+          final line = _again(m, picked.line);
+          if (_picked == null && line != null) {
+            _picked = PickedLine(picked.page, line);
             _changed();
           }
         }, onError: (_) {}),
@@ -1818,6 +1863,25 @@ class DocSession extends ChangeNotifier {
         }, onError: (_) {}),
       );
     }
+  }
+
+  /// Line [was] on the page as it is now, where lines may have other
+  /// numbers: the nearest one that reads the same, or the one that stands
+  /// where it stood (its own text was changed).
+  static PageLine? _again(PageModel m, PageLine was) {
+    final from = was.quad.bounds;
+    PageLine? same, there;
+    var nearest = double.infinity;
+    for (final l in m.lines) {
+      final to = l.quad.bounds;
+      final d = (to.left - from.left).abs() + (to.bottom - from.bottom).abs();
+      if (l.text == was.text && d < nearest) {
+        same = l;
+        nearest = d;
+      }
+      if (d < 1.5) there ??= l;
+    }
+    return same ?? there;
   }
 
   /// Changes the text of line [line] on [page] to [text]. [fit] is `auto`
@@ -2131,13 +2195,20 @@ class DocSession extends ChangeNotifier {
       final undo = op == 'undo';
       final note = undo ? lastStep : nextStep;
       final steps = _history.position;
-      await _ask(op);
       final place = undo ? note?.before : note?.after;
-      final para = t == null || place == null
-          ? null
-          : await _paragraph(place.page, place.line);
-      await _renew(need: para?.pages ?? const []);
-      await _refreshHistory();
+      PagePara? para;
+      try {
+        await _ask(op);
+        if (t != null && place != null) {
+          para = await _paragraph(place.page, place.line);
+        }
+      } finally {
+        // Whatever came of it: the step is taken back, and a typing that
+        // stood on it ends unless its paragraph was found again.
+        if (para == null) _typing = null;
+        await _renew(need: para?.pages ?? const []);
+        await _refreshHistory();
+      }
       if (_history.position == steps) {
         _changed();
         return null;
@@ -2234,6 +2305,7 @@ class DocSession extends ChangeNotifier {
   String nextSuggestionId() => 's${++_suggestionSeq}';
 
   void addSuggestion(Suggestion suggestion) {
+    _tellApart(suggestion);
     _suggestions.add(suggestion);
     _changed();
   }
@@ -2257,7 +2329,20 @@ class DocSession extends ChangeNotifier {
   /// now; if what it was about has changed since, it is marked as no longer
   /// fitting and nothing is changed.
   Future<void> accept(Suggestion s) async {
-    if (!s.waiting) return;
+    // A second press while the first one is still at it changes nothing.
+    if (!s.waiting || !_accepting.add(s.id)) return;
+    try {
+      // What was being typed may still move lines: they are looked for after.
+      await _finish();
+      await _accept(s);
+    } finally {
+      _accepting.remove(s.id);
+    }
+  }
+
+  final _accepting = <String>{};
+
+  Future<void> _accept(Suggestion s) async {
     void stale(String why) {
       s.state = SuggestionState.stale;
       s.note = why;
@@ -2388,9 +2473,9 @@ class DocSession extends ChangeNotifier {
           }
         case 'field':
           await extras(s.page);
-          final field = fieldsNow(
-            s.page,
-          ).where((f) => f.name == s.change['name']).firstOrNull;
+          final field = fieldsNow(s.page)
+              .where((f) => f.name == s.change['name'])
+              .elementAtOrNull(s.change['nth'] as int? ?? 0);
           if (field == null) return stale('That field is not there any more.');
           await setField(
             s.page,
@@ -2412,54 +2497,66 @@ class DocSession extends ChangeNotifier {
     }
   }
 
-  /// The line [s] was about: the one that still reads as it did, nearest
-  /// to where it was.
-  PageLine? _lineFor(PageModel m, Suggestion s) {
-    PageLine? best;
-    var bestDistance = double.infinity;
-    for (final line in m.lines) {
-      if (line.text != s.before) continue;
-      final box = line.quad.bounds;
-      final d = s.where == null
-          ? 0.0
-          : (box.left - s.where!.left).abs() + (box.top - s.where!.top).abs();
-      if (d < bestDistance) {
-        best = line;
-        bestDistance = d;
-      }
-    }
-    return best;
+  /// The line [s] was about, as it stands now.
+  PageLine? _lineFor(PageModel m, Suggestion s) => _found([
+    for (final line in m.lines)
+      if (line.text == s.before) line,
+  ], s);
+
+  /// The paragraph [s] was about: its lines as they stand now.
+  List<PageLine>? _paraFor(PageModel m, Suggestion s) {
+    final first = _found(_startsOf(m, s), s);
+    if (first == null) return null;
+    return [
+      for (final i in m.paraOf(first)?.lines ?? [first.line])
+        if (i < m.lines.length) m.lines[i],
+    ];
   }
 
-  /// The paragraph [s] was about: the lines of the one that still reads as
-  /// it did, nearest to where it was.
-  List<PageLine>? _paraFor(PageModel m, Suggestion s) {
-    List<PageLine>? best;
-    var bestDistance = double.infinity;
-    for (final line in m.lines) {
-      final para = m.paraOf(line);
-      if (para != null &&
-          para.lines.isNotEmpty &&
-          para.lines.first != line.line) {
-        continue; // looked at with its first line
-      }
-      if ((para?.text ?? line.text) != s.before) continue;
-      final lines = [
-        if (para != null)
-          for (final i in para.lines)
-            if (i < m.lines.length) m.lines[i],
-      ];
-      final box = line.quad.bounds;
-      final d = s.where == null
-          ? 0.0
-          : (box.left - s.where!.left).abs() + (box.top - s.where!.top).abs();
-      if (d < bestDistance) {
-        best = lines.isEmpty ? [line] : lines;
-        bestDistance = d;
+  /// The first line of each paragraph that reads as the one [s] is about.
+  static List<PageLine> _startsOf(PageModel m, Suggestion s) => [
+    for (final line in m.lines)
+      if (m.paraOf(line) case final para
+          when (para == null ||
+                  para.lines.isEmpty ||
+                  para.lines.first == line.line) &&
+              (para?.text ?? line.text) == s.before)
+        line,
+  ];
+
+  /// The one [s] was about among the lines that read like it: the only one;
+  /// where there were several, the same one in their order. Once one of them
+  /// is gone nothing says which, unless one still stands where it stood.
+  static PageLine? _found(List<PageLine> alike, Suggestion s) {
+    final was = s._among;
+    if (was == null) return alike.length == 1 ? alike.single : null;
+    if (alike.length == was.of) return alike[was.nth];
+    return alike.where((l) => _apart(l.quad.bounds, was.where) < 2).firstOrNull;
+  }
+
+  /// Notes which of the lines that read alike [s] is about.
+  void _tellApart(Suggestion s) {
+    final m = _models[s.page], where = s.where;
+    if (m == null || where == null || s.before == null) return;
+    final alike = s.change['target'] == 'paragraph'
+        ? _startsOf(m, s)
+        : [
+            for (final line in m.lines)
+              if (line.text == s.before) line,
+          ];
+    if (alike.isEmpty) return;
+    var nth = 0;
+    for (var i = 1; i < alike.length; i++) {
+      if (_apart(alike[i].quad.bounds, where) <
+          _apart(alike[nth].quad.bounds, where)) {
+        nth = i;
       }
     }
-    return best;
+    s._among = (nth: nth, of: alike.length, where: alike[nth].quad.bounds);
   }
+
+  static double _apart(Box a, Box b) =>
+      (a.left - b.left).abs() + (a.top - b.top).abs();
 
   PageDrawing? _drawingFor(PageModel m, Suggestion s) {
     final where = s.where;

@@ -364,6 +364,7 @@ class _TypingFieldState extends State<TypingField> {
                   return null;
                 },
               ),
+              CopySelectionTextIntent: _CopyAction(this),
               RedoTextIntent: CallbackAction<RedoTextIntent>(
                 onInvoke: (_) {
                   _redo();
@@ -408,6 +409,26 @@ class _TypingFieldState extends State<TypingField> {
             ),
           ),
         );
+}
+
+/// Copies or cuts what is picked in the text, unless the file's owner does
+/// not allow its text to be copied out.
+class _CopyAction extends Action<CopySelectionTextIntent> {
+  final _TypingFieldState field;
+  _CopyAction(this.field);
+
+  @override
+  Object? invoke(CopySelectionTextIntent intent) {
+    if (field.session.info.mayCopy) return callingAction?.invoke(intent);
+    unawaited(
+      attempt(field.context, () async {
+        throw const Refused(
+          'This file\'s owner does not allow its text to be copied out.',
+        );
+      }),
+    );
+    return null;
+  }
 }
 
 /// The way back through what is typed into one paragraph, and on again: a

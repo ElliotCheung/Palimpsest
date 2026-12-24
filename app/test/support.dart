@@ -28,6 +28,27 @@ String copyOf(Directory tmp, String name) {
   return to;
 }
 
+/// Writes a PDF of [objects] at [path], numbered from 1; the first is the
+/// catalog.
+void writeObjects(String path, List<String> objects) {
+  final out = StringBuffer('%PDF-1.4\n');
+  final at = <int>[];
+  for (final (i, object) in objects.indexed) {
+    at.add(out.length);
+    out.write('${i + 1} 0 obj\n$object\nendobj\n');
+  }
+  final table = out.length;
+  out.write('xref\n0 ${at.length + 1}\n0000000000 65535 f \n');
+  for (final place in at) {
+    out.write('${'$place'.padLeft(10, '0')} 00000 n \n');
+  }
+  out.write(
+    'trailer\n<< /Size ${at.length + 1} /Root 1 0 R >>\n'
+    'startxref\n$table\n%%EOF\n',
+  );
+  File(path).writeAsStringSync('$out');
+}
+
 Widget host(Widget child) =>
     FluentApp(theme: buildTheme(Brightness.light), home: child);
 

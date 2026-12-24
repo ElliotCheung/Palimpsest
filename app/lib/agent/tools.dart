@@ -99,7 +99,7 @@ class DocTools {
           PickedLine(:final page, :final line) => {
             'page': page + 1,
             'line': line.line,
-            'text': line.text,
+            if (info.mayCopy) 'text': line.text,
           },
           PickedBlock(:final page, :final lines) => {
             'page': page + 1,
@@ -197,7 +197,10 @@ class DocTools {
               },
           ],
         if (session.fieldsNow(i).isNotEmpty)
-          'fields': [for (final f in session.fieldsNow(i)) _fieldJson(f)],
+          'fields': [
+            for (final f in session.fieldsNow(i))
+              {..._fieldJson(f), ..._nthOf(session.fieldsNow(i), f)},
+          ],
         if (session.waiting.any((s) => s.page == i))
           'suggestions': [
             for (final s in session.waiting)
@@ -223,6 +226,16 @@ class DocTools {
         'hint':
             'No text was found on ${pages.length == 1 ? 'this page' : 'these pages'}: it may be a scan. palimpsest_page shows it as a picture.',
     };
+  }
+
+  /// Which of several fields of one name [f] is: the buttons of a group share
+  /// theirs.
+  static Json _nthOf(List<PdfField> all, PdfField f) {
+    final same = [
+      for (final o in all)
+        if (o.name == f.name) o,
+    ];
+    return same.length < 2 ? const {} : {'nth': same.indexOf(f)};
   }
 
   Json _fieldJson(PdfField f) => {
@@ -266,7 +279,8 @@ class DocTools {
   }
 
   Future<Json> page(Json args) async {
-    _unlocked();
+    // A picture of the text is a copy of it, too.
+    _mayRead();
     if (!pictures) {
       throw StateError(
         'The person does not share pictures of pages with assistants (Settings > Assistants in Palimpsest). palimpsest_read gives the text.',
@@ -402,10 +416,18 @@ class DocTools {
     if (op == 'fill') {
       await session.extras(page);
       final name = _need<String>(args, 'field', 'the field\'s name');
-      final field = session
-          .fieldsNow(page)
-          .where((f) => f.name == name)
-          .firstOrNull;
+      final same = [
+        for (final f in session.fieldsNow(page))
+          if (f.name == name) f,
+      ];
+      final which = args['nth'];
+      if (same.length > 1 && which is! int) {
+        throw StateError(
+          'Page ${page + 1} has ${same.length} fields called "$name", as the buttons of a group have. Say which with nth, from 0, as palimpsest_read lists them.',
+        );
+      }
+      final nth = which is int ? which : 0;
+      final field = nth < 0 ? null : same.elementAtOrNull(nth);
       if (field == null) {
         throw StateError(
           'Page ${page + 1} has no field called "$name". palimpsest_read lists the fields.',
@@ -418,8 +440,10 @@ class DocTools {
         final on = _need<bool>(args, 'on', 'true or false for a box to tick');
         return make(
           'field',
-          '${on ? 'Tick' : 'Clear'} ${_q(name)}',
-          {'name': name, 'on': on},
+          same.length > 1
+              ? '${on ? 'Tick' : 'Clear'} number ${nth + 1} of ${_q(name)}'
+              : '${on ? 'Tick' : 'Clear'} ${_q(name)}',
+          {'name': name, 'nth': nth, 'on': on},
           where: field.box,
           before: field.on ? 'ticked' : 'not ticked',
           after: on ? 'ticked' : 'not ticked',
@@ -437,7 +461,7 @@ class DocTools {
       return make(
         'field',
         'Fill in ${_q(name)} with ${_q(value)}',
-        {'name': name, 'value': value},
+        {'name': name, 'nth': nth, 'value': value},
         where: field.box,
         before: field.value,
         after: value,
@@ -445,6 +469,11 @@ class DocTools {
     }
 
     final model = await session.model(page);
+    if (args['revision'] case final int read when read != model.revision) {
+      throw StateError(
+        'Page ${page + 1} changed since you read it (revision $read, now ${model.revision}), so its lines may have other numbers. Read the page again.',
+      );
+    }
     PageLine lineOf() {
       final index = _need<int>(
         args,

@@ -379,14 +379,20 @@ class AgentBridge extends ChangeNotifier {
     _signal = null;
   }
 
-  Future<Map<String, dynamic>> _wait(Map<String, dynamic> args) async {
+  /// [client] waits for something to happen. One the person has not let in
+  /// yet hears only of its connection, and nothing of their file.
+  Future<Map<String, dynamic>> _wait(
+    int client,
+    Map<String, dynamic> args,
+  ) async {
     final since = args['since'] as int? ?? _seq;
     final timeout = Duration(seconds: args['timeout'] as int? ?? 10);
     final end = DateTime.now().add(timeout);
     while (true) {
       final fresh = [
         for (final (seq, e) in _events)
-          if (seq > since) {'seq': seq, ...e},
+          if (seq > since && (client == _client || e['kind'] == 'connection'))
+            {'seq': seq, ...e},
       ];
       final left = end.difference(DateTime.now());
       if (fresh.isNotEmpty || left <= Duration.zero) {
@@ -615,7 +621,7 @@ class AgentBridge extends ChangeNotifier {
         _forgetWork();
         _workChanged();
       }
-      return _wait(args);
+      return _wait(client, args);
     }
     if (client != _client) {
       throw StateError(
