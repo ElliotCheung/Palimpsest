@@ -245,6 +245,193 @@ class _TextPromptState extends State<_TextPrompt> {
   );
 }
 
+/// What the person wants of a link: that it leads to [aim], that they show the
+/// place in the file ([point]), or that it goes ([remove]).
+typedef LinkWish = ({LinkAim? aim, bool point, bool remove});
+
+/// The address in what was typed: "example.com" is one on the web, and
+/// "a@example.com" one to write to. Null when it is none a link can lead to.
+String? linkAddress(String typed) {
+  final text = typed.trim();
+  if (text.isEmpty || text.contains(RegExp(r'\s'))) return null;
+  final scheme = RegExp(r'^([A-Za-z][A-Za-z0-9+.\-]*):(?!\d)').firstMatch(text);
+  if (scheme != null) {
+    final known = const {
+      'http',
+      'https',
+      'mailto',
+    }.contains(scheme[1]!.toLowerCase());
+    final rest = text.substring(scheme.end).replaceAll('/', '');
+    return known && rest.isNotEmpty ? text : null;
+  }
+  if (RegExp(r'^[^@/]+@[^@/]+\.[^@/]+$').hasMatch(text)) return 'mailto:$text';
+  final uri = Uri.tryParse('https://$text');
+  return uri != null && uri.host.contains('.') && !uri.host.endsWith('.')
+      ? 'https://$text'
+      : null;
+}
+
+/// Asks where a link is to lead. [now] is where it leads already.
+Future<LinkWish?> askLink(
+  BuildContext context, {
+  required int pages,
+  String words = '',
+  PageLink? now,
+}) => paperDialog<LinkWish>(
+  context,
+  (_) => _LinkDialog(pages: pages, words: words, now: now),
+);
+
+class _LinkDialog extends StatefulWidget {
+  final int pages;
+  final String words;
+  final PageLink? now;
+  const _LinkDialog({
+    required this.pages,
+    required this.words,
+    required this.now,
+  });
+
+  @override
+  State<_LinkDialog> createState() => _LinkDialogState();
+}
+
+class _LinkDialogState extends State<_LinkDialog> {
+  late bool _inFile = widget.now?.page != null;
+  // Words that are an address themselves are most likely the one meant.
+  late final _address = TextEditingController(
+    text: widget.now?.uri ?? linkAddress(widget.words) ?? '',
+  );
+  late final _page = TextEditingController(
+    text: widget.now?.page == null ? '' : '${widget.now!.page! + 1}',
+  );
+
+  @override
+  void dispose() {
+    _address.dispose();
+    _page.dispose();
+    super.dispose();
+  }
+
+  LinkAim? get _aim {
+    if (!_inFile) {
+      final uri = linkAddress(_address.text);
+      return uri == null ? null : (uri: uri, page: null, y: null);
+    }
+    final page = int.tryParse(_page.text.trim());
+    if (page == null || page < 1 || page > widget.pages) return null;
+    final now = widget.now;
+    // The same page: the place on it stays.
+    return (uri: null, page: page - 1, y: now?.page == page - 1 ? now!.y : 0);
+  }
+
+  void _done() {
+    if (_aim case final aim?) {
+      Navigator.pop<LinkWish>(context, (aim: aim, point: false, remove: false));
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final wrong = !_inFile && _address.text.trim().isNotEmpty && _aim == null;
+    return PaperDialog(
+      constraints: const BoxConstraints(maxWidth: 540),
+      title: Text(widget.now == null ? 'Add a link' : 'Change the link'),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Segmented<bool>(
+            keyPrefix: 'link-to',
+            items: const [
+              (false, 'An address'),
+              (true, 'A place in this file'),
+            ],
+            selected: _inFile,
+            onChanged: (v) => setState(() => _inFile = v),
+          ),
+          const SizedBox(height: 14),
+          if (!_inFile) ...[
+            InfoLabel(
+              label: 'Web address or e-mail address',
+              child: TextBox(
+                key: const ValueKey('link-address'),
+                controller: _address,
+                autofocus: true,
+                placeholder: 'example.com',
+                decoration: fieldBox(context),
+                foregroundDecoration: fieldEdge,
+                onChanged: (_) => setState(() {}),
+                onSubmitted: (_) => _done(),
+              ),
+            ),
+            if (wrong) ...[
+              const SizedBox(height: 8),
+              const Hint(
+                'A link can lead to a web address or an e-mail address.',
+                icon: AppIcons.warning,
+                tone: ChipTone.warn,
+              ),
+            ],
+          ] else
+            Wrap(
+              spacing: 12,
+              runSpacing: 12,
+              crossAxisAlignment: WrapCrossAlignment.end,
+              children: [
+                SizedBox(
+                  width: 170,
+                  child: InfoLabel(
+                    label: 'Page, from 1 to ${widget.pages}',
+                    child: TextBox(
+                      key: const ValueKey('link-page'),
+                      controller: _page,
+                      autofocus: true,
+                      decoration: fieldBox(context),
+                      foregroundDecoration: fieldEdge,
+                      onChanged: (_) => setState(() {}),
+                      onSubmitted: (_) => _done(),
+                    ),
+                  ),
+                ),
+                Button(
+                  key: const ValueKey('link-point'),
+                  onPressed: () => Navigator.pop<LinkWish>(context, (
+                    aim: null,
+                    point: true,
+                    remove: false,
+                  )),
+                  child: const Text('Show the line in the file…'),
+                ),
+              ],
+            ),
+        ],
+      ),
+      actions: [
+        if (widget.now != null)
+          Button(
+            key: const ValueKey('link-take-off'),
+            onPressed: () => Navigator.pop<LinkWish>(context, (
+              aim: null,
+              point: false,
+              remove: true,
+            )),
+            child: const Text('Remove the link'),
+          ),
+        Button(
+          onPressed: () => Navigator.pop(context),
+          child: const Text('Cancel'),
+        ),
+        FilledButton(
+          key: const ValueKey('link-ok'),
+          onPressed: _aim == null ? null : _done,
+          child: Text(widget.now == null ? 'Link' : 'Change'),
+        ),
+      ],
+    );
+  }
+}
+
 /// How a copy is to be protected: as the file is, not at all, or with a
 /// password of its own.
 typedef Protection = ({String protect, String? password});
@@ -419,6 +606,8 @@ class ShortcutsSheet extends StatelessWidget {
         ('Drag', 'Select text; Shift click selects up to there'),
         ('Double click', 'Select a word; a third click all of the paragraph'),
         ('Enter', 'Split the paragraph; at its end, start another one'),
+        ('Ctrl K', 'Link what is selected, or change the link there'),
+        ('Ctrl click', 'Follow a link'),
         ('Ctrl B  Ctrl I', 'Bold, italic: what is selected, or all of it'),
         ('Up Down', 'Also from one paragraph to the next'),
         ('Ctrl Enter', 'Keep what was typed'),

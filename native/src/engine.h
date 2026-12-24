@@ -488,6 +488,7 @@ struct Doc {
 
 Doc& docOf(const json& request);
 int pageOf(Doc& doc, const json& request);
+void checkRevision(Doc& doc, int page, const json& request);  // refuses (`stale`) what was asked of a page as it no longer is
 
 // content.cpp
 std::shared_ptr<PageModel> modelOf(Doc& doc, int page);
@@ -563,6 +564,7 @@ json searchText(Doc& doc, const json& request);
 json selectText(Doc& doc, const json& request);
 json outlineOf(Doc& doc);
 json linksOf(Doc& doc, const json& request);
+json editLinks(Doc& doc, const json& request);
 uint8_t* renderPage(Doc& doc, const json& request, int* width, int* height);
 
 // links.cpp

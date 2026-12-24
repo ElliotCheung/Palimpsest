@@ -412,11 +412,15 @@ json applyLineEdit(Doc& doc, std::shared_ptr<PageModel> model, int lineIndex, co
   return result;
 }
 
+}  // namespace
+
 void checkRevision(Doc& doc, int page, const json& request) {
   if (request.contains("revision") && request["revision"].is_number_integer() &&
       request["revision"].get<int>() != doc.pageRev(page))
     throw Error("stale", "The page changed since it was read. Read it again.");
 }
+
+namespace {
 
 std::vector<int> ints(const json& request, const char* key) {
   std::vector<int> out;

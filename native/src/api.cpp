@@ -155,7 +155,7 @@ json dispatch(const json& request) {
       {"shape", shapeParagraph},      {"split", splitParagraph},  {"join", joinParagraphs},
       {"replace", replaceText},       {"remove", removeItems},    {"move", moveItems},
       {"replaceImage", replaceImage}, {"insertText", insertText}, {"insertImage", insertImage},
-      {"place", placeDrawing}};
+      {"place", placeDrawing},        {"editLinks", editLinks}};
   if (const auto change = changes.find(op); change != changes.end()) {
     requirePermission(doc, PDF_PERM_MODIFY,
                       "This file's owner does not allow changes. With the owner password they can "

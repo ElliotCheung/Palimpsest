@@ -56,6 +56,9 @@ class PageSheet extends StatefulWidget {
   /// was kept.
   final void Function(Typing typed, bool kept)? onTyped;
 
+  /// The link [PageLink] of a page is to be changed.
+  final void Function(int page, PageLink link)? onLink;
+
   /// "Save the picture as…" was chosen from the menu of a picture.
   final ValueChanged<PickedDrawing>? onSavePicture;
 
@@ -69,6 +72,7 @@ class PageSheet extends StatefulWidget {
     this.onSuggestion,
     this.onTyped,
     this.onSavePicture,
+    this.onLink,
   });
 
   /// Room between one sheet and the next, where they stand one under the
@@ -872,7 +876,7 @@ class _PageSheetState extends State<PageSheet> {
 
   PageLink? _linkAt(double x, double y) {
     for (final l in session.linksNow(page)) {
-      if (l.box.contains(x, y)) return l;
+      if (l.contains(x, y)) return l;
     }
     return null;
   }
@@ -891,27 +895,78 @@ class _PageSheetState extends State<PageSheet> {
   /// A right click on a picture: what can be done with it apart from the
   /// tools, whichever of them is in use.
   Future<void> _menuAt(Offset local, Offset global) async {
-    if (widget.onSavePicture == null || session.placing != null) return;
+    if (session.placing != null) return;
     final (x, y) = _points(local);
     final model = session.modelNow(page) ?? await session.model(page);
     if (!mounted) return;
     final drawing = model.drawingAt(x, y);
-    if (drawing == null || !drawing.isImage) return;
-    final picked = PickedDrawing(page, drawing);
+    final picked =
+        drawing == null || !drawing.isImage || widget.onSavePicture == null
+        ? null
+        : PickedDrawing(page, drawing);
+    final link = _linkAt(x, y);
+    if (picked == null && link == null) return;
+    final change =
+        link != null &&
+        link.link >= 0 &&
+        widget.onLink != null &&
+        session.info.mayChange;
     await _menu.showFlyout<void>(
       position: global,
       placementMode: FlyoutPlacementMode.bottomLeft,
       builder: (context) => MenuFlyout(
         items: [
-          MenuFlyoutItem(
-            key: const ValueKey('picture-save'),
-            leading: const Icon(AppIcons.save_copy, size: 16),
-            text: const Text('Save the picture as…'),
-            onPressed: () => widget.onSavePicture?.call(picked),
-          ),
+          if (link != null)
+            MenuFlyoutItem(
+              key: const ValueKey('link-open'),
+              leading: const Icon(AppIcons.link, size: 16),
+              text: Text(
+                link.page == null
+                    ? 'Open the link'
+                    : 'Go to page ${link.page! + 1}',
+              ),
+              onPressed: () => _followLink(link),
+            ),
+          if (change) ...[
+            MenuFlyoutItem(
+              key: const ValueKey('link-change'),
+              leading: const Icon(AppIcons.edit, size: 16),
+              text: const Text('Change the link…'),
+              onPressed: () => unawaited(
+                Future<void>.delayed(
+                  Duration.zero,
+                  () => widget.onLink?.call(page, link),
+                ),
+              ),
+            ),
+            MenuFlyoutItem(
+              key: const ValueKey('link-remove'),
+              leading: const Icon(AppIcons.delete, size: 16),
+              text: const Text('Remove the link'),
+              onPressed: () => unawaited(
+                attempt(this.context, () => session.removeLink(page, link)),
+              ),
+            ),
+          ],
+          if (link != null && picked != null) const MenuFlyoutSeparator(),
+          if (picked != null)
+            MenuFlyoutItem(
+              key: const ValueKey('picture-save'),
+              leading: const Icon(AppIcons.save_copy, size: 16),
+              text: const Text('Save the picture as…'),
+              onPressed: () => widget.onSavePicture?.call(picked),
+            ),
         ],
       ),
     );
+  }
+
+  void _followLink(PageLink link) {
+    if (link.page case final to?) {
+      session.goTo(to, y: link.y);
+    } else if (link.uri case final address?) {
+      widget.onAddress?.call(address);
+    }
   }
 
   Future<void> _tap(Offset local) async {
@@ -929,6 +984,13 @@ class _PageSheetState extends State<PageSheet> {
     final placing = session.placing;
     if (placing is PlacingText) {
       await attempt(context, () => session.putText(page, x, y));
+      return;
+    }
+    if (placing is PlacingAim) {
+      // To the head of the line that is pointed at.
+      final line = session.modelNow(page)?.lineAt(x, y);
+      final to = line == null ? y : math.max(0.0, line.quad.bounds.top - 2);
+      await attempt(context, () => placing.put(page, to));
       return;
     }
     if (placing is PlacingPicture) {
@@ -988,11 +1050,7 @@ class _PageSheetState extends State<PageSheet> {
     if (session.tool == Tool.read) {
       final link = _linkAt(x, y);
       if (link != null) {
-        if (link.page case final to?) {
-          session.goTo(to, y: link.y);
-        } else if (link.uri case final address?) {
-          widget.onAddress?.call(address);
-        }
+        _followLink(link);
         return;
       }
       if (again) {
@@ -1007,6 +1065,13 @@ class _PageSheetState extends State<PageSheet> {
     }
 
     final keys = HardwareKeyboard.instance;
+    // While editing a link is words; Ctrl and a click follows it.
+    if (commandPressed) {
+      if (_linkAt(x, y) case final link?) {
+        _followLink(link);
+        return;
+      }
+    }
     if (session.typing case final t?
         when !keys.isAltPressed && _inTyped(t, x, y)) {
       if (_placeAt(t, page, x, y) case final at?) {
@@ -1718,6 +1783,9 @@ class _PageSheetState extends State<PageSheet> {
                           ? picked.field.box
                           : null,
                       drag: drag,
+                      links: session.tool == Tool.edit
+                          ? [for (final l in session.linksNow(page)) ...l.boxes]
+                          : const [],
                       hover: hoverQuads,
                       paper: context.sheet,
                       fields: [
@@ -1789,7 +1857,7 @@ class _Marks extends CustomPainter {
   final ui.Image? image;
   final Box? pickedField;
   final Offset drag;
-  final List<Box> fields, suggested;
+  final List<Box> fields, suggested, links;
   final Color paper,
       hitColor,
       hitNow,
@@ -1827,6 +1895,7 @@ class _Marks extends CustomPainter {
     required this.drag,
     required this.hover,
     required this.fields,
+    required this.links,
     required this.suggested,
     required this.hitColor,
     required this.hitNow,
@@ -1868,6 +1937,16 @@ class _Marks extends CustomPainter {
     // Fields that can be filled in: a soft tint, as paper forms have.
     for (final f in fields) {
       canvas.drawRect(_rect(f), fill..color = accentSoft);
+    }
+    // Links, while they are words to edit: a rule of dots under each line.
+    for (final b in links) {
+      final r = _rect(b);
+      for (var x = r.left + 1; x < r.right; x += 4) {
+        canvas.drawRect(
+          Rect.fromLTWH(x, r.bottom, 2, 1.2),
+          fill..color = accent.withValues(alpha: .7),
+        );
+      }
     }
     // What was found: multiplied, so the words stay readable under it.
     for (final (hit, now) in hits) {

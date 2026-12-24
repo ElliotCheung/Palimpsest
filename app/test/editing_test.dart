@@ -7,6 +7,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:palimpsest/engine.dart';
 import 'package:palimpsest/session.dart';
+import 'package:palimpsest/ui/dialogs.dart';
 
 import 'support.dart';
 
@@ -393,6 +394,103 @@ void main() {
       expect((t.from, t.to), (0, t.want.length));
       await closeShell(tester);
     }, variant: windows);
+  });
+
+  group('links', () {
+    testWidgets('are put on what is selected, changed, and taken off', (
+      tester,
+    ) async {
+      final desk = await open(tester, 'pages.pdf', page: 1);
+      final session = desk.session;
+      await desk.clickLine(1, 'The boats had names');
+      final at = desk.typing.want.indexOf('names');
+      session.moveCaret(at, at + 5);
+      await desk.settle();
+      await desk.press(LogicalKeyboardKey.keyK, command: true);
+      expect(find.text('Add a link'), findsOneWidget);
+      await tester.enterText(
+        find.byKey(const ValueKey('link-address')),
+        'example.com/boats',
+      );
+      await tester.pump();
+      await desk.tap('link-ok');
+      await desk.moment();
+      expect(desk.steps, ['Added a link on page 2']);
+      // The typing goes on, with the caret in the link.
+      expect(desk.hasKeys, isTrue);
+      final (page, link) = session.typedLink!;
+      expect((page, link.uri), (1, 'https://example.com/boats'));
+      expect(
+        find.textContaining('Links to https://example.com/boats'),
+        findsOneWidget,
+      );
+      // It goes with its words, also while these are typed.
+      session.moveCaret(at, at);
+      await desk.settle();
+      await desk.type('fine ');
+      await session.extras(1);
+      await desk.settle();
+      expect(
+        session.linksNow(1).firstWhere((l) => l.uri == link.uri).box.left,
+        greaterThan(link.box.left + 8),
+      );
+      session.moveCaret(at + 7, at + 7);
+      await desk.settle();
+      // Changed to a page of the file, then taken off.
+      await desk.press(LogicalKeyboardKey.keyK, command: true);
+      expect(find.text('Change the link'), findsOneWidget);
+      await desk.tap('link-to-true');
+      await tester.enterText(find.byKey(const ValueKey('link-page')), '3');
+      await tester.pump();
+      await desk.tap('link-ok');
+      await desk.moment();
+      expect(session.typedLink!.$2.page, 2);
+      await desk.press(LogicalKeyboardKey.keyK, command: true);
+      await desk.tap('link-take-off');
+      await desk.moment();
+      expect(session.typedLink, isNull);
+      expect(desk.typing.want, contains('The boats had fine names'));
+      expect(desk.steps.last, 'Removed a link on page 2');
+      await closeShell(tester);
+    }, variant: windows);
+
+    testWidgets('lead to the line that is pointed at', (tester) async {
+      final desk = await open(tester, 'pages.pdf', page: 1);
+      final session = desk.session;
+      await desk.pickLine(1, 'The boats had names');
+      await desk.tap('picked-link');
+      await desk.tap('link-to-true');
+      await desk.tap('link-point');
+      expect(session.placing, isA<PlacingAim>());
+      expect(find.text('Where the link leads'), findsOneWidget);
+      session.goTo(2);
+      await desk.settle();
+      final there = (await session.model(2)).lines[3];
+      final b = there.quad.bounds;
+      await desk.click(2, b.left + 20, (b.top + b.bottom) / 2);
+      expect(session.placing, isNull);
+      await session.extras(1);
+      final link = session.linksNow(1).firstWhere((l) => l.page == 2);
+      expect(link.y, closeTo(b.top - 2, 1));
+      expect(link.boxes, hasLength(8));
+      expect(desk.steps, ['Added a link on page 2']);
+      await closeShell(tester);
+    }, variant: windows);
+
+    test('an address is one that can be led to', () {
+      expect(linkAddress('example.com'), 'https://example.com');
+      expect(linkAddress(' http://a.org/x '), 'http://a.org/x');
+      expect(linkAddress('me@example.com'), 'mailto:me@example.com');
+      for (final no in [
+        '',
+        'two words',
+        'javascript:alert(1)',
+        'word',
+        'https://',
+      ]) {
+        expect(linkAddress(no), isNull, reason: no);
+      }
+    });
   });
 
   testWidgets('the zoom buttons keep the place', (tester) async {

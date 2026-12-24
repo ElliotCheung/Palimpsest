@@ -216,6 +216,20 @@ class PlacingPicture extends Placing {
   });
 }
 
+/// Where a link leads: an address outside the file ([uri]), or a height on one
+/// of its pages.
+typedef LinkAim = ({String? uri, int? page, double? y});
+
+/// What a link lies over on one page: a box for each line.
+typedef LinkPlace = ({int page, List<Box> boxes});
+
+/// The place in the file a link is to lead to: the next click says it.
+class PlacingAim extends Placing {
+  /// What is done with the place once it is known.
+  final Future<void> Function(int page, double y) put;
+  const PlacingAim(this.put);
+}
+
 /// New text being typed where there was none: where it starts and how it
 /// is set.
 class NewText {
@@ -1074,6 +1088,158 @@ class DocSession extends ChangeNotifier {
         return under == down ? b : a;
       }),
     );
+  }
+
+  // -------------------------------------------------------------------
+  // Links the person puts on the pages.
+
+  static bool _over(Box a, Box b) =>
+      math.min(a.right, b.right) - math.max(a.left, b.left) > 0.5 &&
+      math.min(a.bottom, b.bottom) - math.max(a.top, b.top) >
+          0.4 * math.min(a.height, b.height);
+
+  /// Where the letters picked of the typed text stand; empty when none are.
+  List<LinkPlace> get typedPlaces {
+    final t = _typing;
+    if (t == null || t.from == t.to) return const [];
+    final found = <int, List<Box>>{};
+    for (var slot = 0; slot < t.para.lines.length; slot++) {
+      final page = t.para.pages[slot];
+      final line = lineNow(page, t.para.lines[slot]);
+      final start = t.para.at[slot];
+      final from = math.max(t.from, start) - start;
+      final to = math.min(t.to, start + t.para.len[slot]) - start;
+      if (line == null || from >= to) continue;
+      final (ax, ay, bx, by) = line.caret(from);
+      final (cx, cy, dx, dy) = line.caret(to);
+      final xs = [ax, bx, cx, dx], ys = [ay, by, cy, dy];
+      (found[page] ??= []).add(
+        Box(
+          xs.reduce(math.min),
+          ys.reduce(math.min),
+          xs.reduce(math.max),
+          ys.reduce(math.max),
+        ),
+      );
+    }
+    return [for (final e in found.entries) (page: e.key, boxes: e.value)];
+  }
+
+  /// Where [picked] stands, as something to link.
+  static List<LinkPlace> placesOf(Picked picked) {
+    final boxes = switch (picked) {
+      PickedLine(:final line) => [line.quad.bounds],
+      PickedBlock(:final lines) => [for (final l in lines) l.quad.bounds],
+      PickedDrawing(:final drawing) => [drawing.quad.bounds],
+      _ => const <Box>[],
+    };
+    return boxes.isEmpty ? const [] : [(page: picked.page, boxes: boxes)];
+  }
+
+  /// The link that lies over the first of [places], if one does.
+  (int, PageLink)? linkOver(List<LinkPlace> places) {
+    for (final place in places) {
+      for (final link in linksNow(place.page)) {
+        if (link.link >= 0 &&
+            link.boxes.any((b) => place.boxes.any((o) => _over(b, o)))) {
+          return (place.page, link);
+        }
+      }
+    }
+    return null;
+  }
+
+  /// The link the caret is in, or that what is selected touches.
+  (int, PageLink)? get typedLink {
+    final t = _typing;
+    if (t == null) return null;
+    if (t.from != t.to) return linkOver(typedPlaces);
+    if (t.breaks || caret == null) return null;
+    final (page, (x0, y0, x1, y1)) = caret!;
+    for (final link in linksNow(page)) {
+      if (link.link >= 0 && link.contains((x0 + x1) / 2, (y0 + y1) / 2)) {
+        return (page, link);
+      }
+    }
+    return null;
+  }
+
+  static Json _aimed(LinkAim to) => {
+    if (to.uri case final uri?)
+      'uri': uri
+    else
+      'to': {'page': to.page, 'y': to.y ?? 0},
+  };
+
+  /// Links what stands at [places]. The links that lie there already give way
+  /// to it.
+  Future<void> putLink(List<LinkPlace> places, LinkAim to) {
+    final gone = <Json>[
+      for (final place in places)
+        for (final link in linksNow(place.page))
+          if (link.link >= 0 &&
+              link.boxes.every((b) => place.boxes.any((o) => _over(b, o))))
+            {'page': place.page, 'link': link.link},
+    ];
+    return _linkStep('Added a link', places.first.page, {
+      'parts': [
+        for (final place in places)
+          {
+            'page': place.page,
+            'boxes': [
+              for (final b in place.boxes) [b.left, b.top, b.right, b.bottom],
+            ],
+            'revision': ?_models[place.page]?.revision,
+          },
+      ],
+      'drop': gone,
+      ..._aimed(to),
+    });
+  }
+
+  /// Lets [link] of [page] lead elsewhere.
+  Future<void> changeLink(int page, PageLink link, LinkAim to) =>
+      _linkStep('Changed a link', page, {
+        'change': [
+          {'page': page, 'link': link.link},
+        ],
+        ..._aimed(to),
+      });
+
+  /// Takes [link] off [page]. Its words stay.
+  Future<void> removeLink(int page, PageLink link) =>
+      _linkStep('Removed a link', page, {
+        'drop': [
+          {'page': page, 'link': link.link},
+        ],
+      });
+
+  Future<void> _linkStep(String what, int page, Json args) async {
+    _mayType();
+    final typing = _typing;
+    if (typing == null || typing.fresh != null) {
+      await _step(StepNote(what, page: page), () => _ask('editLinks', args));
+      await extras(page);
+      return;
+    }
+    // The typing goes on, from the pages with the link on them.
+    final base = typing.base, extent = typing.extent;
+    await _onTyped((t, text) async {
+      await _ask('editLinks', args);
+      final para = await _paragraph(t.para.pages.first, t.para.lines.first);
+      await _renew(need: para.pages);
+      await _refreshHistory();
+      final at = _placeOn(para, extent);
+      _noteStep(StepNote(what, page: page, before: at, after: at));
+      _goOn(
+        t,
+        para,
+        t.want == text ? para.text : t.want,
+        base: base,
+        extent: extent,
+      );
+    });
+    await extras(page);
   }
 
   /// Gives the keys back to the text that is typed, after they were

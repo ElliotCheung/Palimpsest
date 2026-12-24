@@ -30,6 +30,10 @@ class DocActions {
   final Future<void> Function(PickedDrawing picked) replacePicture;
   final Future<void> Function(PickedDrawing picked) savePicture;
   final ValueChanged<String> openAddress;
+
+  /// Asks where what is selected or picked is to lead; where a link lies over
+  /// it already, or [at] names one, that one is changed.
+  final Future<void> Function({(int, PageLink)? at}) link;
   final ValueChanged<Suggestion> showSuggestion;
   const DocActions({
     required this.save,
@@ -47,6 +51,7 @@ class DocActions {
     required this.replacePicture,
     required this.savePicture,
     required this.openAddress,
+    required this.link,
     required this.showSuggestion,
   });
 }
@@ -113,6 +118,8 @@ class DocPage extends StatelessWidget {
               view: view,
               onAddress: actions.openAddress,
               onSavePicture: actions.savePicture,
+              onLink: (page, link) => unawaited(actions.link(at: (page, link))),
+              onAddLink: () => unawaited(actions.link()),
               onSuggestion: actions.showSuggestion,
               onTyped: typed,
               onUndo: actions.undo,
@@ -593,7 +600,12 @@ class _PickedPanel extends StatelessWidget {
           session: session,
           placing: placing,
         ),
-        null => _TypingBar(session: session, typing: typing!, onTyped: onTyped),
+        null => _TypingBar(
+          session: session,
+          typing: typing!,
+          actions: actions,
+          onTyped: onTyped,
+        ),
         PickedBlock() => _BlockPanel(
           session: session,
           picked: picked,
@@ -649,6 +661,11 @@ class _PlacingBar extends StatelessWidget {
         'New text',
         'Click on a page where it should start, then type. Drag across instead to give it a width: its words then stay inside it.',
       ),
+      PlacingAim() => (
+        AppIcons.link,
+        'Where the link leads',
+        'Go to the page it should lead to and click on the line there.',
+      ),
       PlacingPicture(signature: true) => (
         AppIcons.signature,
         'Your signature',
@@ -686,6 +703,38 @@ class _PlacingBar extends StatelessWidget {
   }
 }
 
+/// "Links to page 4", or to the address.
+String _leadsTo(PageLink link) => link.page == null
+    ? 'Links to ${link.uri}'
+    : 'Links to page ${link.page! + 1}';
+
+/// Links what is picked, or changes the link that lies over it.
+class _LinkButton extends StatelessWidget {
+  final DocSession session;
+  final Picked picked;
+  final DocActions actions;
+  const _LinkButton({
+    required this.session,
+    required this.picked,
+    required this.actions,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final link = session.linkOver(DocSession.placesOf(picked))?.$2;
+    return Tooltip(
+      message: link == null
+          ? 'Let it lead to an address or a place in this file'
+          : _leadsTo(link),
+      child: Button(
+        key: const ValueKey('picked-link'),
+        onPressed: session.info.mayChange ? () => actions.link() : null,
+        child: iconLabel(AppIcons.link, link == null ? 'Link…' : 'Linked'),
+      ),
+    );
+  }
+}
+
 /// The sizes offered for text, in points.
 const _sizes = <double>[
   6, 7, 8, 9, 10, 10.5, 11, 12, 14, 16, 18, 20, 24, 28, 36, 48, 72, //
@@ -710,10 +759,12 @@ String _pagesOf(Typing typing) {
 class _TypingBar extends StatefulWidget {
   final DocSession session;
   final Typing typing;
+  final DocActions actions;
   final void Function(Typing typed, bool kept) onTyped;
   const _TypingBar({
     required this.session,
     required this.typing,
+    required this.actions,
     required this.onTyped,
   });
 
@@ -781,6 +832,7 @@ class _TypingBarState extends State<_TypingBar> {
     final size = style.size ?? 0;
     final bold = style.bold ?? false, italic = style.italic ?? false;
     final others = typing.others.toList()..sort();
+    final link = session.typedLink?.$2;
     final selected = typing.from != typing.to;
     final trouble = typing.trouble, note = typing.note;
     final can = !_working && session.info.mayChange;
@@ -794,6 +846,7 @@ class _TypingBarState extends State<_TypingBar> {
             if (fresh != null) 'New text',
             if (line != null && line.font.isNotEmpty && style.font != null)
               name,
+            if (link != null) _leadsTo(link),
             if (others.isNotEmpty)
               others.length == 1
                   ? 'Page ${others.single + 1} changed too'
@@ -925,6 +978,24 @@ class _TypingBarState extends State<_TypingBar> {
               ],
             ),
           ),
+          if (fresh == null)
+            Tooltip(
+              message: shortcut(
+                link != null
+                    ? 'Change or remove this link (Ctrl K)'
+                    : selected
+                    ? 'Link what is selected (Ctrl K)'
+                    : 'Select the words to link first',
+              ),
+              child: ToggleButton(
+                key: const ValueKey('typing-link'),
+                checked: link != null,
+                onChanged: can && (selected || link != null)
+                    ? (_) => unawaited(widget.actions.link())
+                    : null,
+                child: const Icon(AppIcons.link, size: 14),
+              ),
+            ),
           if (fresh == null)
             Tooltip(
               message:
@@ -1154,6 +1225,8 @@ class _BlockPanel extends StatelessWidget {
               ],
             ),
           ),
+        const SizedBox(width: 8),
+        _LinkButton(session: session, picked: picked, actions: actions),
         const SizedBox(width: 8),
         Tooltip(
           message: picked.whole && elsewhere.isNotEmpty
@@ -1425,6 +1498,8 @@ class _DrawingPanel extends StatelessWidget {
           ),
           const SizedBox(width: 8),
         ],
+        _LinkButton(session: session, picked: picked, actions: actions),
+        const SizedBox(width: 8),
         Button(
           key: const ValueKey('drawing-remove'),
           onPressed: () => actions.removePicked(picked),

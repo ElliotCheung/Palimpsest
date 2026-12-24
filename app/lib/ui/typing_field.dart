@@ -31,6 +31,9 @@ class TypingField extends StatefulWidget {
   /// or on to in what was typed.
   final VoidCallback? onUndo, onRedo;
 
+  /// Ctrl K: what is selected is to be linked, or the link there changed.
+  final VoidCallback? onLink;
+
   const TypingField({
     super.key,
     required this.session,
@@ -38,6 +41,7 @@ class TypingField extends StatefulWidget {
     this.onTyped,
     this.onUndo,
     this.onRedo,
+    this.onLink,
   });
 
   /// The field and the sheets of the pages together: a click on a sheet is
@@ -318,6 +322,13 @@ class _TypingFieldState extends State<TypingField> {
     }
     if (key == LogicalKeyboardKey.tab) {
       // A page has no tabs, and the typing does not end for one.
+      return KeyEventResult.handled;
+    }
+    if (commandPressed &&
+        key == LogicalKeyboardKey.keyK &&
+        widget.onLink != null &&
+        (t.from != t.to || session.typedLink != null)) {
+      if (!repeated) widget.onLink!();
       return KeyEventResult.handled;
     }
     if (commandPressed && !keys.isShiftPressed && !keys.isAltPressed) {

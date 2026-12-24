@@ -2,6 +2,7 @@ import 'dart:math' as math;
 
 import 'package:fluent_ui/fluent_ui.dart';
 import 'package:flutter/gestures.dart';
+import 'package:palimpsest_core/palimpsest_core.dart';
 
 import '../host.dart';
 import '../session.dart';
@@ -24,6 +25,10 @@ class DocViewer extends StatefulWidget {
   final void Function(Typing typed, bool kept)? onTyped;
   final ValueChanged<PickedDrawing>? onSavePicture;
 
+  /// A link is to be changed; one is to be put on what is selected (Ctrl K).
+  final void Function(int page, PageLink link)? onLink;
+  final VoidCallback? onAddLink;
+
   /// Undo and Redo by their keys, while text is typed.
   final VoidCallback? onUndo, onRedo;
   const DocViewer({
@@ -35,6 +40,8 @@ class DocViewer extends StatefulWidget {
     this.onSuggestion,
     this.onTyped,
     this.onSavePicture,
+    this.onLink,
+    this.onAddLink,
     this.onUndo,
     this.onRedo,
   });
@@ -283,6 +290,7 @@ class _DocViewerState extends State<DocViewer> {
                 onSuggestion: widget.onSuggestion,
                 onTyped: widget.onTyped,
                 onSavePicture: widget.onSavePicture,
+                onLink: widget.onLink,
               ),
             ),
           ),
@@ -328,6 +336,7 @@ class _DocViewerState extends State<DocViewer> {
                           session: session,
                           height: box.height,
                           onTyped: widget.onTyped,
+                          onLink: widget.onAddLink,
                           onUndo: widget.onUndo,
                           onRedo: widget.onRedo,
                         ),

@@ -395,40 +395,4 @@ json outlineOf(Doc& doc) {
   return {{"outline", std::move(items)}};
 }
 
-json linksOf(Doc& doc, const json& request) {
-  const int page = pageOf(doc, request);
-  fz_context* c = ctx();
-  json links = json::array();
-  guard([&] {
-    fz_page* pg = nullptr;
-    fz_link* first = nullptr;
-    fz_var(pg);
-    fz_var(first);
-    fz_try(c) {
-      pg = fz_load_page(c, &doc.pdf->super, page);
-      first = fz_load_links(c, pg);
-      for (fz_link* link = first; link; link = link->next) {
-        if (!link->uri) continue;
-        json item = {{"box", rectJson(link->rect)}};
-        if (fz_is_external_link(c, link->uri)) {
-          item["uri"] = link->uri;
-        } else {
-          float x = 0, y = 0;
-          const fz_location where = fz_resolve_link(c, &doc.pdf->super, link->uri, &x, &y);
-          if (where.page < 0) continue;
-          item["page"] = where.page;
-          item["y"] = y;
-        }
-        links.push_back(std::move(item));
-      }
-    }
-    fz_always(c) {
-      fz_drop_link(c, first);
-      fz_drop_page(c, pg);
-    }
-    fz_catch(c) fz_rethrow(c);
-  });
-  return {{"page", page}, {"links", std::move(links)}};
-}
-
 }  // namespace palimpsest

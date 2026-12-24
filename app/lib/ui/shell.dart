@@ -617,6 +617,64 @@ class AppShellState extends State<AppShell> {
     );
   }
 
+  /// Asks where what is selected or picked is to lead, or [at], a link that is
+  /// there, and lets it.
+  Future<void> _link({(int, PageLink)? at}) async {
+    final session = _session;
+    if (session == null || session.locked) return;
+    final typing = session.typing, picked = session.picked;
+    // The keys go to the dialog for a moment: the typing waits.
+    typing?.held = true;
+    var places = const <LinkPlace>[];
+    var words = '';
+    if (at == null) {
+      places = typing != null
+          ? session.typedPlaces
+          : picked != null
+          ? DocSession.placesOf(picked)
+          : const [];
+      if (typing != null) words = typing.want.substring(typing.from, typing.to);
+      at = (typing != null ? session.typedLink : session.linkOver(places));
+      if (at == null && places.isEmpty) return;
+    }
+    final wish = await askLink(
+      context,
+      pages: session.pageCount,
+      words: words,
+      now: at?.$2,
+    );
+    if (!mounted || session.disposed) return;
+    if (wish == null) {
+      session.takeKeys();
+      return;
+    }
+    Future<void> lead(LinkAim to) => at == null
+        ? session.putLink(places, to)
+        : session.changeLink(at.$1, at.$2, to);
+    if (wish.point) {
+      final from = at == null
+          ? places.first
+          : (page: at.$1, boxes: at.$2.boxes);
+      session.placing = PlacingAim((page, y) async {
+        session.placing = null;
+        await lead((uri: null, page: page, y: y));
+        // Back to the words that are linked now.
+        session.goTo(from.page, y: from.boxes.first.top);
+        if (mounted) showToast(context, 'It leads to page ${page + 1} now');
+      });
+      return;
+    }
+    if (typing != null && !wish.remove && at == null) {
+      // What was typed meanwhile may have moved them.
+      places = session.typedPlaces;
+    }
+    await attempt(
+      context,
+      () => wish.remove ? session.removeLink(at!.$1, at.$2) : lead(wish.aim!),
+    );
+    session.takeKeys();
+  }
+
   /// A link that leaves the file: says where it goes, and opens it only on
   /// the person's word.
   void _openAddress(String address) {
@@ -749,6 +807,7 @@ class AppShellState extends State<AppShell> {
     replacePicture: _replacePicture,
     savePicture: _savePicture,
     openAddress: _openAddress,
+    link: _link,
     showSuggestion: _showSuggestion,
   );
 

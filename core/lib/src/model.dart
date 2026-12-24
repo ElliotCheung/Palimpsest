@@ -661,9 +661,30 @@ class PageLink {
   final int? page;
   final double y;
   final String? uri;
-  const PageLink({required this.box, this.page, this.y = 0, this.uri});
+
+  /// Its number among the annotations of its page, to change it by; -1 when
+  /// it is not known.
+  final int link;
+
+  /// The lines it lies over: [box] alone, or a box for each.
+  final List<Box> boxes;
+  PageLink({
+    required this.box,
+    this.page,
+    this.y = 0,
+    this.uri,
+    this.link = -1,
+    List<Box>? boxes,
+  }) : boxes = boxes ?? [box];
+
+  bool contains(double x, double y) => boxes.any((b) => b.contains(x, y));
+
   factory PageLink.fromJson(Json j) => PageLink(
     box: Box.fromJson(j['box']),
+    link: j['link'] as int? ?? -1,
+    boxes: j['boxes'] == null
+        ? null
+        : [for (final b in j['boxes'] as List) Box.fromJson(b)],
     page: j['page'] as int?,
     y: _d(j['y'] ?? 0),
     uri: j['uri'] as String?,

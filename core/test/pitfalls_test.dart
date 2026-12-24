@@ -444,6 +444,112 @@ void main() {
     });
   });
 
+  group('links the person puts there', () {
+    List<PageLink> links(int doc, [int page = 0]) => [
+      for (final l
+          in native.call('links', {'doc': doc, 'page': page})['links'] as List)
+        PageLink.fromJson(l as Json),
+    ];
+
+    test('lead to an address or a place, are changed, taken off, undone, and '
+        'saved', () {
+      final path = p.join(tmp.path, 'links.pdf');
+      writePages(path, [
+        [(50, 300, 'See the second page'), (50, 286, 'or the web for more.')],
+        [(50, 300, 'The second page')],
+      ]);
+      final doc = openFile(path).doc;
+      final lines = read(doc).lines;
+      List<double> box(PageLine l) {
+        final b = l.quad.bounds;
+        return [b.left, b.top, b.right, b.bottom];
+      }
+
+      // Over two lines: one link with a box for each.
+      native.call('editLinks', {
+        'doc': doc,
+        'parts': [
+          {
+            'page': 0,
+            'boxes': [box(lines[0]), box(lines[1])],
+          },
+        ],
+        'uri': ' https://example.com/a b?q=\u4e95 ',
+      });
+      var now = links(doc).single;
+      expect(now.uri, 'https://example.com/a%20b?q=%E4%BA%95');
+      expect(now.boxes, hasLength(2));
+      expect(now.boxes[1].top, closeTo(lines[1].quad.bounds.top, 0.1));
+
+      final there = read(doc, 1).lines.single.quad.bounds.top;
+      native.call('editLinks', {
+        'doc': doc,
+        'change': [
+          {'page': 0, 'link': now.link},
+        ],
+        'to': {'page': 1, 'y': there},
+      });
+      now = links(doc).single;
+      expect((now.uri, now.page), (null, 1));
+      expect(now.y, closeTo(there, 0.5));
+      expect(now.boxes, hasLength(2));
+
+      final copy = p.join(tmp.path, 'links-saved.pdf');
+      native.call('save', {'doc': doc, 'path': copy, 'copy': true});
+      final saved = links(openFile(copy).doc).single;
+      expect((saved.page, saved.boxes.length), (1, 2));
+
+      native.call('editLinks', {
+        'doc': doc,
+        'drop': [
+          {'page': 0, 'link': now.link},
+        ],
+      });
+      expect(links(doc), isEmpty);
+      for (var i = 0; i < 3; i++) {
+        native.call('undo', {'doc': doc});
+      }
+      expect(links(doc), isEmpty);
+      native.call('redo', {'doc': doc});
+      expect(links(doc).single.uri, startsWith('https://example.com'));
+    });
+
+    test('go with their words when these are typed elsewhere', () {
+      final path = p.join(tmp.path, 'links-go.pdf');
+      writePages(path, [
+        [(50, 300, 'The page on example is short')],
+      ]);
+      final doc = openFile(path).doc;
+      final line = read(doc).lines.single, b = line.quad.bounds;
+      final at = line.text.indexOf('example');
+      native.call('editLinks', {
+        'doc': doc,
+        'parts': [
+          {
+            'page': 0,
+            'boxes': [
+              [
+                b.left + line.carets[at],
+                b.top,
+                b.left + line.carets[at + 7],
+                b.bottom,
+              ],
+            ],
+          },
+        ],
+        'uri': 'https://example.com',
+      });
+      final was = links(doc).single.box.left;
+      native.call('type', {
+        'doc': doc,
+        'page': 0,
+        'line': 0,
+        'text': 'The other page on example is short',
+      });
+      expect(links(doc).single.box.left, greaterThan(was + 15));
+    });
+  });
+
   test('the letters of a line say what they are set in', () {
     final path = p.join(tmp.path, 'fonts.pdf');
     writeContents(path, [
