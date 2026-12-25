@@ -35,17 +35,17 @@ class TypingField extends StatefulWidget {
   final double height;
 
   /// The typing has ended: what was typed, and whether it was kept.
-  final void Function(Typing typed, bool kept)? onTyped;
+  final void Function(Typing typed, bool kept) onTyped;
 
   /// Undo and Redo were asked for with the keys, with nothing to go back to
   /// or on to in what was typed.
-  final VoidCallback? onUndo, onRedo;
+  final VoidCallback onUndo, onRedo;
 
   /// Ctrl K: what is selected is to be linked, or the link there changed.
-  final VoidCallback? onLink;
+  final VoidCallback onLink;
 
   /// A key goes through the pages, and leaves the caret where it is.
-  final ValueChanged<Go>? onGo;
+  final ValueChanged<Go> onGo;
 
   /// Whether the pages are drawn on dark paper.
   final bool dark;
@@ -54,12 +54,12 @@ class TypingField extends StatefulWidget {
     super.key,
     required this.session,
     required this.height,
-    this.onTyped,
-    this.onUndo,
-    this.onRedo,
-    this.onLink,
-    this.onGo,
-    this.dark = false,
+    required this.dark,
+    required this.onTyped,
+    required this.onUndo,
+    required this.onRedo,
+    required this.onLink,
+    required this.onGo,
   });
 
   /// The field and the sheets of the pages together: a click on a sheet is
@@ -267,7 +267,7 @@ class _TypingFieldState extends State<TypingField> {
     if (_composing) _text.clearComposing();
     try {
       final t = await attempt(context, () => session.endTyping(keep: keep));
-      if (t != null && mounted) widget.onTyped?.call(t, keep);
+      if (t != null && mounted) widget.onTyped(t, keep);
     } finally {
       _ending = false;
     }
@@ -280,7 +280,7 @@ class _TypingFieldState extends State<TypingField> {
     if (_trail.back() case final was?) {
       _text.value = was;
     } else {
-      widget.onUndo?.call();
+      widget.onUndo();
     }
   }
 
@@ -289,7 +289,7 @@ class _TypingFieldState extends State<TypingField> {
     if (_trail.on() case final next?) {
       _text.value = next;
     } else {
-      widget.onRedo?.call();
+      widget.onRedo();
     }
   }
 
@@ -346,9 +346,8 @@ class _TypingFieldState extends State<TypingField> {
     }
     if (commandPressed &&
         key == LogicalKeyboardKey.keyK &&
-        widget.onLink != null &&
         (t.from != t.to || session.typedLink != null)) {
-      if (!repeated) widget.onLink!();
+      if (!repeated) widget.onLink();
       return KeyEventResult.handled;
     }
     if (commandPressed && keys.isShiftPressed && !keys.isAltPressed) {
@@ -424,7 +423,7 @@ class _TypingFieldState extends State<TypingField> {
       if (keys.isShiftPressed) {
         _moveTo(pageUp ? 0 : _text.text.length, extend: true);
       } else {
-        widget.onGo?.call(switch ((pageUp, commandPressed)) {
+        widget.onGo(switch ((pageUp, commandPressed)) {
           (true, true) => Go.pageBack,
           (true, false) => Go.screenBack,
           (false, true) => Go.pageOn,
@@ -450,7 +449,7 @@ class _TypingFieldState extends State<TypingField> {
       if (keys.isShiftPressed) {
         _moveTo(home ? 0 : _text.text.length, extend: true);
       } else {
-        widget.onGo?.call(home ? Go.first : Go.last);
+        widget.onGo(home ? Go.first : Go.last);
       }
       return KeyEventResult.handled;
     }

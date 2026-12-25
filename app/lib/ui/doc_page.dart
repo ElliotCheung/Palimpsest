@@ -175,15 +175,8 @@ class DocPage extends StatelessWidget {
           session: session,
           images: images,
           view: view,
-          onAddress: actions.openAddress,
           actions: actions,
-          onSavePicture: actions.savePicture,
-          onLink: (page, link) => unawaited(actions.link(at: (page, link))),
-          onAddLink: () => unawaited(actions.link()),
-          onSuggestion: actions.showSuggestion,
           onTyped: typed,
-          onUndo: actions.undo,
-          onRedo: actions.redo,
         ),
       );
       final foot = [

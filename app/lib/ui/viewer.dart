@@ -4,7 +4,6 @@ import 'dart:math' as math;
 import 'package:fluent_ui/fluent_ui.dart';
 import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/gestures.dart';
-import 'package:palimpsest_core/palimpsest_core.dart';
 
 import '../agent/doing.dart';
 import '../host.dart';
@@ -27,41 +26,27 @@ class DocViewer extends StatefulWidget {
   final PageImages images;
   final ViewState view;
 
-  /// What the menus over the pages offer.
-  final DocActions? actions;
-  final ValueChanged<String>? onAddress;
-  final ValueChanged<Suggestion>? onSuggestion;
+  /// What a click on the pages and the menus over them do.
+  final DocActions actions;
 
   /// The suggestion that is gone through now, by its id: its place stands out.
   final String? reviewing;
 
   /// What the assistant is on now.
   final ValueListenable<AgentDoing?>? doing;
-  final void Function(Typing typed, bool kept)? onTyped;
-  final ValueChanged<PickedDrawing>? onSavePicture;
 
-  /// A link is to be changed; one is to be put on what is selected (Ctrl K).
-  final void Function(int page, PageLink link)? onLink;
-  final VoidCallback? onAddLink;
-
-  /// Undo and Redo by their keys, while text is typed.
-  final VoidCallback? onUndo, onRedo;
+  /// The typing on the pages has ended: what was typed, and whether it was
+  /// kept.
+  final void Function(Typing typed, bool kept) onTyped;
   const DocViewer({
     super.key,
     required this.session,
     required this.images,
     required this.view,
-    this.actions,
-    this.onAddress,
-    this.onSuggestion,
+    required this.actions,
+    required this.onTyped,
     this.reviewing,
     this.doing,
-    this.onTyped,
-    this.onSavePicture,
-    this.onLink,
-    this.onAddLink,
-    this.onUndo,
-    this.onRedo,
   });
 
   /// Room round the pages, and between them.
@@ -528,11 +513,7 @@ class _DocViewerState extends State<DocViewer> {
                   page: index,
                   zoom: zoom,
                   actions: widget.actions,
-                  onAddress: widget.onAddress,
-                  onSuggestion: widget.onSuggestion,
                   onTyped: widget.onTyped,
-                  onSavePicture: widget.onSavePicture,
-                  onLink: widget.onLink,
                 ),
               ),
             ),
@@ -603,9 +584,9 @@ class _DocViewerState extends State<DocViewer> {
                           height: box.height,
                           dark: widget.images.dark,
                           onTyped: widget.onTyped,
-                          onLink: widget.onAddLink,
-                          onUndo: widget.onUndo,
-                          onRedo: widget.onRedo,
+                          onLink: widget.actions.link,
+                          onUndo: widget.actions.undo,
+                          onRedo: widget.actions.redo,
                           onGo: _go,
                         ),
                       );

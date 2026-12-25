@@ -53,27 +53,15 @@ class PageSheet extends StatefulWidget {
   /// Logical pixels to a point.
   final double zoom;
 
-  /// A link to an address outside the file was clicked.
-  final ValueChanged<String>? onAddress;
-
-  /// A place an assistant suggests to change was clicked.
-  final ValueChanged<Suggestion>? onSuggestion;
-
   /// The suggestion that is gone through now, by its id.
   final String? reviewing;
 
+  /// What a click on the page and the menu of a right click do.
+  final DocActions actions;
+
   /// A click elsewhere has ended the typing: what was typed, and whether it
   /// was kept.
-  final void Function(Typing typed, bool kept)? onTyped;
-
-  /// The link [PageLink] of a page is to be changed.
-  final void Function(int page, PageLink link)? onLink;
-
-  /// What the menu of a right click offers besides, when the window gives it.
-  final DocActions? actions;
-
-  /// "Save the picture as…" was chosen from the menu of a picture.
-  final ValueChanged<PickedDrawing>? onSavePicture;
+  final void Function(Typing typed, bool kept) onTyped;
 
   const PageSheet({
     super.key,
@@ -81,13 +69,9 @@ class PageSheet extends StatefulWidget {
     required this.images,
     required this.page,
     required this.zoom,
-    this.onAddress,
-    this.onSuggestion,
+    required this.actions,
+    required this.onTyped,
     this.reviewing,
-    this.onTyped,
-    this.onSavePicture,
-    this.onLink,
-    this.actions,
   });
 
   /// Room between one sheet and the next, where they stand one under the
@@ -391,7 +375,7 @@ class _PageSheetState extends State<PageSheet> {
     _ending = true;
     try {
       final t = await attempt(context, session.endTyping);
-      if (t != null && mounted) widget.onTyped?.call(t, true);
+      if (t != null && mounted) widget.onTyped(t, true);
     } finally {
       _ending = false;
     }
@@ -1031,7 +1015,6 @@ class _PageSheetState extends State<PageSheet> {
   /// are selected, or the place itself.
   List<MenuFlyoutItemBase> _placeItems(double x, double y) {
     final actions = widget.actions;
-    if (actions == null) return const [];
     final info = session.info;
     final comment = _commentAt(x, y);
     MenuFlyoutItem item(
@@ -1144,8 +1127,7 @@ class _PageSheetState extends State<PageSheet> {
     final model = session.modelNow(page) ?? await session.model(page);
     if (!mounted) return;
     final drawing = model.drawingAt(x, y);
-    final picked =
-        drawing == null || !drawing.isImage || widget.onSavePicture == null
+    final picked = drawing == null || !drawing.isImage
         ? null
         : PickedDrawing(page, drawing);
     final link = _linkAt(x, y);
@@ -1175,11 +1157,7 @@ class _PageSheetState extends State<PageSheet> {
       return;
     }
     if (picked == null && link == null && more.isEmpty) return;
-    final change =
-        link != null &&
-        link.link >= 0 &&
-        widget.onLink != null &&
-        session.info.mayChange;
+    final change = link != null && link.link >= 0 && session.info.mayChange;
     await _menu.showFlyout<void>(
       position: global,
       placementMode: FlyoutPlacementMode.bottomLeft,
@@ -1200,12 +1178,8 @@ class _PageSheetState extends State<PageSheet> {
             key: const ValueKey('link-change'),
             leading: const Icon(AppIcons.edit, size: 16),
             text: const Text('Change the link…'),
-            onPressed: () => unawaited(
-              Future<void>.delayed(
-                Duration.zero,
-                () => widget.onLink?.call(page, link),
-              ),
-            ),
+            onPressed: () =>
+                afterMenu(() => widget.actions.link(at: (page, link))),
           ),
           MenuFlyoutItem(
             key: const ValueKey('link-remove'),
@@ -1222,7 +1196,7 @@ class _PageSheetState extends State<PageSheet> {
             key: const ValueKey('picture-save'),
             leading: const Icon(AppIcons.save_copy, size: 16),
             text: const Text('Save the picture as…'),
-            onPressed: () => widget.onSavePicture?.call(picked),
+            onPressed: () => widget.actions.savePicture(picked),
           ),
         if ((link != null || picked != null) && more.isNotEmpty)
           const MenuFlyoutSeparator(),
@@ -1235,7 +1209,7 @@ class _PageSheetState extends State<PageSheet> {
     if (link.page case final to?) {
       session.goTo(to, y: link.y);
     } else if (link.uri case final address?) {
-      widget.onAddress?.call(address);
+      widget.actions.openAddress(address);
     }
   }
 
@@ -1323,9 +1297,9 @@ class _PageSheetState extends State<PageSheet> {
     }
 
     final suggested = _suggestionAt(x, y);
-    if (suggested != null && widget.onSuggestion != null) {
+    if (suggested != null) {
       await _endTyping();
-      if (mounted) widget.onSuggestion!(suggested);
+      if (mounted) widget.actions.showSuggestion(suggested);
       return;
     }
 
@@ -2048,9 +2022,7 @@ class _PageSheetState extends State<PageSheet> {
     }
     final editing = session.tool == Tool.edit;
     if (editing && _edgeAt(local) != null) return Pointers.movable;
-    if (_suggestionAt(x, y) != null && widget.onSuggestion != null) {
-      return Pointers.arrow;
-    }
+    if (_suggestionAt(x, y) != null) return Pointers.arrow;
     if (_fieldAt(x, y) case final field?) {
       return field.type == 'text' && info.mayFill
           ? Pointers.words
