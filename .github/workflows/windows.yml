@@ -39,7 +39,7 @@ jobs:
       - uses: actions/cache@v6
         with:
           path: ${{ env.FLUTTER_SDK_ROOT }}/flutter
-          key: windows-flutter-${{ hashFiles('tool/bootstrap_flutter.ps1') }}
+          key: windows-flutter-${{ hashFiles('tool/bootstrap_flutter.ps1', 'tool/flutter.pin') }}
       - uses: actions/cache@v6
         with:
           path: third_party/mupdf

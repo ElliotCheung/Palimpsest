@@ -455,7 +455,13 @@ read no file, and that every part is made for macOS 12, the oldest that Flutter
 supports. The assistant helper is the exception: Dart makes its programs for
 macOS 14.
 
-Two things differ inside. PyMuPDF publishes no MuPDF for Intel Macs since its
+Three things differ. The Intel app is built with an older Flutter: since 3.50
+Flutter tests on no Intel Mac, so there it stays on 3.47, the line before
+(`tool/flutter-intel-mac.pin`), while everything else follows the newest. The
+code has to build with both, and the checks on GitHub try both. That Flutter gets
+no more fixes.
+
+Two more are inside. PyMuPDF publishes no MuPDF for Intel Macs since its
 2.0, so `tool/fetch_mupdf.sh` builds the same release from Artifex's source
 there, with the options of the published ones. And the Intel app draws with
 Skia, Flutter's older renderer, where Apple silicon has Impeller, the newer. On
@@ -471,8 +477,8 @@ The Intel build has an end, set by others (as of December 2026):
 - Flutter means to stop supporting development on Intel Macs in its newest
   release in April or May 2027, and has no date yet for building apps for them
   ([its plan](https://flutter.dev/go/macos-intel-deprecation)). It also means to
-  take Skia out, in a release it has not named. A pinned older release goes on
-  working.
+  take Skia out, in a release it has not named. The older release that is pinned
+  goes on working.
 - GitHub said in 2025 that its Intel machines end with the macOS 15 image, in
   fall 2027 ([post](https://github.blog/changelog/2025-09-19-github-actions-macos-13-runner-image-is-closing-down/)).
   It has added `macos-26-intel` since, and names no end for it.

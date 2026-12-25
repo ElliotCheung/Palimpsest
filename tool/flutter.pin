@@ -1,0 +1,8 @@
+# The Flutter that Palimpsest is built with, and the only place that says so.
+# paper_clay's tool/pin_flutter.py writes it: "A new Flutter" in its README.
+version=3.47.9
+commit=c197ca5199e9ee5661e865596c9c07294dfab51c
+windows-x64=d8e2b5977e09082c6440f89dc1aa887b94c8fbcc3b39222797046295a3f68a9e
+linux-x64=25ed8c3c29d51a7353f2a944310b478af8214920639524b19c50a19e6c044c5a
+macos-arm64=6545b85938745dc5070e9faf2adf70233c1811009d87fe6d27bfcda5a04b7698
+macos-x64=0dc38b4038a0b002a6258696a5b327a58473c175c9e334b9f329ef7d79a4fdcd

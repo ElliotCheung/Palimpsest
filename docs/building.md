@@ -4,7 +4,7 @@
 PowerShell 7.
 
 ```powershell
-./tool/bootstrap_flutter.ps1   # once: the pinned Flutter SDK (3.47.9)
+./tool/bootstrap_flutter.ps1   # once: the pinned Flutter SDK
 ./tool/fetch_mupdf.ps1         # once: MuPDF 1.28.7, checked by SHA-256
 ./tool/build.ps1               # engine, tests, and the app
 ```
@@ -33,7 +33,27 @@ The build takes the Flutter it finds, so run `tool/bootstrap_flutter` again when
 the pinned version moves: another version that is there is put aside as
 `flutter-<version>`, and can be deleted.
 
-What differs by system:
+## Which Flutter
+
+`tool/flutter.pin` names it, the newest stable, and
+`tool/flutter-intel-mac.pin` the older one that an Intel Mac takes
+([why](design.md#two-kinds-of-mac)). To move to a newer one, follow
+[paper_clay's steps](https://github.com/ElliotCheung/paper_clay#a-new-flutter):
+its script writes the first file and leaves the second alone, and
+`flutter pub get` in `app/` then writes `app/pubspec.lock` anew.
+
+The code has to build with both. On an Intel Mac `flutter pub get` changes the
+lock file a little; `tool/check_lock.py` says whether it is no more than it
+should be, and that change is not committed. To try the older one on another
+computer:
+
+```bash
+export FLUTTER_SDK_ROOT=/tmp/older FLUTTER_PIN=flutter-intel-mac
+export PATH="$(tool/bootstrap_flutter.sh):$PATH"
+tool/build.sh; git checkout app/pubspec.lock
+```
+
+## What differs by system
 
 | | Windows | Linux | macOS |
 |---|---|---|---|

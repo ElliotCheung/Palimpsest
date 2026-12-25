@@ -1,25 +1,38 @@
 #!/usr/bin/env bash
-# Linux and macOS: the pinned Flutter SDK (the release tool/bootstrap_flutter.ps1
-# pins for Windows), as Flutter's own archive, checked by SHA-256. Puts it in
-# $FLUTTER_SDK_ROOT/flutter (default ~/.cache/palimpsest) and prints the
-# folder to add to PATH. Where Flutter publishes no archive (Linux on arm64)
-# it takes the same release from Flutter's repository, checked by its commit.
+# Linux and macOS: the pinned Flutter SDK, as Flutter's own archive, checked by
+# SHA-256. Puts it in $FLUTTER_SDK_ROOT/flutter (default ~/.cache/palimpsest)
+# and prints the folder to add to PATH. Where Flutter publishes no archive
+# (Linux on arm64) it takes the same release from Flutter's repository,
+# checked by its commit.
+#
+# The pin is tool/flutter.pin, and on an Intel Mac tool/flutter-intel-mac.pin.
+# FLUTTER_PIN=flutter-intel-mac takes that one on another computer, to see
+# whether Palimpsest still builds with it.
 set -euo pipefail
-version='3.47.9'
-commit='c197ca5199e9ee5661e865596c9c07294dfab51c'
-base='https://storage.googleapis.com/flutter_infra_release/releases/stable'
 case "$(uname -s)-$(uname -m)" in
-  Linux-x86_64)
-    archive="linux/flutter_linux_$version-stable.tar.xz"
-    sha256='25ed8c3c29d51a7353f2a944310b478af8214920639524b19c50a19e6c044c5a' ;;
-  Darwin-arm64)
-    archive="macos/flutter_macos_arm64_$version-stable.zip"
-    sha256='6545b85938745dc5070e9faf2adf70233c1811009d87fe6d27bfcda5a04b7698' ;;
-  Darwin-x86_64)
-    archive="macos/flutter_macos_$version-stable.zip"
-    sha256='0dc38b4038a0b002a6258696a5b327a58473c175c9e334b9f329ef7d79a4fdcd' ;;
-  *) archive='' ; sha256='' ;;
+  Linux-x86_64) system=linux-x64 ;;
+  Darwin-arm64) system=macos-arm64 ;;
+  Darwin-x86_64) system=macos-x64 ;;
+  *) system='' ;;
 esac
+if [ "$system" = macos-x64 ]; then own=flutter-intel-mac; else own=flutter; fi
+pin="$(cd "$(dirname "$0")" && pwd)/${FLUTTER_PIN:-$own}.pin"
+pinned() { sed -n "s/^$1=//p" "$pin"; }
+version="$(pinned version)"
+commit="$(pinned commit)"
+sha256=''
+if [ -n "$system" ]; then sha256="$(pinned "$system")"; fi
+base='https://storage.googleapis.com/flutter_infra_release/releases/stable'
+case "$system" in
+  linux-x64) archive="linux/flutter_linux_$version-stable.tar.xz" ;;
+  macos-arm64) archive="macos/flutter_macos_arm64_$version-stable.zip" ;;
+  macos-x64) archive="macos/flutter_macos_$version-stable.zip" ;;
+  *) archive='' ;;
+esac
+if [ -z "$version" ] || { [ -n "$archive" ] && [ -z "$sha256" ]; }; then
+  echo "$pin names no Flutter for this computer." >&2
+  exit 1
+fi
 home="${FLUTTER_SDK_ROOT:-$HOME/.cache/palimpsest}"
 sdk="$home/flutter"
 export FLUTTER_SUPPRESS_ANALYTICS=true DART_SUPPRESS_ANALYTICS=true

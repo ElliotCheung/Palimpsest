@@ -117,6 +117,8 @@ What differs between Windows, Linux and macOS is kept in few places:
   (`macos-arm64-pictures`, `macos-x64-pictures`).
 - Apple silicon and Intel are two builds (docs/design.md, "Two kinds of Mac").
   Each holds code for its own kind only; `tool/check_mac_app.sh` checks it.
+- The Intel one has an older Flutter ([docs/building.md](docs/building.md#which-flutter)):
+  use nothing of Flutter's that only the newer one has.
 
 ## Interface: paper_clay first
 
