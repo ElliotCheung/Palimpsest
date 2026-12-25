@@ -41,6 +41,15 @@ const _mark = AssetImage('images/mark.png');
 const _pdf = ('PDF', '*.pdf');
 const _pictures = ('Pictures', '*.png;*.jpg;*.jpeg');
 
+/// The kinds of file that are saved, by the ending of their names.
+const _written = {
+  'pdf': _pdf,
+  'jpg': ('JPEG picture', '*.jpg;*.jpeg'),
+  'png': ('PNG picture', '*.png'),
+  'csv': ('Table for a spreadsheet (CSV)', '*.csv'),
+  'md': ('Text (Markdown)', '*.md'),
+};
+
 /// The window: a sidebar that says where you are and what is waiting, and
 /// beside it the start page or the open file.
 class AppShell extends StatefulWidget {
@@ -393,13 +402,46 @@ class AppShellState extends State<AppShell> {
   }
 
   Future<void> _choose() async {
+    final file = await _askFile('Open a PDF', _pdf);
+    if (file != null && mounted) await _open(file);
+  }
+
+  /// Asks with the system's dialog for a file to open; null when none was
+  /// chosen.
+  Future<String?> _askFile(String title, (String, String) kind) async {
     final files = await attempt(
       context,
-      () => widget.engine.pick('open', title: 'Open a PDF', filters: [_pdf]),
+      () => widget.engine.pick('open', title: title, filters: [kind]),
     );
-    if (files == null || files.isEmpty || !mounted) return;
-    await _open(files.first);
+    return files?.firstOrNull;
   }
+
+  /// Asks in the same way where a file is to be saved, one of [_written] by
+  /// its [ending]: beside the open one, unless the person says otherwise.
+  Future<String?> _askTarget(
+    DocSession session,
+    String title,
+    String suggested,
+    String ending,
+  ) async {
+    if (saveTarget case final answer?) return answer(suggested, ending);
+    final files = await attempt(
+      context,
+      () => widget.engine.pick(
+        'save',
+        title: title,
+        filters: [_written[ending]!],
+        folder: p.dirname(session.path),
+        name: suggested,
+        extension: ending,
+      ),
+    );
+    return files?.firstOrNull;
+  }
+
+  /// A test puts its own answer to [_askTarget] here.
+  @visibleForTesting
+  Future<String?> Function(String suggested, String ending)? saveTarget;
 
   /// Opens [path] in place of whatever is open.
   Future<void> _open(String path) async {
@@ -525,27 +567,14 @@ class AppShellState extends State<AppShell> {
     if (path != null && mounted) _wrote('Saved ${p.basename(path)}');
   }
 
-  Future<String?> _pickTarget(DocSession session, String suggested) async {
-    final files = await attempt(
-      context,
-      () => widget.engine.pick(
-        'save',
-        title: 'Save as',
-        filters: [_pdf],
-        folder: p.dirname(session.path),
-        name: suggested,
-        extension: 'pdf',
-      ),
-    );
-    return files == null || files.isEmpty ? null : files.first;
-  }
-
   Future<void> _saveCopy() async {
     final session = _session;
     if (session == null || session.locked) return;
-    final target = await _pickTarget(
+    final target = await _askTarget(
       session,
+      'Save as',
       '${p.basenameWithoutExtension(session.path)} (copy).pdf',
+      'pdf',
     );
     if (target == null || !mounted) return;
     if (p.equals(target, session.path)) {
@@ -561,7 +590,7 @@ class AppShellState extends State<AppShell> {
     if (session == null || session.locked) return;
     final choice = await askProtection(context, session.info);
     if (choice == null || !mounted) return;
-    final target = await _pickTarget(session, session.name);
+    final target = await _askTarget(session, 'Save as', session.name, 'pdf');
     if (target == null || !mounted) return;
     final path = await _write(
       () => session.save(
@@ -769,7 +798,7 @@ class AppShellState extends State<AppShell> {
     final session = _session;
     if (session == null || session.locked) return;
     final last = session.pageCount;
-    final typed = await showTextPrompt(
+    final typed = await showPaperPrompt(
       context,
       title: 'Go to page',
       label: 'You are at page ${session.page + 1} of $last',
@@ -817,21 +846,10 @@ class AppShellState extends State<AppShell> {
   Future<void> _replacePicture(PickedDrawing picked) async {
     final session = _session;
     if (session == null) return;
-    final files = await attempt(
-      context,
-      () => widget.engine.pick(
-        'open',
-        title: 'The picture to put there',
-        filters: [_pictures],
-      ),
-    );
-    if (files == null || files.isEmpty || !mounted) return;
+    final file = await _askFile('The picture to put there', _pictures);
+    if (file == null || !mounted) return;
     final done = await attempt(context, () async {
-      await session.replaceImage(
-        picked.page,
-        picked.drawing.drawing,
-        files.first,
-      );
+      await session.replaceImage(picked.page, picked.drawing.drawing, file);
       return true;
     });
     if (done == true && mounted) {
@@ -843,11 +861,6 @@ class AppShellState extends State<AppShell> {
       );
     }
   }
-
-  /// Where a picture of the file is to be saved: asked with the system's
-  /// dialog. A test puts its own answer here.
-  @visibleForTesting
-  Future<String?> Function(String suggested, String format)? pictureTarget;
 
   /// Saves a picture of a page as the file holds it: its own pixels, not
   /// the size it is shown at. The PDF is not changed.
@@ -862,29 +875,12 @@ class AppShellState extends State<AppShell> {
     );
     if (facts == null || !mounted) return;
     final format = facts.format;
-    final suggested =
-        '${p.basenameWithoutExtension(session.path)} page ${picked.page + 1} picture.$format';
-    final String? chosen;
-    if (pictureTarget != null) {
-      chosen = await pictureTarget!(suggested, format);
-    } else {
-      final files = await attempt(
-        context,
-        () => widget.engine.pick(
-          'save',
-          title: 'Save the picture as',
-          filters: [
-            format == 'jpg'
-                ? ('JPEG picture', '*.jpg;*.jpeg')
-                : ('PNG picture', '*.png'),
-          ],
-          folder: p.dirname(session.path),
-          name: suggested,
-          extension: format,
-        ),
-      );
-      chosen = files == null || files.isEmpty ? null : files.first;
-    }
+    final chosen = await _askTarget(
+      session,
+      'Save the picture as',
+      '${p.basenameWithoutExtension(session.path)} page ${picked.page + 1} picture.$format',
+      format,
+    );
     if (chosen == null || !mounted || session.disposed) return;
     // The file is what its name says: a JPEG is not written as "x.png".
     final ending = p.extension(chosen).toLowerCase();
@@ -904,20 +900,11 @@ class AppShellState extends State<AppShell> {
     }
   }
 
-  /// Asks for a picture file; null when none was chosen.
-  Future<String?> _choosePicture(String title) async {
-    final files = await attempt(
-      context,
-      () => widget.engine.pick('open', title: title, filters: [_pictures]),
-    );
-    return files == null || files.isEmpty ? null : files.first;
-  }
-
   /// A picture to add: once chosen, it waits for the click that says where.
   Future<void> _insertPicture() async {
     final session = _session;
     if (session == null) return;
-    final file = await _choosePicture('The picture to add');
+    final file = await _askFile('The picture to add', _pictures);
     if (file == null || !mounted || session.disposed) return;
     session.placing = PlacingPicture(file);
   }
@@ -929,7 +916,7 @@ class AppShellState extends State<AppShell> {
     if (session == null) return;
     final signature = await askSignature(
       context,
-      choose: () => _choosePicture('A picture of your signature'),
+      choose: () => _askFile('A picture of your signature', _pictures),
     );
     if (signature == null || !mounted || session.disposed) return;
     session.placing = PlacingPicture(
@@ -1083,7 +1070,7 @@ class AppShellState extends State<AppShell> {
       return (page: page, y: line.y, name: line.words);
     });
     if (found == null || !mounted) return;
-    final name = await showTextPrompt(
+    final name = await showPaperPrompt(
       context,
       title: 'Add to the contents',
       label: 'Its name, for page ${found.page + 1}',
@@ -1160,9 +1147,6 @@ class AppShellState extends State<AppShell> {
     if (mounted) showToast(context, 'Copied');
   }
 
-  /// Where to write what an assistant took out of the file (tests).
-  Future<String?> Function(String suggested, String ending)? findingTarget;
-
   /// Saves [f] where the person says: a table for a spreadsheet, a text as
   /// Markdown, pictures as the file holds them, each under a number.
   Future<void> _saveFinding(Finding f) async {
@@ -1177,34 +1161,12 @@ class AppShellState extends State<AppShell> {
         .replaceAll(RegExp(r'[<>:"/\\|?*\x00-\x1f]'), ' ')
         .replaceAll(RegExp(r'\s+'), ' ')
         .trim();
-    final suggested =
-        '${name.isEmpty ? 'Extracted' : name.substring(0, math.min(80, name.length)).trim()}.$ending';
-    final String? chosen;
-    if (findingTarget != null) {
-      chosen = await findingTarget!(suggested, ending);
-    } else {
-      final files = await attempt(
-        context,
-        () => widget.engine.pick(
-          'save',
-          title: f.pictures.length > 1
-              ? 'Save the pictures as'
-              : 'Save “${f.title}” as',
-          filters: [
-            switch (ending) {
-              'csv' => ('Table for a spreadsheet (CSV)', '*.csv'),
-              'md' => ('Text (Markdown)', '*.md'),
-              'jpg' => ('JPEG picture', '*.jpg;*.jpeg'),
-              _ => ('PNG picture', '*.png'),
-            },
-          ],
-          folder: p.dirname(session.path),
-          name: suggested,
-          extension: ending,
-        ),
-      );
-      chosen = files == null || files.isEmpty ? null : files.first;
-    }
+    final chosen = await _askTarget(
+      session,
+      f.pictures.length > 1 ? 'Save the pictures as' : 'Save “${f.title}” as',
+      '${name.isEmpty ? 'Extracted' : name.substring(0, math.min(80, name.length)).trim()}.$ending',
+      ending,
+    );
     if (chosen == null || !mounted || session.disposed) return;
     final to = p.extension(chosen).toLowerCase() == '.$ending'
         ? chosen
@@ -1242,7 +1204,7 @@ class AppShellState extends State<AppShell> {
   Future<void> _ownerPassword() async {
     final session = _session;
     if (session == null) return;
-    final password = await showTextPrompt(
+    final password = await showPaperPrompt(
       context,
       title: 'Owner password',
       label: 'The owner password of ${session.name}',

@@ -124,27 +124,6 @@ Future<Leave> askToSave(BuildContext context, String name) async =>
     ) ??
     Leave.stay;
 
-/// One text value. With [secret] it is typed unseen (a password).
-Future<String?> showTextPrompt(
-  BuildContext context, {
-  required String title,
-  required String label,
-  String initial = '',
-  String action = 'Save',
-  String? help,
-  bool secret = false,
-}) => paperDialog<String>(
-  context,
-  (_) => PaperPrompt(
-    title: title,
-    label: label,
-    initial: initial,
-    action: action,
-    help: help,
-    secret: secret,
-  ),
-);
-
 /// What the person wants of a link: that it leads to [aim], that they show the
 /// place in the file ([point]), or that it goes ([remove]).
 typedef LinkWish = ({LinkAim? aim, bool point, bool remove});

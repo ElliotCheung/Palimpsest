@@ -141,7 +141,7 @@ class _ContentsPaneState extends State<ContentsPane> {
   }
 
   Future<void> _rename(OutlineItem item) async {
-    final name = await showTextPrompt(
+    final name = await showPaperPrompt(
       context,
       title: 'Rename the entry',
       label: 'Its name in the contents',
@@ -330,7 +330,7 @@ class _BookmarksPaneState extends State<BookmarksPane> {
   DocSession get session => widget.session;
 
   Future<void> _rename(Bookmark mark) async {
-    final name = await showTextPrompt(
+    final name = await showPaperPrompt(
       context,
       title: 'Rename the bookmark',
       label: 'Its name',

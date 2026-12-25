@@ -123,14 +123,11 @@ class _DocViewerState extends State<DocViewer> {
   /// Where each page starts, for the zoom in use.
   void _layOut(double zoom) {
     var y = _covered.top + DocViewer.margin;
-    _tops = [
-      for (final (_, h) in session.info.sizes)
-        (() {
-          final top = y;
-          y += h * zoom + DocViewer.gap;
-          return top;
-        })(),
-    ];
+    _tops = [];
+    for (final (_, h) in session.info.sizes) {
+      _tops.add(y);
+      y += h * zoom + DocViewer.gap;
+    }
   }
 
   int _pageAt(double offset) {
@@ -170,12 +167,13 @@ class _DocViewerState extends State<DocViewer> {
     if (to == null) return;
     void go() {
       if (!mounted || !_vertical.hasClients || to.page >= _tops.length) return;
-      final target =
-          _tops[to.page] +
-          (to.y ?? 0) * _zoom -
-          (to.y == null ? 8 : 60) -
-          _covered.top;
-      _vertical.jumpTo(target.clamp(0.0, _vertical.position.maxScrollExtent));
+      _to(
+        _vertical,
+        _tops[to.page] +
+            (to.y ?? 0) * _zoom -
+            (to.y == null ? 8 : 60) -
+            _covered.top,
+      );
     }
 
     if (_vertical.hasClients) {
@@ -328,8 +326,7 @@ class _DocViewerState extends State<DocViewer> {
     final by = from < clear
         ? from - clear
         : math.max(0.0, to + clear - (view.viewportDimension - covered));
-    if (by == 0) return;
-    scroll.jumpTo((view.pixels + by).clamp(0.0, view.maxScrollExtent));
+    if (by != 0) _by(scroll, by);
   }
 
   /// The point of the window that stays over the same place of its page when

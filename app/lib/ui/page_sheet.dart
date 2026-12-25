@@ -735,16 +735,14 @@ class _PageSheetState extends State<PageSheet> {
     if (model == null) return const [];
     if (!identical(model, _blocksOf)) {
       _blocksOf = model;
+      _blocks = [];
       final seen = <int>{};
-      _blocks = [
-        for (final line in model.lines)
-          if (!seen.contains(line.line))
-            (() {
-              final block = PickedBlock.of(model, line);
-              seen.addAll([for (final l in block.lines) l.line, line.line]);
-              return block;
-            })(),
-      ];
+      for (final line in model.lines) {
+        if (!seen.add(line.line)) continue;
+        final block = PickedBlock.of(model, line);
+        seen.addAll([for (final l in block.lines) l.line]);
+        _blocks.add(block);
+      }
     }
     return _blocks;
   }
@@ -2381,7 +2379,6 @@ class _PageSheetState extends State<PageSheet> {
                         for (final m in session.bookmarks)
                           if (m.page == page) m.y,
                       ],
-                      ink: context.accent,
                       frameColor:
                           (session.typing?.trouble ?? shaping?.trouble) == null
                           ? context.accent
@@ -2512,7 +2509,6 @@ class _Marks extends CustomPainter {
       accentSoft,
       agent,
       agentSoft,
-      ink,
       frameColor;
 
   /// What is selected of the paragraph being typed in, and its caret: all
@@ -2557,7 +2553,6 @@ class _Marks extends CustomPainter {
     required this.caret,
     required this.comments,
     required this.bookmarks,
-    required this.ink,
     required this.frameColor,
   });
 
@@ -2834,7 +2829,7 @@ class _Marks extends CustomPainter {
         foot,
         head,
         line
-          ..color = ink
+          ..color = accent
           ..strokeWidth = 1.4,
       );
     }

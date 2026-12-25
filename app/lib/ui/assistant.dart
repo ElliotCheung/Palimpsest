@@ -300,14 +300,6 @@ class _Activity extends StatelessWidget {
   }
 }
 
-/// What an assistant's host starts to reach this Palimpsest. [exe] is the
-/// program to start, when it is not this one's own (see [assistantProgram]).
-AgentServer assistantServer(String key, {String? exe}) => AgentServer(
-  'palimpsest',
-  program: exe ?? assistantProgram(),
-  arguments: ['--mcp', '--key', key],
-);
-
 /// Goes with the person from choosing their assistant to seeing it connected.
 /// Assistants are let in again if that was switched off: asking to set one up
 /// is asking for that.
@@ -325,7 +317,11 @@ Future<void> setUpAssistant(
   return showAgentSetup(
     context,
     app: 'Palimpsest',
-    server: assistantServer(key),
+    server: AgentServer(
+      'palimpsest',
+      program: assistantProgram(),
+      arguments: ['--mcp', '--key', key],
+    ),
     onSave: (name) {
       final taken = {
         for (final h in settings.hosts)

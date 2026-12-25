@@ -1760,8 +1760,7 @@ class _LineEditorState extends State<_LineEditor> {
     final about = [
       'Page ${widget.picked.page + 1}',
       if (line.font.isNotEmpty) line.font,
-      if (line.size > 0)
-        '${line.size.toStringAsFixed(line.size == line.size.roundToDouble() ? 0 : 1)} pt',
+      if (line.size > 0) '${_points(line.size)} pt',
     ].join('  ·  ');
     if (!line.editable) {
       return Row(

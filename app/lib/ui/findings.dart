@@ -81,7 +81,7 @@ class FindingsPane extends StatelessWidget {
                 view.finding = f.id;
               },
               actions: [
-                if (!f.pictures.isNotEmpty)
+                if (f.pictures.isEmpty)
                   Button(
                     key: ValueKey('copy-${f.id}'),
                     onPressed: () => actions.copyFinding(f),

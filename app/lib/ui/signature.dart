@@ -97,10 +97,7 @@ class _SignatureDialogState extends State<_SignatureDialog> {
               behavior: HitTestBehavior.opaque,
               onPointerDown: (e) => _down(e.localPosition),
               onPointerMove: (e) => _moveTo(e.localPosition),
-              child: CustomPaint(
-                size: _pad,
-                painter: _Strokes(_strokes, sheetInk),
-              ),
+              child: CustomPaint(size: _pad, painter: _Strokes(_strokes)),
             ),
           ),
         ),
@@ -151,26 +148,25 @@ Path _strokePath(List<Offset> points) {
   return path..lineTo(points.last.dx, points.last.dy);
 }
 
-Paint _pen(Color ink) => Paint()
-  ..color = ink
-  ..style = PaintingStyle.stroke
-  ..strokeWidth = 2.2
-  ..strokeCap = StrokeCap.round
-  ..strokeJoin = StrokeJoin.round
-  ..isAntiAlias = true;
+void _draw(List<List<Offset>> strokes, Canvas canvas) {
+  final pen = Paint()
+    ..color = sheetInk
+    ..style = PaintingStyle.stroke
+    ..strokeWidth = 2.2
+    ..strokeCap = StrokeCap.round
+    ..strokeJoin = StrokeJoin.round
+    ..isAntiAlias = true;
+  for (final stroke in strokes) {
+    canvas.drawPath(_strokePath(stroke), pen);
+  }
+}
 
 class _Strokes extends CustomPainter {
   final List<List<Offset>> strokes;
-  final Color ink;
-  _Strokes(this.strokes, this.ink);
+  _Strokes(this.strokes);
 
   @override
-  void paint(Canvas canvas, Size size) {
-    final pen = _pen(ink);
-    for (final stroke in strokes) {
-      canvas.drawPath(_strokePath(stroke), pen);
-    }
-  }
+  void paint(Canvas canvas, Size size) => _draw(strokes, canvas);
 
   @override
   bool shouldRepaint(_Strokes old) => true;
@@ -193,10 +189,7 @@ Future<String> writeSignature(List<List<Offset>> strokes) async {
   final canvas = Canvas(recorder)
     ..scale(scale)
     ..translate(-bounds.left, -bounds.top);
-  final pen = _pen(sheetInk);
-  for (final stroke in strokes) {
-    canvas.drawPath(_strokePath(stroke), pen);
-  }
+  _draw(strokes, canvas);
   final picture = recorder.endRecording();
   final image = await picture.toImage(
     (bounds.width * scale).ceil(),

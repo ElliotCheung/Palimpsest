@@ -609,16 +609,14 @@ class _TypingFieldState extends State<TypingField> {
     final para = t.para;
     if (para.lines.isEmpty) return t.extent;
     final (slot, index) = para.placeOf(t.extent);
+    final from = session.lineNow(para.pages[slot], para.lines[slot]);
     if (_columnAt != t.extent) _column = null;
-    if (session.lineNow(para.pages[slot], para.lines[slot]) case final on?) {
-      _column ??= on.caret(index).$1;
-    }
+    if (from != null) _column ??= from.caret(index).$1;
     final to = slot + by;
     if (to < 0 || to >= para.lines.length) return null;
-    final from = session.lineNow(para.pages[slot], para.lines[slot]);
     final next = session.lineNow(para.pages[to], para.lines[to]);
     if (from == null || next == null) return t.extent;
-    final x = _column ?? from.caret(index).$1;
+    final x = _column!;
     final was = from.quad.bounds, box = next.quad.bounds;
     // As far along the line, when that is in another column or on another
     // page.
@@ -639,8 +637,6 @@ class _TypingFieldState extends State<TypingField> {
         ? selection.copyWith(extentOffset: place)
         : TextSelection.collapsed(offset: place);
   }
-
-  static const _unseen = Color(0x00000000);
 
   @override
   Widget build(BuildContext context) => _typing == null
@@ -681,60 +677,46 @@ class _TypingFieldState extends State<TypingField> {
           ],
         );
 
+  static CallbackAction<T> _does<T extends Intent>(void Function(T) act) =>
+      CallbackAction<T>(
+        onInvoke: (intent) {
+          act(intent);
+          return null;
+        },
+      );
+
   Widget _field(BuildContext context) => IgnorePointer(
     child: Actions(
       actions: {
-        UndoTextIntent: CallbackAction<UndoTextIntent>(
-          onInvoke: (_) {
-            _undo();
-            return null;
-          },
-        ),
+        UndoTextIntent: _does<UndoTextIntent>((_) => _undo()),
+        RedoTextIntent: _does<RedoTextIntent>((_) => _redo()),
         CopySelectionTextIntent: _CopyAction(this),
         // Home and End, Command and an arrow on a Mac, and what else the
         // system has for a line.
         ExtendSelectionToLineBreakIntent:
-            CallbackAction<ExtendSelectionToLineBreakIntent>(
-              onInvoke: (intent) {
-                _toLineEdge(
-                  forward: intent.forward,
-                  extend: !intent.collapseSelection,
-                );
-                return null;
-              },
+            _does<ExtendSelectionToLineBreakIntent>(
+              (intent) => _toLineEdge(
+                forward: intent.forward,
+                extend: !intent.collapseSelection,
+              ),
             ),
         ExpandSelectionToLineBreakIntent:
-            CallbackAction<ExpandSelectionToLineBreakIntent>(
-              onInvoke: (intent) {
-                _toLineEdge(forward: intent.forward, extend: true);
-                return null;
-              },
+            _does<ExpandSelectionToLineBreakIntent>(
+              (intent) => _toLineEdge(forward: intent.forward, extend: true),
             ),
-        DeleteToLineBreakIntent: CallbackAction<DeleteToLineBreakIntent>(
-          onInvoke: (intent) {
-            _deleteToLineEdge(forward: intent.forward);
-            return null;
-          },
+        DeleteToLineBreakIntent: _does<DeleteToLineBreakIntent>(
+          (intent) => _deleteToLineEdge(forward: intent.forward),
         ),
         ExtendSelectionVerticallyToAdjacentLineIntent:
-            CallbackAction<ExtendSelectionVerticallyToAdjacentLineIntent>(
-              onInvoke: (intent) {
-                if (_typing case final t? when !t.busy) {
-                  _byLine(
-                    t,
-                    down: intent.forward,
-                    extend: !intent.collapseSelection,
-                  );
-                }
-                return null;
-              },
-            ),
-        RedoTextIntent: CallbackAction<RedoTextIntent>(
-          onInvoke: (_) {
-            _redo();
-            return null;
-          },
-        ),
+            _does<ExtendSelectionVerticallyToAdjacentLineIntent>((intent) {
+              if (_typing case final t? when !t.busy) {
+                _byLine(
+                  t,
+                  down: intent.forward,
+                  extend: !intent.collapseSelection,
+                );
+              }
+            }),
       },
       child: FieldKeys(
         child: Focus(
@@ -749,11 +731,11 @@ class _TypingFieldState extends State<TypingField> {
             style: TextStyle(
               fontSize: widget.height * 0.8,
               height: 1,
-              color: _unseen,
+              color: noColor,
             ),
-            cursorColor: _unseen,
-            backgroundCursorColor: _unseen,
-            selectionColor: _unseen,
+            cursorColor: noColor,
+            backgroundCursorColor: noColor,
+            selectionColor: noColor,
             showCursor: false,
             selectAllOnFocus: false,
             rendererIgnoresPointer: true,

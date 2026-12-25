@@ -230,7 +230,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(copied, 'Buyer\tSacks\nThe baker\t12\nThe clerk\t7');
     final to = p.join(tmp.path, 'out');
-    shell.findingTarget = (suggested, ending) async {
+    shell.saveTarget = (suggested, ending) async {
       expect((suggested, ending), ('Who bought.csv', 'csv'));
       return to;
     };
@@ -272,7 +272,7 @@ void main() {
     expect(find.byKey(const ValueKey('found-picture-1')), findsOneWidget);
     // One that is there already is left alone.
     File(p.join(tmp.path, 'photo 1.jpg')).writeAsStringSync('mine');
-    shell.findingTarget = (_, _) async => p.join(tmp.path, 'photo.jpg');
+    shell.saveTarget = (_, _) async => p.join(tmp.path, 'photo.jpg');
     await tester.runAsync(() async {
       await tester.tap(find.byKey(const ValueKey('panel-save')));
       await Future<void>.delayed(const Duration(milliseconds: 300));

@@ -6,6 +6,7 @@ import 'package:palimpsest_core/palimpsest_core.dart';
 
 import '../session.dart';
 import 'dialogs.dart';
+import 'keys.dart';
 import 'theme.dart';
 import 'widgets/common.dart';
 
@@ -193,11 +194,7 @@ class _CommentPanelState extends State<CommentPanel> {
   @override
   void initState() {
     super.initState();
-    if (widget.picked.write) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) _focus.requestFocus();
-      });
-    }
+    if (widget.picked.write) giveKeys(_focus);
   }
 
   @override

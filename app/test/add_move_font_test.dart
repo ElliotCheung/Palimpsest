@@ -193,7 +193,7 @@ void main() {
     // The dialog's answer: a name with no ending.
     final chosen = '${tmp.path}${Platform.pathSeparator}figure';
     String? suggested, format;
-    shell.pictureTarget = (name, kind) async {
+    shell.saveTarget = (name, kind) async {
       suggested = name;
       format = kind;
       return chosen;
