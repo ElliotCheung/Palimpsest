@@ -56,11 +56,11 @@ void main() {
     expect(engine.asked, isNotEmpty);
     expect(engine.asked, everyElement(isFalse));
     engine.asked.clear();
-    await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+    await tester.sendKeyDownEvent(commandKey);
     await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
     await tester.sendKeyEvent(LogicalKeyboardKey.keyL);
     await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
-    await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+    await tester.sendKeyUpEvent(commandKey);
     await tester.pumpAndSettle();
     expect(settings.darkPages, isTrue);
     expect(engine.asked, contains(true));

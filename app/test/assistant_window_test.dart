@@ -160,13 +160,13 @@ void main() {
     }
 
     // Nothing is accepted that was not looked at.
-    await press(LogicalKeyboardKey.controlLeft, LogicalKeyboardKey.enter);
+    await press(commandKey, LogicalKeyboardKey.enter);
     expect(s.waiting, hasLength(2));
     await press(LogicalKeyboardKey.altLeft, LogicalKeyboardKey.arrowDown);
     expect(find.text('1 of 2'), findsOneWidget);
     await press(LogicalKeyboardKey.altLeft, LogicalKeyboardKey.arrowDown);
     expect(find.text('2 of 2'), findsOneWidget);
-    await press(LogicalKeyboardKey.controlLeft, LogicalKeyboardKey.enter);
+    await press(commandKey, LogicalKeyboardKey.enter);
     expect(s.waiting, hasLength(1));
     s.tool = Tool.edit;
     final line = s
@@ -175,7 +175,7 @@ void main() {
         .firstWhere((l) => l.text.contains('green book'));
     await s.startTyping(0, line);
     await tester.pumpAndSettle();
-    await press(LogicalKeyboardKey.controlLeft, LogicalKeyboardKey.enter);
+    await press(commandKey, LogicalKeyboardKey.enter);
     expect(s.waiting, hasLength(1));
     await closeShell(tester);
     bridge.dispose();

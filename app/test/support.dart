@@ -57,6 +57,12 @@ Widget host(Widget child, {bool dark = false}) => FluentApp(
   home: child,
 );
 
+/// The key that goes with a letter for a command on the computer the test runs
+/// on: Control, or a Mac's Command (host.dart).
+LogicalKeyboardKey get commandKey => Platform.isMacOS
+    ? LogicalKeyboardKey.metaLeft
+    : LogicalKeyboardKey.controlLeft;
+
 /// A transport nothing arrives on, for a bridge that is driven by
 /// [AgentBridge.handle].
 class NoPipe implements AgentTransport {
@@ -214,9 +220,9 @@ class Desk {
     bool control = false,
     bool command = false,
   }) async {
-    final held = command && Platform.isMacOS
-        ? LogicalKeyboardKey.metaLeft
-        : control || command
+    final held = command
+        ? commandKey
+        : control
         ? LogicalKeyboardKey.controlLeft
         : null;
     if (held != null) await tester.sendKeyDownEvent(held);

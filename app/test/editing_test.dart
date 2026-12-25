@@ -317,7 +317,8 @@ void main() {
       desk.session.moveCaret(4, 4);
       await desk.settle();
       await desk.type('钻井');
-      await desk.press(LogicalKeyboardKey.keyZ, command: true);
+      // The field's own undo goes by the platform the test is set to.
+      await desk.press(LogicalKeyboardKey.keyZ, control: true);
       expect(desk.typing.want, text.replaceRange(4, 4, '钻'));
       await closeShell(tester);
     }, variant: windows);

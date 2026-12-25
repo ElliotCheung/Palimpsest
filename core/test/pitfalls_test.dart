@@ -564,6 +564,47 @@ void main() {
     expect(line.fonts.first.bold, isFalse);
   });
 
+  test(
+    'the bold face of a font collection is another one than the upright',
+    () {
+      // Both faces are in one file, as in the Times and Helvetica of a Mac.
+      final fonts = Directory(p.join(tmp.path, 'fonts'))..createSync();
+      File(copyOf('two-faces.ttc')).renameSync(p.join(fonts.path, 'bars.ttc'));
+      native.call('config', {
+        'fontFolders': [fonts.path],
+      });
+      addTearDown(() => native.call('config', {'fontFolders': <String>[]}));
+      final doc = openFile(copyOf('latex.pdf')).doc;
+      int line() => read(
+        doc,
+      ).lines.indexWhere((l) => l.text.startsWith('Logging-while-drilling'));
+      void set(int from, int to, Map<String, Object> style) =>
+          native.call('style', {
+            'doc': doc,
+            'page': 0,
+            'line': line(),
+            'from': from,
+            'to': to,
+            ...style,
+          });
+      set(0, 22, {'font': 'Palimpsest Bars'});
+      set(8, 13, {'bold': true});
+      List<(int, String, bool)> faces() => [
+        for (final f in read(doc).lines[line()].fonts.take(3))
+          (f.from, f.font, f.bold),
+      ];
+      const want = [
+        (0, 'Palimpsest Bars Regular', false),
+        (8, 'Palimpsest Bars Bold', true),
+        (13, 'Palimpsest Bars Regular', false),
+      ];
+      expect(faces(), want);
+      set(8, 13, {'bold': false});
+      expect(faces().first, want.first);
+      expect(faces().any((f) => f.$3), isFalse);
+    },
+  );
+
   test('no line of Chinese starts with a closing mark, and all end at the '
       'margin', () {
     final doc = openFile(copyOf('xelatex-cjk.pdf')).doc;

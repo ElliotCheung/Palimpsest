@@ -563,7 +563,7 @@ void main() {
         startsWith('The page does not show all of this yet.'),
       );
       // Saved like that, nobody pressed Done: the person is told all the same.
-      await desk.press(LogicalKeyboardKey.keyS, control: true);
+      await desk.press(LogicalKeyboardKey.keyS, command: true);
       expect(session.typing, isNull);
       expect(
         find.textContaining('but not all that was typed is on the page'),

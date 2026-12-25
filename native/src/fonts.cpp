@@ -524,9 +524,68 @@ bool contains(const std::string& haystack, const char* needle) {
   return haystack.find(needle) != std::string::npos;
 }
 
+// One face of a collection (.ttc, .otc) as a font file of its own. Empty when
+// the file is no collection, or not one that can be read.
+std::string faceOutOf(const std::string& path, int index) {
+  std::ifstream in(pathOf(path), std::ios::binary | std::ios::ate);
+  if (!in) return "";
+  const uint64_t size = static_cast<uint64_t>(in.tellg());
+  auto read = [&](uint64_t at, uint64_t n) {
+    std::string out;
+    if (at > size || n > size - at) return out;
+    out.resize(static_cast<size_t>(n));
+    in.clear();
+    in.seekg(static_cast<std::streamoff>(at));
+    if (n && !in.read(out.data(), static_cast<std::streamsize>(n))) out.clear();
+    return out;
+  };
+  auto bytes = [](const std::string& s, size_t at) { return reinterpret_cast<const unsigned char*>(s.data()) + at; };
+  const std::string head = read(0, 12);
+  if (head.size() != 12 || std::memcmp(head.data(), "ttcf", 4) != 0) return "";
+  if (index < 0 || static_cast<uint32_t>(index) >= be32(bytes(head, 8))) return "";
+  const std::string where = read(12 + uint64_t(index) * 4, 4);
+  if (where.size() != 4) return "";
+  const uint64_t start = be32(bytes(where, 0));
+  std::string out = read(start, 12);
+  if (out.size() != 12) return "";
+  const size_t tables = be16(bytes(out, 4));
+  const std::string records = read(start + 12, tables * 16);
+  if (!tables || records.size() != tables * 16) return "";
+  out += records;
+  for (size_t t = 0; t < tables; t++) {
+    const uint64_t length = be32(bytes(records, t * 16 + 12));
+    const std::string table = read(be32(bytes(records, t * 16 + 8)), length);
+    if (table.size() != length) return "";
+    const uint32_t at = static_cast<uint32_t>(out.size());
+    for (int k = 0; k < 4; k++) out[12 + t * 16 + 8 + static_cast<size_t>(k)] = static_cast<char>(at >> (24 - 8 * k));
+    out += table;
+    out.resize((out.size() + 3) & ~size_t(3));
+  }
+  return out;
+}
+
 fz_font* loadFont(const std::string& path, int index) {
+  fz_context* c = ctx();
   fz_font* font = nullptr;
-  guard([&] { font = fz_new_font_from_file(ctx(), nullptr, path.c_str(), index, 0); });
+  // MuPDF knows a font it has put in a PDF by the bytes of its file. The faces
+  // of a collection share one file, and the bold one would be drawn with the
+  // letters of whichever came first.
+  const std::string face = faceOutOf(path, index);
+  if (face.empty()) {
+    guard([&] { font = fz_new_font_from_file(c, nullptr, path.c_str(), index, 0); });
+    return font;
+  }
+  fz_buffer* buffer = nullptr;
+  guard([&] {
+    buffer = fz_new_buffer_from_copied_data(c, reinterpret_cast<const unsigned char*>(face.data()), face.size());
+  });
+  try {
+    guard([&] { font = fz_new_font_from_buffer(c, nullptr, buffer, 0, 0); });
+  } catch (...) {
+    fz_drop_buffer(c, buffer);
+    throw;
+  }
+  fz_drop_buffer(c, buffer);
   return font;
 }
 
