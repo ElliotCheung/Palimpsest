@@ -40,7 +40,8 @@ underlined words):
   runs, uninstalled, nothing left behind.
 
 By hand: on Linux, opening a file and typing into a paragraph with real key
-presses; on Windows, the author tried what is new in 0.2.0 with an installer
+presses, and the pointers over words, frames, handles and a form in the built app, as
+the system names them; on Windows, the author tried what is new in 0.2.0 with an installer
 that the Windows check built. What is new since then the tests try with simulated
 mouse and keys, on the made-up samples.
 
