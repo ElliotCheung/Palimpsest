@@ -609,8 +609,7 @@ class AppShellState extends State<AppShell> {
     final typed = await showTextPrompt(
       context,
       title: 'Go to page',
-      label: 'A page from 1 to $last',
-      initial: '${session.page + 1}',
+      label: 'You are at page ${session.page + 1} of $last',
       action: 'Go',
     );
     if (typed == null || !mounted || session.disposed) return;

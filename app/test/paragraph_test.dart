@@ -12,6 +12,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:palimpsest/engine.dart';
 import 'package:palimpsest/session.dart';
+import 'package:palimpsest/ui/pointers.dart';
 import 'package:palimpsest_core/palimpsest_core.dart';
 import 'package:paper_clay/glass.dart';
 
@@ -75,10 +76,10 @@ void main() {
       await tester.pump();
       MouseCursor? cursor() =>
           RendererBinding.instance.mouseTracker.debugDeviceActiveCursor(1);
-      expect(cursor(), SystemMouseCursors.resizeLeftRight);
+      expect(cursor(), Pointers.resize(FrameEdge.right));
       await mouse.moveTo(desk.handle(was.parts.single, foot: true));
       await tester.pump();
-      expect(cursor(), SystemMouseCursors.resizeUpDown);
+      expect(cursor(), Pointers.resize(FrameEdge.bottom));
 
       await desk.drag(desk.handle(was.parts.single), -60, 0);
       final now = desk.picked.para!;
@@ -367,6 +368,7 @@ void main() {
 
   group('typing from page to page', () {
     testWidgets('one paragraph, whichever page is clicked', (tester) async {
+      pcKeys();
       final desk = await open(tester, Tool.edit);
       final session = desk.session;
       final before = await desk.everything();
@@ -421,6 +423,7 @@ void main() {
     testWidgets('the view goes to the next page with the caret', (
       tester,
     ) async {
+      pcKeys();
       final shell = await openShell(tester, file: copyOf(tmp, 'pages.pdf'));
       final desk = Desk(tester, shell);
       await desk.use(Tool.edit);

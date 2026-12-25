@@ -9,6 +9,7 @@ import 'package:palimpsest/engine.dart';
 import 'package:palimpsest/session.dart';
 import 'package:palimpsest/ui/dialogs.dart';
 import 'package:palimpsest/ui/keys.dart';
+import 'package:palimpsest/ui/pointers.dart';
 
 import 'support.dart';
 
@@ -44,7 +45,7 @@ void main() {
       await tester.pump();
       expect(
         RendererBinding.instance.mouseTracker.debugDeviceActiveCursor(1),
-        SystemMouseCursors.move,
+        Pointers.movable,
       );
       await mouse.down(grip);
       await mouse.moveBy(Offset(10, 60) * desk.zoom);

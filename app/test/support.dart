@@ -78,6 +78,13 @@ Widget host(Widget child, {bool dark = false, GlassLook? look}) {
 /// computer the test runs on.
 bool? asMac;
 
+/// For a test that presses Home and End to go along a line, which a Mac's do
+/// not: the keys are those of Windows, on a Mac too.
+void pcKeys() {
+  asMac = false;
+  addTearDown(() => asMac = null);
+}
+
 /// The key that goes with a letter for a command: Control, or a Mac's Command.
 LogicalKeyboardKey get commandKey =>
     AppKeys.mac ? LogicalKeyboardKey.metaLeft : LogicalKeyboardKey.controlLeft;

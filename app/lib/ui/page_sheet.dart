@@ -1641,7 +1641,7 @@ class _PageSheetState extends State<PageSheet> {
       hold?.take(Pointers.words);
       return;
     } else {
-      hold?.take(Pointers.arrow);
+      hold?.take(session.placing == null ? Pointers.arrow : Pointers.place);
     }
     session.stopDrag = _stopDrag;
   }
