@@ -319,9 +319,14 @@ class _Bar extends StatelessWidget {
   /// The same controls where they float over the pages: on a pane together
   /// what is used together, and the name of the file on the desk between
   /// them.
-  Widget _panes(BuildContext context, double room) {
+  Widget _panes(BuildContext context, double all) {
     final locked = session.locked;
-    final named = room > 1060, sizes = room > 860;
+    // The button for the sidebar has a pane of its own while that is hidden.
+    final room = view.sidebarOpen ? all : all - 48;
+    // What there is no room for is left to the keys and the search, least
+    // needed first.
+    final named = room > 1040, words = room > 900, sizes = room > 810;
+    final steps = room > 650, marks = room > 560;
     Widget together(List<Widget> controls) => Padding(
       padding: const EdgeInsets.symmetric(horizontal: 4),
       child: Row(mainAxisSize: MainAxisSize.min, children: controls),
@@ -334,15 +339,19 @@ class _Bar extends StatelessWidget {
           ),
         BarItem(_tool()),
         if (!locked) BarItem(together([_add(named), _comment(named)])),
-        BarItem(together([_undo(), _redo()])),
+        if (steps) BarItem(together([_undo(), _redo()])),
         BarItem.words(
-          Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Flexible(child: _name(context)),
-              const SizedBox(width: 10),
-              _busy(),
-            ],
+          LayoutBuilder(
+            builder: (context, cell) => Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Flexible(child: _name(context)),
+                if (cell.maxWidth > 160) ...[
+                  const SizedBox(width: 10),
+                  _busy(),
+                ],
+              ],
+            ),
           ),
         ),
         if (!locked) ...[
@@ -355,10 +364,10 @@ class _Bar extends StatelessWidget {
                 if (onPaper != null) _paper(),
               ]),
             ),
-          BarItem(together([_bookmark(context), _find()])),
+          if (marks) BarItem(together([_bookmark(context), _find()])),
           BarItem(together([_file()])),
           BarItem(
-            _saveOnGlass(context, sizes),
+            _saveOnGlass(context, words),
             tint: session.changed ? context.accent : null,
           ),
         ],
