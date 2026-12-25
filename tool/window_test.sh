@@ -134,6 +134,7 @@ choose() { ask "click menu item \"$2\" of menu 1 of menu bar item \"$1\" of menu
 edited() { [ "$(ask 'get value of attribute "AXEdited" of (first button of window 1 whose subrole is "AXCloseButton")')" = true ]; }
 # The full screen brings a second window along, for the title bar above it.
 full() { ask 'get value of attribute "AXFullScreen" of every window' | grep -q true; }
+not_full() { ! full; }
 count() { copies | wc -l | tr -d ' '; }
 shot() { [ -z "$pictures" ] || screencapture -x "$pictures/$1.png" || true; }
 
@@ -177,10 +178,26 @@ wait_for 5 "it stands where it stood, $kept" is frame "$kept"
 echo "place kept: $kept"
 echo "Open Recent: $(ask 'get name of every menu item of menu 1 of menu item "Open Recent" of menu 1 of menu bar item "File" of menu bar 1')"
 
-"$work/drag_file" "$work/pictures.pdf" 640 400 || fail 'The window did not take the PDF.'
-wait_for 10 'a PDF dropped on it is open' is title pictures.pdf
-"$work/drag_file" "$work/red.png" 640 400 || fail 'The window did not take the picture.'
-wait_for 10 'a picture dropped on a page is a change, and the close button says so' edited
+choose View 'Enter Full Screen'
+wait_for 30 'View fills the screen' full
+osascript -e 'tell application "System Events" to keystroke "f" using {control down, command down}'
+wait_for 30 'and its key leaves it again' not_full
+sleep 2
+
+# drop <file> <what comes of it> <command…>
+drop() {
+  local file="$1" what="$2" how=0
+  shift 2
+  "$work/drag_file" "$work/$file" 640 400 || how=$?
+  case $how in
+    0) wait_for 10 "$what" "$@" ;;
+    4) untried="$untried $file" ;;
+    *) fail "The window did not take $file." ;;
+  esac
+}
+untried=
+drop pictures.pdf 'a PDF dropped on it is open' is title pictures.pdf
+drop red.png 'a picture dropped on a page is a change, and the close button says so' edited
 shot dropped
 
 if [ -n "$pictures" ]; then
@@ -192,6 +209,8 @@ if [ -n "$pictures" ]; then
   wait $! || true
 fi
 
-choose View 'Enter Full Screen'
-wait_for 30 'View fills the screen' full
+if [ -n "$untried" ]; then
+  echo "NOT TRIED: this Mac begins no drag, so nothing was dropped on the window:$untried"
+  finish 'Menu bar, Finder, place and full screen are right.'
+fi
 finish 'Menu bar, Finder, place, dropped files and full screen are right.'

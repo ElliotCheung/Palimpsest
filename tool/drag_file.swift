@@ -2,22 +2,27 @@
 // its own, as a person takes one from the Finder, and lets it go elsewhere.
 //
 //   drag_file <file> <x> <y>    points from the top left corner of the screen
+//
+// Ends with 0 where the file was taken, 1 where it was not, 3 where nothing
+// came of it, and 4 where the system did not even begin the drag.
 import Cocoa
 
 let words = CommandLine.arguments
 guard words.count == 4, let x = Double(words[2]), let y = Double(words[3]) else { exit(2) }
 let file = URL(fileURLWithPath: words[1])
 
-/// Whether the file is in the hand: a slow Mac can miss the first press.
-var held = false
+/// How far it got. A slow Mac can miss the first press; and one without a real
+/// screen, as GitHub's Intel Macs, takes the press and never begins the drag.
+var pressed = false, begun = false
 
 final class Handle: NSView, NSDraggingSource {
   override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
   override func mouseDown(with event: NSEvent) {
+    pressed = true
     let item = NSDraggingItem(pasteboardWriter: file as NSURL)
     item.setDraggingFrame(bounds, contents: NSWorkspace.shared.icon(forFile: file.path))
     beginDraggingSession(with: [item], event: event, source: self)
-    held = true
+    begun = true
   }
   func draggingSession(
     _ session: NSDraggingSession, sourceOperationMaskFor context: NSDraggingContext
@@ -53,7 +58,7 @@ DispatchQueue.global().async {
     mouse(.mouseMoved, from)
     mouse(.leftMouseDown, from)
     usleep(400_000)
-    if DispatchQueue.main.sync(execute: { held }) { break }
+    if pressed { break }
     mouse(.leftMouseUp, from)
   }
   for step in 1...30 {
@@ -66,7 +71,8 @@ DispatchQueue.global().async {
   for _ in 1...10 { mouse(.leftMouseDragged, CGPoint(x: x, y: y)) }
   mouse(.leftMouseUp, CGPoint(x: x, y: y))
   sleep(8)
-  print("nothing happened")
-  exit(3)
+  let stuck = pressed && !begun
+  print(stuck ? "this Mac begins no drag" : "nothing happened")
+  exit(stuck ? 4 : 3)
 }
 app.run()
