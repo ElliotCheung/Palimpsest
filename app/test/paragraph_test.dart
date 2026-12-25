@@ -13,6 +13,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:palimpsest/engine.dart';
 import 'package:palimpsest/session.dart';
 import 'package:palimpsest_core/palimpsest_core.dart';
+import 'package:paper_clay/glass.dart';
 
 import 'support.dart';
 
@@ -356,7 +357,7 @@ void main() {
       expect(desk.said('block-note'), isNot(contains('handle')));
       expect(
         tester
-            .widget<DropDownButton>(find.byKey(const ValueKey('block-join')))
+            .widget<MenuButton>(find.byKey(const ValueKey('block-join')))
             .disabled,
         isTrue,
       );

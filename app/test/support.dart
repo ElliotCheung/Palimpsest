@@ -11,6 +11,7 @@ import 'package:palimpsest/session.dart';
 import 'package:palimpsest/ui/shell.dart';
 import 'package:palimpsest/ui/theme.dart';
 import 'package:palimpsest_core/palimpsest_core.dart';
+import 'package:paper_clay/glass.dart';
 import 'package:path/path.dart' as p;
 
 /// A file of testdata/, at the top of the repository.
@@ -52,9 +53,22 @@ void writeObjects(String path, List<String> objects) {
   File(path).writeAsStringSync('$out');
 }
 
-Widget host(Widget child, {bool dark = false}) => FluentApp(
-  theme: buildTheme(dark ? Brightness.dark : Brightness.light),
-  home: child,
+/// What the window floats its controls on: nothing, as on Windows and Linux.
+/// With PALIMPSEST_TEST_GLASS set, every test of the window runs in the Mac's
+/// layout (drawn by Flutter, so on any computer).
+final GlassLook testLook = Platform.environment['PALIMPSEST_TEST_GLASS'] == null
+    ? GlassLook.none
+    : macLook;
+
+/// The layout on a Mac, with its three buttons in the head of the window.
+const macLook = GlassLook(GlassMaterial.frosted, bar: 52, lights: 76);
+
+Widget host(Widget child, {bool dark = false, GlassLook? look}) => GlassScope(
+  look: look ?? testLook,
+  child: FluentApp(
+    theme: buildTheme(dark ? Brightness.dark : Brightness.light),
+    home: child,
+  ),
 );
 
 /// The key that goes with a letter for a command on the computer the test runs
@@ -88,6 +102,7 @@ Future<AppShellState> openShell(
   AppSettings? settings,
   AgentBridge? bridge,
   bool dark = false,
+  GlassLook? look,
 }) async {
   final kept = settings ?? AppSettings.memory();
   final direct = engine ?? DirectEngine();
@@ -106,6 +121,7 @@ Future<AppShellState> openShell(
         ),
       ),
       dark: dark,
+      look: look,
     ),
   );
   await tester.pumpAndSettle();
