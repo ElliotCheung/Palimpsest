@@ -508,6 +508,7 @@ class ShortcutsSheet extends StatelessWidget {
                 : 'Ctrl B',
             'Show or hide the sidebar',
           ),
+          (mac ? 'Control Ctrl F' : 'F11', 'Fill the screen, or leave it'),
           ('Ctrl W', 'Close the file; with none open, the window'),
           ('Ctrl Q', 'Quit'),
           ('Ctrl ,', 'Settings'),
@@ -537,7 +538,11 @@ class ShortcutsSheet extends StatelessWidget {
           ('Ctrl F', 'Find words in the file'),
           (nextKeys, 'The next place they were found; with Shift, the last'),
           if (mac) ('Ctrl E', 'Find the words that are selected'),
-          ('Ctrl +  Ctrl −', 'Larger or smaller (also Ctrl and the wheel)'),
+          (
+            'Ctrl +  Ctrl −',
+            'Larger or smaller; Ctrl and the wheel, or two fingers on a '
+                'touchpad, do it about the pointer',
+          ),
           ('Ctrl 0', 'Fit the page to the window’s width'),
           ('Ctrl 1', 'The size it has on paper'),
           ('Ctrl 9', 'All of the page'),

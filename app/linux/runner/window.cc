@@ -377,6 +377,8 @@ void palimpsest_window_attach(GtkWindow* window, FlView* view) {
   self->window = window;
   self->view = view;
   gtk_window_get_default_size(window, &self->width, &self->height);
+  // The least the bar over the pages has room in: half of a small screen.
+  gtk_widget_set_size_request(GTK_WIDGET(view), 560, 400);
   g_object_set_data_full(G_OBJECT(window), "palimpsest", self, gone);
 
   self->css = gtk_css_provider_new();

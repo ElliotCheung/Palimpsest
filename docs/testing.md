@@ -29,6 +29,10 @@ underlined words):
 - the keys and the mouse pointers of all three systems, on each of them
   (`app/test/keys_test.dart`, `app/test/pointers_test.dart`): which pointer the app
   asks for, over what and during a drag;
+- what the window tells the system and hears from it (`app/test/desktop_test.dart`):
+  its title, place and full screen, the Mac's menu bar entry by entry, files that
+  are dropped or opened from outside, zooming about the pointer. The runners
+  themselves are only built and started;
 - the assistant link through `app/test/agent*` (permission, every tool, the MCP
   protocol itself), and on Linux and macOS the socket itself
   (`core/test/agent_socket_test.dart`);
@@ -37,11 +41,15 @@ underlined words):
   `tool/smoke.ps1`); both Mac downloads also on macOS 15, because most Intel
   Macs cannot have macOS 26;
 - on Windows, the installer: installed, started, installed over while a helper
-  runs, uninstalled, nothing left behind.
+  runs, uninstalled, nothing left behind;
+- on Linux, `install.sh` of the package in a folder of its own: installed, the
+  menu entry checked by the desktop's own tool, removed, nothing left behind
+  (`tool/install_test.sh`).
 
 By hand: on Linux, opening a file and typing into a paragraph with real key
 presses, and the pointers over words, frames, handles and a form in the built app, as
-the system names them; on Windows, the author tried what is new in 0.2.0 with an installer
+the system names them, the window's title, size, full screen and file dialog on a
+virtual screen without a desktop of its own; on Windows, the author tried what is new in 0.2.0 with an installer
 that the Windows check built. What is new since then the tests try with simulated
 mouse and keys, on the made-up samples.
 
@@ -57,8 +65,10 @@ Not tested yet:
   code of our own, which nobody has seen at work.
 - **A real Mac keyboard.** A Mac's own text system turns keys such as ⌘← into what is
   to be done; the tests send what it would say.
-- The open and save dialogs, on every system (no test opens one), and fonts
-  found on Windows and macOS.
+- The open and save dialogs on Windows and macOS (no test opens one), and fonts
+  found there.
+- **A file dropped with a real mouse, a touchpad's two fingers and a mouse's side
+  buttons.** The tests send what the system would say.
 - Files made by Microsoft Word itself (the Word-like sample is from
   LibreOffice), large files, vertical text.
 - Typing with an input method (Chinese input has not been tried anywhere).

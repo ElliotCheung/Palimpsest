@@ -420,6 +420,30 @@ under it, its width is fitted to what the sidebar leaves, a place that is gone
 to lands below the bar, and the caret is kept out from under the panel. A page
 itself never stands on glass, and neither does anything drawn on one.
 
+## What the system does with the window
+
+paper_clay draws what is inside the window. What stands around it is each
+system's own, and each does it in its runner:
+
+| | Windows (`desktop.cpp`) | Linux (`window.cc`) | macOS (`Desktop.swift`, `MenuBar.swift`) |
+|---|---|---|---|
+| Title | `*name.pdf - Palimpsest` | the name and its folder in GNOME's header bar, `*name.pdf — Palimpsest` elsewhere | the name, its little picture, the dot for changes |
+| Place and size | kept, on the screen that is there | the size kept; the desktop puts it | kept by AppKit |
+| Files that were open | jump list | GTK's list of recent files | Open Recent, the Dock |
+| Files from outside | dropped on the window | dropped on the window | the Finder, the Dock, dropped on the window |
+| Shutting down with changes | the system is told and waits | | the question of the app |
+
+`app/lib/desktop.dart` is the one place in Dart that speaks to them, over the
+channel `palimpsest/window`: it says what is open, and is told what was dropped
+or asked for. What a runner does not know it leaves unanswered, and the app does
+without. The Mac's menu bar is a list made in Dart (`app/lib/ui/menu_bar.dart`),
+so that a menu entry and a button do the same thing.
+
+A window shows one file, and there are no tabs. A file opened from the file
+manager, the Finder or the Dock gets a window of its own beside the others, or an
+empty one that is there on a Mac. A PDF dropped on a window takes the place of the
+one in it, after the question about its changes.
+
 ## Two kinds of Mac
 
 Apple silicon and Intel get a download each, built and tested on a Mac of that

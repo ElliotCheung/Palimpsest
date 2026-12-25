@@ -18,8 +18,9 @@ using Microsoft::WRL::ComPtr;
 
 namespace {
 
-// The least the window can be made, in the app's pixels.
-constexpr int kLeastWidth = 640, kLeastHeight = 420;
+// The least the window can be made, in the app's pixels: what the bar over the
+// pages has room in, which is half of a small screen.
+constexpr int kLeastWidth = 580, kLeastHeight = 440;
 
 // PKEY_Title, spelled out: the library it is in is not linked otherwise.
 constexpr PROPERTYKEY kTitle = {
@@ -42,7 +43,7 @@ const EncodableValue* Find(const EncodableMap& map, const char* key) {
 std::optional<int> Number(const EncodableMap& map, const char* key) {
   const auto* value = Find(map, key);
   if (value == nullptr) return std::nullopt;
-  if (const auto* small = std::get_if<int32_t>(value)) return *small;
+  if (const auto* whole = std::get_if<int32_t>(value)) return *whole;
   if (const auto* large = std::get_if<int64_t>(value)) return static_cast<int>(*large);
   return std::nullopt;
 }

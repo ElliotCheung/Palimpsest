@@ -39,9 +39,11 @@ What differs by system:
 |---|---|---|---|
 | Package | installer (below) | `.tar.gz` of the app folder | `.zip` of `Palimpsest.app` |
 | Assistant helper | `palimpsest.exe --mcp` | `palimpsest-mcp` beside the app | `Palimpsest-mcp` inside the app |
-| Open and save dialogs | the system's | `zenity`, or `kdialog` on KDE | the system's |
+| Open and save dialogs | the system's | GTK's, or KDE's by `kdialog` | the system's, as a sheet of the window |
 | Command key | Ctrl | Ctrl | ⌘ ([all keys and pointers](keys-and-pointers.md)) |
 | Window | side by side on paper | side by side on paper | controls float over the pages on Liquid Glass (macOS 26 and later; frosted before) |
+| Menu bar | none | none | the Mac's, at the top of the screen |
+| Opened from the file manager | *Open with*, a PDF dropped on the window | the same, once `install.sh` was run | the same, and the Dock |
 | Settings | `%LOCALAPPDATA%\Palimpsest` | `~/.config/palimpsest` | `~/Library/Application Support/Palimpsest` |
 
 On macOS the app is signed ad hoc, with no Apple developer account, so the
@@ -50,7 +52,14 @@ System Settings). It is made for macOS 12 and later, and its assistant helper
 for macOS 14 and later, which Dart sets; macOS 15 and 26 are the ones it is
 tried on. Apple silicon and Intel are two builds, and
 [design.md](design.md#two-kinds-of-mac) says why, and how long the Intel one can
-go on. Neither Linux nor macOS registers Palimpsest for PDF files yet.
+go on.
+
+No system makes Palimpsest the default for PDF files by itself. On macOS the app
+says that it can open them (`Info.plist`). On Linux `install.sh`, which is in the
+package (`app/linux/desktop/`), puts the app into `~/.local/opt/palimpsest`, its
+menu entry and icons where the desktop looks for them and a link into
+`~/.local/bin`; `install.sh --remove` takes all of it out. `tool/install_test.sh`
+does both in a folder of its own and looks at what is left.
 
 ## The Windows setup
 

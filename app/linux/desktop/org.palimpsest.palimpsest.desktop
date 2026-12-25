@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Application
+Name=Palimpsest
+GenericName=PDF Editor
+Comment=Read PDF files and change their text where it stands
+Exec=palimpsest %f
+Icon=org.palimpsest.palimpsest
+Terminal=false
+StartupNotify=true
+StartupWMClass=org.palimpsest.palimpsest
+Categories=Office;Viewer;
+MimeType=application/pdf;
+Keywords=pdf;edit;read;annotate;comment;form;sign;

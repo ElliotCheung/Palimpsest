@@ -117,6 +117,22 @@ install(FILES "${PALIMPSEST_NATIVE_LIB}" ${PALIMPSEST_MUPDF_LIB}
 install(PROGRAMS "${PALIMPSEST_HELPER}"
   DESTINATION "${CMAKE_INSTALL_PREFIX}" COMPONENT Runtime)
 
+# What a desktop needs to list the app, and the script that puts it there. The
+# icon is the one the Mac app has, which comes in every size.
+set(PALIMPSEST_DESKTOP "${CMAKE_CURRENT_SOURCE_DIR}/desktop")
+set(PALIMPSEST_ICONS "${CMAKE_CURRENT_SOURCE_DIR}/../macos/Runner/Assets.xcassets/AppIcon.appiconset")
+install(PROGRAMS "${PALIMPSEST_DESKTOP}/install.sh"
+  DESTINATION "${CMAKE_INSTALL_PREFIX}" COMPONENT Runtime)
+install(FILES "${PALIMPSEST_DESKTOP}/${APPLICATION_ID}.desktop"
+  DESTINATION "${CMAKE_INSTALL_PREFIX}/share/applications" COMPONENT Runtime)
+install(FILES "${PALIMPSEST_DESKTOP}/${APPLICATION_ID}.metainfo.xml"
+  DESTINATION "${CMAKE_INSTALL_PREFIX}/share/metainfo" COMPONENT Runtime)
+foreach(size 16 32 64 128 256 512)
+  install(FILES "${PALIMPSEST_ICONS}/app_icon_${size}.png"
+    DESTINATION "${CMAKE_INSTALL_PREFIX}/share/icons/hicolor/${size}x${size}/apps"
+    RENAME "${APPLICATION_ID}.png" COMPONENT Runtime)
+endforeach()
+
 foreach(bundled_library ${PLUGIN_BUNDLED_LIBRARIES})
   install(FILES "${bundled_library}"
     DESTINATION "${INSTALL_BUNDLE_LIB_DIR}"

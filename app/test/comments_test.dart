@@ -367,11 +367,13 @@ void main() {
 
   testWidgets('the bar over the pages fits a narrow window', (tester) async {
     final shell = await openShell(tester, file: copyOf(tmp, 'journal.pdf'));
-    for (final wide in [1100.0, 960.0, 880.0]) {
+    for (var wide = 1200.0; wide >= 560; wide -= 20) {
       tester.view.physicalSize = Size(wide, 700);
       await tester.pumpAndSettle();
       expect(tester.takeException(), isNull, reason: '$wide');
     }
+    tester.view.physicalSize = const Size(880, 700);
+    await tester.pumpAndSettle();
     await Desk(tester, shell).tap('bar-comment');
     expect(find.byKey(const ValueKey('comment-note')), findsOneWidget);
     await closeShell(tester);

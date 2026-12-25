@@ -52,7 +52,7 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends clang cmake ninja-build pkg-config libgtk-3-dev liblzma-dev xvfb xauth zenity
+          sudo apt-get install -y --no-install-recommends clang cmake ninja-build pkg-config libgtk-3-dev liblzma-dev xvfb xauth zenity desktop-file-utils
       - uses: actions/cache@v6
         with:
           path: .sdk/flutter
@@ -88,6 +88,10 @@ jobs:
       - name: Start the built app and reach it through its assistant helper
         timeout-minutes: 10
         run: tool/smoke.sh
+      - name: Install it as a person would, and take it out again
+        if: runner.os == 'Linux'
+        timeout-minutes: 5
+        run: tool/install_test.sh
       # Glass is macOS's own: it can be looked at only where it is drawn.
       - name: Take pictures of the Mac app
         if: runner.os == 'macOS'

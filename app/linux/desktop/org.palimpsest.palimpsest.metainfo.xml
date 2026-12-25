@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>org.palimpsest.palimpsest</id>
+  <name>Palimpsest</name>
+  <summary>Read PDF files and change their text where it stands</summary>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>AGPL-3.0-or-later</project_license>
+  <description>
+    <p>
+      You type on the page itself, the paragraph is set again in its own font, and the rest of the
+      page stays as it was. Links, underlines, footnotes and comments stay with their words.
+    </p>
+  </description>
+  <launchable type="desktop-id">org.palimpsest.palimpsest.desktop</launchable>
+  <url type="homepage">https://github.com/ElliotCheung/Palimpsest</url>
+  <developer id="org.palimpsest">
+    <name>Palimpsest contributors</name>
+  </developer>
+  <content_rating type="oars-1.1"/>
+</component>

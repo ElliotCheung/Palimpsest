@@ -44,14 +44,17 @@ with Palimpsest closed, then connect the assistant again (in Claude Code, `/mcp`
 code-signed, so Windows will most likely show "Windows protected your PC": *More info*, then *Run
 anyway*.
 
-**Linux.** Unpack `palimpsest-<version>-linux-x64.tar.gz` and run `palimpsest` in it. It needs GTK 3,
-and `zenity` (or `kdialog` on KDE) to open and save.
+**Linux.** Unpack `palimpsest-<version>-linux-x64.tar.gz` and run `./install.sh` in it: Palimpsest is
+then among your applications, and under *Open With* for a PDF. It asks for no administrator rights,
+and `~/.local/opt/palimpsest/install.sh --remove` takes it out again. Or run `palimpsest` from the
+folder and install nothing. It needs GTK 3, and on KDE `kdialog` for KDE's own file dialog.
 
 **macOS.** Unpack `Palimpsest-<version>-macos-arm64.zip` on Apple silicon, or `-macos-x64.zip` on an
 Intel Mac: *About This Mac* names a *Chip* on the first and a *Processor* on the second. It is signed
 without an Apple developer account, so the first start needs *Open* from the right-click menu, or
 *Open Anyway* in System Settings. On macOS 26 and later its controls float over the page on Liquid
-Glass; before that they are frosted.
+Glass; before that they are frosted. Once it has been started, *Open With* in the Finder has it for a
+PDF; your default PDF app stays what it is.
 
 Settings, bookmarks and the assistants you set up stay when Palimpsest is removed.
 

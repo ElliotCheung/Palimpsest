@@ -1746,8 +1746,10 @@ class AppShellState extends State<AppShell> {
         state: _view.sidebar,
         sidebar: (context, hide) =>
             FieldKeys(child: _sidebar(context, session)),
-        // Pages are read beside it however narrow the window is.
-        narrow: 0,
+        // On glass the pages go on under it, and are read beside it however
+        // narrow the window is. On paper it takes the room of the bar: where
+        // half a screen is all there is, it lies over the page when asked for.
+        narrow: context.glass.floats ? 0 : 880,
         // The open file has a frame of its own, with its bar in it.
         framed: session != null && opening == null,
         notices: [if (bridge != null) AssistantApproval(bridge: bridge)],

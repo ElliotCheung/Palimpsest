@@ -260,11 +260,14 @@ class _Bar extends StatelessWidget {
     );
   }
 
-  /// The bar in [room]: in a narrow window icons do without their names, and
-  /// then the wheel and the keys are left to change the size.
-  Widget _row(BuildContext context, double room) {
+  /// The bar in [all] the room there is: in a narrow window icons do without
+  /// their names, and then the wheel, the keys and the search are left to do
+  /// what has no button, least needed first.
+  Widget _row(BuildContext context, double all) {
     final locked = session.locked;
-    final named = room > 900, sizes = room > 720;
+    // The button for the sidebar stands here while that is hidden.
+    final room = view.sidebarOpen ? all : all - 40;
+    final named = room > 960, sizes = room > (onPaper == null ? 760 : 800);
     return Row(
       children: [
         if (!view.sidebarOpen) ...[
@@ -279,12 +282,10 @@ class _Bar extends StatelessWidget {
           _comment(named),
           const SizedBox(width: 8),
         ],
-        _undo(),
-        _redo(),
-        const SizedBox(width: 8),
+        if (room > 540) ...[_undo(), _redo(), const SizedBox(width: 8)],
         if (!locked) ...[
           if (sizes) _smaller(),
-          if (room > 620) _size(),
+          if (room > 660) _size(),
           if (sizes) _larger(),
           if (onPaper != null && sizes) _paper(),
         ],
@@ -296,7 +297,7 @@ class _Bar extends StatelessWidget {
         ),
         _busy(),
         if (!locked) ...[
-          _bookmark(context),
+          if (room > 600) _bookmark(context),
           _find(),
           const SizedBox(width: 4),
           _file(),

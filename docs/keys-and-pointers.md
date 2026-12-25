@@ -18,6 +18,7 @@ and `app/test/pointers_test.dart`, each once for every system.
 | Open, save, save a copy | Ctrl O, Ctrl S, Ctrl Shift S | the same | ⌘O, ⌘S, ⇧⌘S |
 | Close the file, then the window | Ctrl W, Ctrl F4 | Ctrl W, Ctrl F4 | ⌘W |
 | Quit | Ctrl Q, Alt F4 | Ctrl Q, Alt F4 | ⌘Q |
+| Fill the screen, and back | F11 | F11 | ⌃⌘F |
 | The list of keys | F1, Ctrl ? | F1, Ctrl ? | F1, ⌘? |
 | Settings, search everything | Ctrl , and Ctrl K | the same | ⌘, and ⌘K |
 | Sidebar | Ctrl B | Ctrl B, F9 | ⌘B, ⌃⌘S |
@@ -57,14 +58,27 @@ What holds for all of them:
 - **Keys alone go to what has them.** Space presses a button that Tab went to.
   With nothing in hand it turns the pages. The arrow keys move what is picked.
 - **Escape goes one step back**: it puts back what is dragged or typed, then lets
-  go of what is picked, then closes the find bar.
+  go of what is picked, then closes the find bar, and last leaves the full
+  screen on Windows and Linux.
 - **Shift** while something is dragged keeps it level or straight below, but for
   the corner of a picture, whose shape it lets go.
 - Both redo keys work on every system. The hints name the one that is usual there.
 
-There is no key for printing and none for the full screen. Palimpsest does not
-print, and on Windows and Linux it has no full screen; on a Mac that is in the
-View menu.
+There is no key for printing: Palimpsest does not print.
+
+On a Mac every key that has a menu entry is named there too
+(`app/lib/ui/menu_bar.dart`). While you type in a field, the Edit menu is the
+field's: Undo, Cut, Copy, Paste and Select All go to it.
+
+## Mouse and touchpad
+
+| | Windows and Linux | macOS |
+|---|---|---|
+| Larger, smaller, about the pointer | Ctrl and the wheel, two fingers spread or drawn together | ⌘ and the wheel, two fingers spread or drawn together |
+| Across a page wider than the window | Shift and the wheel, two fingers | the same |
+| Back and forward after a link | the back and forward buttons of a mouse | the same |
+| Open a file | drop it on the window | drop it on the window or on the Dock |
+| Put a picture on a page | drop it there, while the file may be changed | the same |
 
 ## Pointers
 

@@ -97,6 +97,11 @@ What differs between Windows, Linux and macOS is kept in few places:
   assistant host starts, opening a link). Ask it; do not test `Platform` in a
   widget. A key is written `Ctrl S` everywhere; `keyName` makes a Mac's of it,
   and where a system has another key, `app/lib/ui/keys.dart` says which.
+- What the system does around the window (title, place, full screen, recent files,
+  dropped files, the Mac's menu bar) goes through `app/lib/desktop.dart` to
+  `app/windows/runner/desktop.cpp`, `app/linux/runner/window.cc` and
+  `app/macos/Runner/Desktop.swift`. A new action gets a menu entry in
+  `app/lib/ui/menu_bar.dart` too.
 - A widget names no mouse pointer: it takes one from `Pointers`
   (`app/lib/ui/pointers.dart`). Flutter shows the plain arrow on a Mac for some
   that it has elsewhere. The hand is for links only. New keys and pointers go

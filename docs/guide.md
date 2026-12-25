@@ -6,9 +6,17 @@
   or a Mac have, and a mouse pointer that says what a click or a drag would do
   before you press. F1 lists the keys; [keys and pointers](keys-and-pointers.md)
   has all of them, for each system. Below, Ctrl stands for ⌘ on a Mac.
+- **At home on your system**: the title names the file and says when it has
+  changes. The window comes back where you left it, F11 fills the screen (⌃⌘F on
+  a Mac), and a file dropped on the window opens; a picture dropped on a page is
+  put there. The files you had open are where the system keeps such a list: in
+  the task bar's menu on Windows, under Recent on Linux, in the Dock and under
+  Open Recent on a Mac. A Mac has the menu bar with all of it. The search
+  (Ctrl K) shows the file in its folder.
 - **Getting about**: Space and Page Down go a window on, the arrow keys a little,
   Home and End to both ends of the file. Alt Left (⌘[ on a Mac) goes back to where
-  you clicked a link. Ctrl+9 shows all of a page, Ctrl+0 the width of it.
+  you clicked a link, and so does the back button of a mouse. Two fingers on a
+  touchpad, or Ctrl and the wheel, make the page larger about the pointer. Ctrl+9 shows all of a page, Ctrl+0 the width of it.
 - **Dark pages**: in the dark theme pages turn dark too, with light words on
   dark paper. Other colours keep their hue, scans and charts go dark with the
   page, and photographs and maps keep their colours. Only the window shows it:
