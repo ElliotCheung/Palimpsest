@@ -8,6 +8,9 @@ import FlutterMacOS
 final class Desktop: NSObject {
   static let shared = Desktop()
 
+  /// Tells a copy that another one started it. The app itself passes over it.
+  static let beside = "--beside"
+
   private weak var window: NSWindow?
   private var channel: FlutterMethodChannel?
   private var menuBar: MenuBar?
@@ -81,7 +84,7 @@ final class Desktop: NSObject {
   private func openBeside(_ path: String) {
     let how = NSWorkspace.OpenConfiguration()
     how.createsNewApplicationInstance = true
-    how.arguments = [path]
+    how.arguments = [Self.beside, path]
     // A copy started with settings of its own shares them with the next one.
     let settings = "PALIMPSEST_SETTINGS"
     if let own = ProcessInfo.processInfo.environment[settings] {

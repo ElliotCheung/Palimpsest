@@ -12,6 +12,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:palimpsest/app_settings.dart';
 import 'package:palimpsest/desktop.dart';
 import 'package:palimpsest/host.dart';
+import 'package:palimpsest/main.dart' show launchFile;
 import 'package:palimpsest/session.dart';
 import 'package:palimpsest/ui/keys.dart';
 import 'package:path/path.dart' as p;
@@ -26,6 +27,14 @@ void main() {
   late Directory tmp;
   setUp(() => tmp = Directory.systemTemp.createTempSync('palimpsest-desktop'));
   tearDown(() => tmp.deleteSync(recursive: true));
+
+  test('a file named to the program is the one that opens', () {
+    expect(launchFile(['/a/b.pdf']), '/a/b.pdf');
+    expect(launchFile(['--open', '/a/b.pdf']), '/a/b.pdf');
+    // From another window of a Mac's.
+    expect(launchFile(['--beside', '/a/b.pdf']), '/a/b.pdf');
+    expect(launchFile([]), isNull);
+  });
 
   group('the title', () {
     test('names the file as each system does', () {

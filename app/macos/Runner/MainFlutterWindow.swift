@@ -32,15 +32,18 @@ class MainFlutterWindow: NSWindow, NSDraggingDestination {
   /// beside the first, and not over it.
   private func takePlace() {
     let name = "palimpsest"
+    // The system would put a second one back over the first, after this.
+    isRestorable = false
     setFrameUsingName(name)
-    // This copy is not among them yet when it is only starting.
+    setFrameAutosaveName(name)
+    // Last, because giving the name can set the place once more. This copy may
+    // be among those that run, or not yet.
     let others = NSRunningApplication.runningApplications(
       withBundleIdentifier: Bundle.main.bundleIdentifier ?? ""
     ).filter { $0.processIdentifier != ProcessInfo.processInfo.processIdentifier }
-    if !others.isEmpty {
+    if !others.isEmpty || CommandLine.arguments.contains(Desktop.beside) {
       setFrameTopLeftPoint(NSPoint(x: frame.minX + 28, y: frame.maxY - 28))
     }
-    setFrameAutosaveName(name)
   }
 
   func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
