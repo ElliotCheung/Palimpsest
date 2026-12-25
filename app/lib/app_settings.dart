@@ -34,9 +34,9 @@ class AppSettings extends ChangeNotifier {
   final String? path;
   ThemeChoice _theme;
   List<String> _recent;
-  late bool _assistants, _sharePages, _darkPages;
-  late List<AssistantHost> _hosts;
-  late String _author;
+  bool _assistants, _sharePages, _darkPages;
+  List<AssistantHost> _hosts;
+  String _author;
 
   /// The places the person bookmarked, in a file of their own beside this one.
   late final bookmarks = BookmarkStore(
@@ -47,18 +47,12 @@ class AppSettings extends ChangeNotifier {
     this.path,
     this._theme,
     this._recent, {
-    bool assistants = true,
-    bool sharePages = true,
-    List<AssistantHost> hosts = const [],
-    String author = '',
-    bool darkPages = true,
-  }) {
-    _assistants = assistants;
-    _sharePages = sharePages;
-    _hosts = hosts;
-    _author = author;
-    _darkPages = darkPages;
-  }
+    this._assistants = true,
+    this._sharePages = true,
+    this._hosts = const [],
+    this._author = '',
+    this._darkPages = true,
+  });
 
   /// In memory only (tests).
   AppSettings.memory({
