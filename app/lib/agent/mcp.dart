@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 
+import '../version.dart';
 import '../words.dart';
 import 'contract.dart';
 import 'strict_json.dart';
@@ -154,7 +155,7 @@ class AgentMcp {
             'resources': {'subscribe': true, 'listChanged': false},
             'prompts': {'listChanged': false},
           },
-          'serverInfo': {'name': 'palimpsest', 'version': '0.2.2'},
+          'serverInfo': {'name': 'palimpsest', 'version': appVersion},
           'instructions': agentInstructions,
         };
       case 'ping':

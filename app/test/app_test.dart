@@ -10,6 +10,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:palimpsest/agent/bridge.dart';
 import 'package:palimpsest/app_settings.dart';
 import 'package:palimpsest/session.dart';
+import 'package:palimpsest/version.dart';
 import 'package:palimpsest_core/palimpsest_core.dart';
 
 import 'support.dart';
@@ -20,6 +21,15 @@ void main() {
     () => tmp = Directory.systemTemp.createTempSync('palimpsest_app_test'),
   );
   tearDownAll(() => tmp.deleteSync(recursive: true));
+
+  test('the app and its core have one version', () {
+    String pubspec(String path) => File(path).readAsStringSync();
+    expect(pubspec('pubspec.yaml'), contains('\nversion: $appVersion+'));
+    expect(
+      pubspec('../core/pubspec.yaml'),
+      contains('\nversion: $appVersion\n'),
+    );
+  });
 
   testWidgets('the start page offers to open a PDF', (tester) async {
     await openShell(tester);

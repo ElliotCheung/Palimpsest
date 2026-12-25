@@ -10,6 +10,7 @@ import 'package:palimpsest/agent/doing.dart';
 import 'package:palimpsest/agent/mcp.dart';
 import 'package:palimpsest/app_settings.dart';
 import 'package:palimpsest/session.dart';
+import 'package:palimpsest/version.dart';
 import 'package:palimpsest_core/palimpsest_core.dart';
 import 'package:paper_clay/agent_task.dart';
 import 'package:path/path.dart' as p;
@@ -1111,7 +1112,10 @@ void main() {
           'clientInfo': {'name': 'test'},
         },
       });
-      expect(init!['result']['serverInfo']['name'], 'palimpsest');
+      expect(init!['result']['serverInfo'], {
+        'name': 'palimpsest',
+        'version': appVersion,
+      });
       expect(init['result']['instructions'], contains('every change you send'));
       await send({'method': 'notifications/initialized'});
       final tools =
