@@ -34,9 +34,14 @@ jobs:
           # on macOS 12.
           - os: macos-26
             name: macos-arm64
+          # The same on an Intel Mac. docs/design.md says how long GitHub and
+          # Flutter keep these.
+          - os: macos-26-intel
+            name: macos-x64
     name: ${{ matrix.name }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 45
+    # The Intel Mac is slow, and builds MuPDF too when that is not in the cache.
+    timeout-minutes: 75
     env:
       FLUTTER_SUPPRESS_ANALYTICS: 'true'
       DART_SUPPRESS_ANALYTICS: 'true'
@@ -81,16 +86,18 @@ jobs:
           git diff --exit-code -- core/pubspec.lock app/pubspec.lock
           git diff --check
       - name: Start the built app and reach it through its assistant helper
+        timeout-minutes: 10
         run: tool/smoke.sh
       # Glass is macOS's own: it can be looked at only where it is drawn.
       - name: Take pictures of the Mac app
         if: runner.os == 'macOS'
         continue-on-error: true
+        timeout-minutes: 10
         run: tool/mac_pictures.sh "$RUNNER_TEMP/pictures"
       - uses: actions/upload-artifact@v7
         if: always() && runner.os == 'macOS'
         with:
-          name: macos-pictures
+          name: ${{ matrix.name }}-pictures
           path: ${{ runner.temp }}/pictures/*.png
           if-no-files-found: warn
           retention-days: 14
@@ -107,6 +114,32 @@ jobs:
           path: dist/*
           if-no-files-found: error
           retention-days: 14
+
+  # Most Intel Macs cannot have macOS 26, so the packed app has to start on an
+  # older one too, and not only where it was built.
+  older-mac:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-15
+            name: macos-arm64
+          - os: macos-15-intel
+            name: macos-x64
+    name: ${{ matrix.name }} on macOS 15
+    needs: validate
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: palimpsest-${{ matrix.name }}
+          path: dist
+      - name: Unpack the app, start it and reach it through its assistant helper
+        run: |
+          ditto -x -k dist/Palimpsest-*.zip "$RUNNER_TEMP/app"
+          tool/smoke.sh "$RUNNER_TEMP/app/Palimpsest.app"
 
   # A v* tag's build, or a run started by hand with a tag named, puts its packages on that tag's release, which stays a
   # draft until someone publishes it. Only this job may write to the repo.
@@ -129,6 +162,7 @@ jobs:
           tag="$RELEASE_TAG"
           gh run download "$GITHUB_RUN_ID" --name palimpsest-linux-x64 --dir "$RUNNER_TEMP/out"
           gh run download "$GITHUB_RUN_ID" --name palimpsest-macos-arm64 --dir "$RUNNER_TEMP/out"
+          gh run download "$GITHUB_RUN_ID" --name palimpsest-macos-x64 --dir "$RUNNER_TEMP/out"
           # The notes are docs/releases/<tag>.md. The other check may have
           # made the draft already; then this one only adds its files.
           notes="docs/releases/$tag.md"

@@ -1,7 +1,7 @@
 # What is tested
 
 By the checks on GitHub, on Windows (x64), Linux (x64) and macOS (Apple
-silicon), against the sample files in `testdata/` (pdfLaTeX, XeLaTeX with
+silicon and Intel), against the sample files in `testdata/` (pdfLaTeX, XeLaTeX with
 Chinese, LibreOffice Writer, a form, AES-256 and RC4 protection, an outline
 with links and a picture, two columns, a font with an incomplete list of
 widths, a made-up journal page and a double-spaced page, a made-up book of
@@ -31,7 +31,8 @@ underlined words):
   (`core/test/agent_socket_test.dart`);
 - the built app: it is started with a sample PDF and asked, through its
   assistant helper, which windows are open (`tool/smoke.sh`,
-  `tool/smoke.ps1`);
+  `tool/smoke.ps1`); both Mac downloads also on macOS 15, because most Intel
+  Macs cannot have macOS 26;
 - on Windows, the installer: installed, started, installed over while a helper
   runs, uninstalled, nothing left behind.
 
@@ -44,7 +45,9 @@ Not tested yet:
 
 - **Use by a person on macOS, and more than a first try on Windows.** The
   checks start the app there and talk to it; on macOS pictures of the window
-  were looked at (macOS 26, light and dark), and nobody has worked in it.
+  were looked at (macOS 26, light and dark), and nobody has worked in it. GitHub's
+  Intel Macs have an Intel processor but virtual graphics: no Intel Mac on a
+  desk has run it.
 - The open and save dialogs, on every system (no test opens one), and fonts
   found on Windows and macOS.
 - Files made by Microsoft Word itself (the Word-like sample is from

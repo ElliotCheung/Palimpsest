@@ -1,5 +1,8 @@
 cmake_minimum_required(VERSION 3.22)
 if(APPLE)
+  # The oldest macOS the app starts on (app/macos/Runner.xcodeproj). Left out,
+  # the library would be made for the build machine's own macOS and later.
+  set(CMAKE_OSX_DEPLOYMENT_TARGET "12.0" CACHE STRING "Oldest macOS to run on")
   # The file dialogs on macOS are Objective-C++ (src/shell_mac.mm).
   project(palimpsest_native LANGUAGES CXX OBJCXX)
 else()

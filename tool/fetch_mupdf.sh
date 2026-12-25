@@ -8,9 +8,15 @@
 # download is checked against the SHA-256 below and refused if it differs.
 # MuPDF is under the GNU AGPL 3.0: see "Licence" in README.md.
 #
+# There is no such wheel for Intel Macs any more (the last held 1.28.2). There
+# it takes Artifex's source release of the same 1.28.7, checked the same way,
+# and builds the library with the options the wheels are built with. That takes
+# some minutes, once.
+#
 #   tool/fetch_mupdf.sh [--force]
 #
-# Needs curl and python3 (to unpack; nothing of the wheel is run).
+# Needs curl and python3 (to unpack; nothing of the wheel is run), and Xcode on
+# an Intel Mac.
 set -euo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
 base="https://files.pythonhosted.org/packages"
@@ -30,8 +36,13 @@ case "$(uname -s)-$(uname -m)" in
     url="$base/fb/40/10f76e4c6696d60c53d2b272471652d3ee7cb81f1a2879fbfdc4e03d62c0/$name"
     sha256="95bab182464023035ad5cefa78b467fa53c296161e928c278645f0badc12bfae"
     library="libmupdf.dylib" ;;
+  Darwin-x86_64)
+    name="mupdf-1.28.7-source.tar.gz"
+    url="https://github.com/ArtifexSoftware/mupdf-downloads/releases/download/1.28.7/$name"
+    sha256="4052527c5064dc15033f8c2d842665afd409be520c9f52945ef703e5dec9d3ea"
+    library="libmupdf.dylib" ;;
   *)
-    echo "There is no prebuilt MuPDF for $(uname -s) on $(uname -m)." >&2
+    echo "There is no MuPDF pinned for $(uname -s) on $(uname -m)." >&2
     exit 1 ;;
 esac
 out="$root/third_party/mupdf"
@@ -57,8 +68,10 @@ if [ "$(sum "$archive")" != "$sha256" ]; then
 fi
 rm -rf "${work:?}/unpacked"
 mkdir -p "$work/unpacked"
-# Only the library and the headers are taken out of the archive.
-python3 -I - "$archive" "$work/unpacked" "$library" <<'PY'
+case "$name" in
+  *.whl)
+    # Only the library and the headers are taken out of the archive.
+    python3 -I - "$archive" "$work/unpacked" "$library" <<'PY'
 import sys, zipfile
 archive, out, library = sys.argv[1:4]
 with zipfile.ZipFile(archive) as wheel:
@@ -68,10 +81,28 @@ with zipfile.ZipFile(archive) as wheel:
         sys.exit("The archive holds no " + library)
     wheel.extractall(out, wanted)
 PY
+    include="$work/unpacked/pymupdf/mupdf-devel/include"
+    built="$work/unpacked/pymupdf/$library" ;;
+  *.tar.gz)
+    tar -xzf "$archive" -C "$work/unpacked" --strip-components 1
+    echo "Building MuPDF from its source"
+    # As PyMuPDF's setup.py builds it, for the oldest macOS the app starts on
+    # (native/CMakeLists.txt), and without the OpenSSL that Homebrew may have
+    # put on this Mac and on no other.
+    if ! MACOSX_DEPLOYMENT_TARGET=12.0 make -C "$work/unpacked" -j "$(sysctl -n hw.ncpu)" libs \
+      build=release shared=yes OUT=build/shared tesseract=yes barcode=yes \
+      XCFLAGS=-DTOFU_CJK_EXT HAVE_LIBCRYPTO=no > "$work/build.log" 2>&1; then
+      tail -40 "$work/build.log" >&2
+      echo "MuPDF did not build; all of it is in $work/build.log" >&2
+      exit 1
+    fi
+    include="$work/unpacked/include"
+    built="$work/unpacked/build/shared/$library" ;;
+esac
 rm -rf "${out:?}"
 mkdir -p "$out/lib"
-mv "$work/unpacked/pymupdf/mupdf-devel/include" "$out/include"
-mv "$work/unpacked/pymupdf/$library" "$out/lib/$library"
+mv "$include" "$out/include"
+mv "$built" "$out/lib/$library"
 chmod 755 "$out/lib/$library"
 rm -rf "${work:?}/unpacked"
 if [ "$(uname -s)" = "Darwin" ]; then

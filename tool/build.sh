@@ -5,7 +5,8 @@
 #   Linux   app/build/linux/<arch>/release/bundle/palimpsest
 #   macOS   app/build/macos/Build/Products/Release/Palimpsest.app
 # With --package it also packs that into dist/ (a .tar.gz, or a .zip of the
-# app on macOS).
+# app on macOS). Both are for the kind of computer that builds them: x64 (an
+# Intel Mac, on macOS) or arm64.
 #
 # Needs: Flutter on PATH (or FLUTTER=/path/to/flutter), CMake, a C++20
 # compiler and python3. Linux also needs Flutter's own build needs
@@ -90,6 +91,9 @@ mkdir -p "$root/build/helper"
 "$dart" compile exe bin/palimpsest_mcp.dart -o "$root/build/helper/$helper"
 
 step "App for $os"
+# For the kind of Mac that builds it and no other: the engine is, so an app
+# that started on both would open no file on the other.
+if [ "$os" = macos ]; then export FLUTTER_XCODE_ARCHS="$(uname -m)"; fi
 "$flutter" build "$os" --release
 version="$(sed -n 's/^version: *\([0-9][0-9.]*\).*/\1/p' pubspec.yaml | head -1)"
 
@@ -113,6 +117,10 @@ else
   # the app, then sign the whole of it again (ad hoc: no Apple account).
   bundle="$root/app/build/macos/Build/Products/Release/Palimpsest.app"
   [ -d "$bundle" ] || { echo "Missing from the build: $bundle" >&2; exit 1; }
+  if [ "$arch" = x64 ]; then
+    # Drawn with Skia on Intel, not Impeller: docs/design.md, "Two kinds of Mac".
+    plutil -replace FLTEnableImpeller -bool NO "$bundle/Contents/Info.plist"
+  fi
   mkdir -p "$bundle/Contents/Frameworks"
   cp -f "$root/build/native/$engine" "$mupdf_lib" "$bundle/Contents/Frameworks/"
   cp -f "$root/build/helper/$helper" "$bundle/Contents/MacOS/$helper"
@@ -120,6 +128,7 @@ else
     "$bundle/Contents/Frameworks/$(basename "$mupdf_lib")" "$bundle/Contents/MacOS/$helper"
   codesign --force --deep --sign - "$bundle"
   codesign --verify --deep --strict "$bundle"
+  "$root/tool/check_mac_app.sh" "$bundle"
   echo "Built $bundle"
   if [ "$package" = 1 ]; then
     mkdir -p "$root/dist"

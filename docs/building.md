@@ -13,7 +13,7 @@ The app is then `app/build/windows/x64/runner/Release/palimpsest.exe`.
 
 **Linux and macOS** need CMake, a C++20 compiler and python3. Linux also needs
 what Flutter builds with (`clang ninja-build pkg-config libgtk-3-dev
-liblzma-dev`); macOS needs Xcode, on Apple silicon.
+liblzma-dev`); macOS needs Xcode, on Apple silicon or Intel.
 
 ```bash
 export PATH="$(tool/bootstrap_flutter.sh):$PATH"   # once: the same Flutter SDK
@@ -25,7 +25,9 @@ tool/smoke.sh                                      # start it and reach it throu
 The app is then `app/build/linux/x64/release/bundle/palimpsest` (a folder that
 runs from wherever it is put; `dist/palimpsest-<version>-linux-x64.tar.gz` is
 that folder packed), or `app/build/macos/Build/Products/Release/Palimpsest.app`
-(`dist/Palimpsest-<version>-macos-arm64.zip`).
+(`dist/Palimpsest-<version>-macos-arm64.zip`, or `-macos-x64.zip` on an Intel
+Mac). An Intel Mac builds MuPDF from its source first, which takes some minutes,
+once: there is no prebuilt one for it.
 
 What differs by system:
 
@@ -40,8 +42,11 @@ What differs by system:
 
 On macOS the app is signed ad hoc, with no Apple developer account, so the
 first start needs *Open* from the right-click menu (or *Open Anyway* in
-System Settings). There is no Intel build: MuPDF comes prebuilt for Apple
-silicon only. Neither Linux nor macOS registers Palimpsest for PDF files yet.
+System Settings). It is made for macOS 12 and later, and its assistant helper
+for macOS 14 and later, which Dart sets; macOS 15 and 26 are the ones it is
+tried on. Apple silicon and Intel are two builds, and
+[design.md](design.md#two-kinds-of-mac) says why, and how long the Intel one can
+go on. Neither Linux nor macOS registers Palimpsest for PDF files yet.
 
 ## The Windows setup
 

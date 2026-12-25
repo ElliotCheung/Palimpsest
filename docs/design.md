@@ -419,6 +419,39 @@ under it, its width is fitted to what the sidebar leaves, a place that is gone
 to lands below the bar, and the caret is kept out from under the panel. A page
 itself never stands on glass, and neither does anything drawn on one.
 
+## Two kinds of Mac
+
+Apple silicon and Intel get a download each, built and tested on a Mac of that
+kind. One app for both would need the assistant helper twice, because `dart
+compile exe` makes it for one kind only, and would be twice the size.
+`tool/check_mac_app.sh` sees to it that nothing of the other kind is inside, so
+that an Intel Mac refuses the wrong one instead of opening a window that can
+read no file, and that every part is made for macOS 12, the oldest that Flutter
+supports. The assistant helper is the exception: Dart makes its programs for
+macOS 14.
+
+Two things differ inside. PyMuPDF publishes no MuPDF for Intel Macs since its
+2.0, so `tool/fetch_mupdf.sh` builds the same release from Artifex's source
+there, with the options of the published ones. And the Intel app draws with
+Skia, Flutter's older renderer, where Apple silicon has Impeller, the newer. On
+GitHub's Intel machines Impeller hangs the graphics as soon as a page is
+scrolled, and Skia does not. Those machines have a virtual graphics card with a
+[known fault](https://github.com/actions/runner-images/issues/14836), so an
+Intel Mac on a desk may be fine with either, but no one here has one, and what
+is shipped is what was seen to work.
+
+The Intel build has an end, set by others (as of December 2026):
+
+- macOS 26 is the last for Intel Macs.
+- Flutter means to stop supporting development on Intel Macs in its newest
+  release in April or May 2027, and has no date yet for building apps for them
+  ([its plan](https://flutter.dev/go/macos-intel-deprecation)). It also means to
+  take Skia out, in a release it has not named. A pinned older release goes on
+  working.
+- GitHub said in 2025 that its Intel machines end with the macOS 15 image, in
+  fall 2027 ([post](https://github.blog/changelog/2025-09-19-github-actions-macos-13-runner-image-is-closing-down/)).
+  It has added `macos-26-intel` since, and names no end for it.
+
 ## Tables
 
 `tables.cpp` starts from what MuPDF makes out as tables and checks it. Rows with
@@ -532,4 +565,4 @@ tools.
   split like any other.
 - Bold or italic needs the font's family on this computer: a face is never
   faked by thickening or slanting.
-- Windows, Linux and macOS (Apple silicon). No phone or web version.
+- Windows, Linux and macOS (Apple silicon and Intel). No phone or web version.

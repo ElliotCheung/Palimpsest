@@ -104,7 +104,9 @@ What differs between Windows, Linux and macOS is kept in few places:
   both, and leave the pages clear of what covers them.
 - macOS cannot be built or run outside a Mac: a change there is checked by the
   GitHub job, so read its log. The job keeps pictures of the window
-  (`macos-pictures`).
+  (`macos-arm64-pictures`, `macos-x64-pictures`).
+- Apple silicon and Intel are two builds (docs/design.md, "Two kinds of Mac").
+  Each holds code for its own kind only; `tool/check_mac_app.sh` checks it.
 
 ## Interface: paper_clay first
 

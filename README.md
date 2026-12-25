@@ -47,10 +47,11 @@ anyway*.
 **Linux.** Unpack `palimpsest-<version>-linux-x64.tar.gz` and run `palimpsest` in it. It needs GTK 3,
 and `zenity` (or `kdialog` on KDE) to open and save.
 
-**macOS**, on Apple silicon. Unpack `Palimpsest-<version>-macos-arm64.zip`. It is signed without an
-Apple developer account, so the first start needs *Open* from the right-click menu, or *Open Anyway*
-in System Settings. On macOS 26 and later its controls float over the page on Liquid Glass; before
-that they are frosted.
+**macOS.** Unpack `Palimpsest-<version>-macos-arm64.zip` on Apple silicon, or `-macos-x64.zip` on an
+Intel Mac: *About This Mac* names a *Chip* on the first and a *Processor* on the second. It is signed
+without an Apple developer account, so the first start needs *Open* from the right-click menu, or
+*Open Anyway* in System Settings. On macOS 26 and later its controls float over the page on Liquid
+Glass; before that they are frosted.
 
 Settings, bookmarks and the assistants you set up stay when Palimpsest is removed.
 
