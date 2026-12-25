@@ -1494,6 +1494,7 @@ class AppShellState extends State<AppShell> {
             child: session != null && _opening == null
                 ? page
                 : GlassFrame(
+                    ground: context.pageFill,
                     bar: _view.sidebarOpen
                         ? null
                         : GlassBar(
@@ -1548,14 +1549,14 @@ class AppShellState extends State<AppShell> {
       'Search',
       key: const ValueKey('side-search'),
       icon: AppIcons.search,
-      trailing: const Kbd('Ctrl K'),
+      trailing: Kbd(shortcut('Ctrl K')),
       onPressed: _search,
     );
     final openRow = NewRow(
       'Open a PDF',
       key: const ValueKey('side-open'),
       onPressed: _choose,
-      trailing: const Kbd('Ctrl O'),
+      trailing: Kbd(shortcut('Ctrl O')),
     );
     if (session == null) {
       final recent = widget.settings.recent;

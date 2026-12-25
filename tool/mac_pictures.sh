@@ -63,7 +63,13 @@ scroll() {
   done
   sleep 1
 }
-larger() { for _ in $(seq 1 "$1"); do click $((wide - 277)) 26 0.4; done; sleep 1; }
+# The dark theme has one button more beside it.
+larger() {
+  local x=$((wide - 277))
+  [ "$theme" = dark ] && x=$((x - 32))
+  for _ in $(seq 1 "$1"); do click "$x" 26 0.4; done
+  sleep 1
+}
 
 for theme in light dark; do
   start "$theme"; shot "$theme-1-start"; stop

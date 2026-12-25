@@ -146,6 +146,7 @@ What differs by system:
 | Assistant helper | `palimpsest.exe --mcp` | `palimpsest-mcp` beside the app | `Palimpsest-mcp` inside the app |
 | Open and save dialogs | the system's | `zenity`, or `kdialog` on KDE | the system's |
 | Command key | Ctrl | Ctrl | ⌘ |
+| Window | side by side on paper | side by side on paper | controls float over the pages on Liquid Glass (macOS 26 and later; frosted before) |
 | Settings | `%LOCALAPPDATA%\Palimpsest` | `~/.config/palimpsest` | `~/Library/Application Support/Palimpsest` |
 
 On macOS the app is signed ad hoc, with no Apple developer account, so the

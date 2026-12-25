@@ -402,6 +402,22 @@ A page that is dark by itself is left as it is.
 Nothing but the window's own drawing asks for it: the pictures of pages that an
 assistant gets, exports and the file never do.
 
+## Glass on a Mac
+
+On macOS the pages fill the window, up under the title bar, and what is not a
+page floats over them: the sidebar, the bar, menus, dialogs, the search and the
+panel at the foot. On macOS 26 and later these stand on Apple's Liquid Glass,
+tinted with the paper of the theme; before that they are frosted, and solid
+where the person asked the system for less transparency. All of it comes from
+`paper_clay/glass.dart`. On Windows and Linux the window is laid out as before:
+`context.glass.floats` is false there, and each bar keeps its place.
+
+How much of the pages the glass covers is `MediaQuery.paddingOf(context)`. The
+viewer (`viewer.dart`) reckons with it: a page starts clear of it and scrolls
+under it, its width is fitted to what the sidebar leaves, a place that is gone
+to lands below the bar, and the caret is kept out from under the panel. A page
+itself never stands on glass, and neither does anything drawn on one.
+
 ## Tables
 
 `tables.cpp` starts from what MuPDF makes out as tables and checks it. Rows with

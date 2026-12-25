@@ -4,6 +4,7 @@ import 'package:fluent_ui/fluent_ui.dart';
 import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/gestures.dart';
 import 'package:palimpsest_core/palimpsest_core.dart';
+import 'package:paper_clay/glass.dart';
 
 import '../agent/doing.dart';
 import '../host.dart';
@@ -376,16 +377,18 @@ class _DocViewerState extends State<DocViewer> {
               child: Stack(
                 children: [
                   Positioned.fill(
-                    child: width > constraints.maxWidth + 0.5
-                        ? Scrollbar(
-                            controller: _horizontal,
-                            child: SingleChildScrollView(
+                    child: GlassScroll(
+                      child: width > constraints.maxWidth + 0.5
+                          ? Scrollbar(
                               controller: _horizontal,
-                              scrollDirection: Axis.horizontal,
-                              child: pages,
-                            ),
-                          )
-                        : pages,
+                              child: SingleChildScrollView(
+                                controller: _horizontal,
+                                scrollDirection: Axis.horizontal,
+                                child: pages,
+                              ),
+                            )
+                          : pages,
+                    ),
                   ),
                   Positioned(
                     top: covered.top + 10,

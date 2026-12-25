@@ -57,6 +57,10 @@ export PALIMPSEST_NATIVE=$PWD/build/native/libpalimpsest_native.so
 (cd app && flutter analyze --fatal-infos && flutter test)
 # Screens, to look at: PNGs of the main states
 (cd app && PALIMPSEST_SCREEN_OUT=/tmp/shots flutter test test_screens)
+# The tests of the window in the Mac's layout, on any computer
+(cd app && PALIMPSEST_TEST_GLASS=1 flutter test)
+# On a Mac: pictures of the built app, with Apple's glass in them
+tool/mac_pictures.sh /tmp/pictures
 ```
 
 ```powershell
@@ -94,8 +98,12 @@ What differs between Windows, Linux and macOS is kept in few places:
   widget.
 - The assistant helper is the app itself on Windows (`--mcp`) and
   `app/bin/palimpsest_mcp.dart`, compiled beside the app, elsewhere.
+- On macOS the sidebar, the bar and the panels float over the pages on glass
+  (docs/design.md, "Glass on a Mac"). Ask `context.glass.floats`, lay out for
+  both, and leave the pages clear of what covers them.
 - macOS cannot be built or run outside a Mac: a change there is checked by the
-  GitHub job, so read its log.
+  GitHub job, so read its log. The job keeps pictures of the window
+  (`macos-pictures`).
 
 ## Interface: paper_clay first
 
@@ -107,8 +115,8 @@ use when, and how the apps speak. Build on it before building anything here.
 1. **Look there first.** Before writing a widget, a dialog, a colour, a gap, a text style or a
    message surface, look for it in paper_clay: `theme.dart`, `kit.dart`, `common.dart`,
    `surfaces.dart` (chips, notices, section titles, meters, choice cards, the paper dialog, the
-   hairline field) and `agent.dart` (anything an assistant did, asks or proposes). If it is there,
-   use it as it is.
+   hairline field), `glass.dart` (what floats on a Mac) and `agent.dart` (anything an assistant did,
+   asks or proposes). If it is there, use it as it is.
 2. **Do not copy and adjust.** A copy here drifts, and then there are two. If a piece is close but
    not right, change it in paper_clay, with a new optional argument that leaves the other apps as
    they were. Its public API is frozen: nothing there is renamed or removed.
