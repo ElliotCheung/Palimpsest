@@ -281,6 +281,12 @@ void checkRevision(Doc& doc, int page, const json& request) {
     throw Error("stale", "The page changed since it was read. Read it again.");
 }
 
+int pageAsked(Doc& doc, const json& item) {
+  const int page = pageOf(doc, {{"page", item.value("page", -1)}});
+  checkRevision(doc, page, item);
+  return page;
+}
+
 int lineIn(const PageModel& model, const json& request) {
   const int index = request.value("line", -1);
   if (index < 0 || index >= static_cast<int>(model.lines.size())) throw Error("no-item", "There is no such line.");

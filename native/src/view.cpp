@@ -1,5 +1,5 @@
 // Looking at a document: page pictures, the text as it reads, search,
-// selection, the outline and links.
+// selection and the outline.
 #include "engine.h"
 
 #include <cmath>
@@ -67,24 +67,45 @@ void spaceOut(Doc& doc, int page, fz_stext_page* text) {
   }
 }
 
-}  // namespace
-
-fz_stext_page* stextOf(Doc& doc, int page) {
-  auto found = doc.stext.find(page);
-  if (found != doc.stext.end()) return found->second;
-  fz_context* c = ctx();
-  if (doc.stext.size() > 32) {
-    for (auto& entry : doc.stext) fz_drop_stext_page(c, entry.second);
-    doc.stext.clear();
-  }
+// A page's text as MuPDF reads it, for the caller to drop.
+fz_stext_page* readText(Doc& doc, int page) {
   fz_stext_page* text = nullptr;
   guard([&] {
     fz_stext_options options;
     std::memset(&options, 0, sizeof options);
     options.flags = FZ_STEXT_PRESERVE_WHITESPACE;
     options.scale = 1;
-    text = fz_new_stext_page_from_page_number(c, &doc.pdf->super, page, &options);
+    text = fz_new_stext_page_from_page_number(ctx(), &doc.pdf->super, page, &options);
   });
+  return text;
+}
+
+// The pixels that a request asks for, of the page or of its `clip`: no more
+// than `most`. Inside fz_try.
+fz_irect areaOf(fz_context* c, fz_page* page, const json& request, const fz_matrix& m, int64_t most) {
+  fz_rect box = fz_bound_page(c, page);
+  if (request.contains("clip") && request["clip"].is_array() && request["clip"].size() == 4) {
+    const json& clip = request["clip"];
+    box = fz_intersect_rect(box, fz_make_rect(clip[0].get<float>(), clip[1].get<float>(),
+                                              clip[2].get<float>(), clip[3].get<float>()));
+  }
+  const fz_irect area = fz_round_rect(fz_transform_rect(box, m));
+  const int64_t w = area.x1 - area.x0, h = area.y1 - area.y0;
+  if (w <= 0 || h <= 0) fz_throw(c, FZ_ERROR_ARGUMENT, "nothing to draw");
+  if (w * h > most) fz_throw(c, FZ_ERROR_ARGUMENT, "picture too large");
+  return area;
+}
+
+}  // namespace
+
+fz_stext_page* stextOf(Doc& doc, int page) {
+  auto found = doc.stext.find(page);
+  if (found != doc.stext.end()) return found->second;
+  if (doc.stext.size() > 32) {
+    for (auto& entry : doc.stext) fz_drop_stext_page(ctx(), entry.second);
+    doc.stext.clear();
+  }
+  fz_stext_page* const text = readText(doc, page);
   doc.stext[page] = text;
   try {
     spaceOut(doc, page, text);
@@ -109,7 +130,7 @@ namespace {
 
 // `item`: the same entry as the file has it, for its number; null once the two
 // no longer go together (a file may be damaged).
-json outlineJson(fz_context* c, fz_document* base, fz_outline* node, pdf_obj* item, int depth) {
+json outlineJson(fz_context* c, fz_outline* node, pdf_obj* item, int depth) {
   json list = json::array();
   for (; node; node = node->next, item = pdf_dict_get(c, item, PDF_NAME(Next))) {
     const char* const title = node->title ? node->title : "";
@@ -118,7 +139,7 @@ json outlineJson(fz_context* c, fz_document* base, fz_outline* node, pdf_obj* it
     if (node->page.page >= 0) entry["y"] = std::isfinite(node->y) ? node->y : 0.0f;
     if (node->uri && fz_is_external_link(c, node->uri)) entry["uri"] = node->uri;
     if (node->down && depth < 12)
-      entry["children"] = outlineJson(c, base, node->down, pdf_dict_get(c, item, PDF_NAME(First)), depth + 1);
+      entry["children"] = outlineJson(c, node->down, pdf_dict_get(c, item, PDF_NAME(First)), depth + 1);
     list.push_back(std::move(entry));
   }
   return list;
@@ -146,16 +167,8 @@ uint8_t* renderPage(Doc& doc, const json& request, int* width, int* height) {
     fz_var(list);
     fz_try(c) {
       pg = fz_load_page(c, &doc.pdf->super, page);
-      fz_rect box = fz_bound_page(c, pg);
-      if (request.contains("clip") && request["clip"].is_array() && request["clip"].size() == 4) {
-        const json& clip = request["clip"];
-        box = fz_intersect_rect(box, fz_make_rect(clip[0].get<float>(), clip[1].get<float>(),
-                                                  clip[2].get<float>(), clip[3].get<float>()));
-      }
-      area = fz_round_rect(fz_transform_rect(box, m));
+      area = areaOf(c, pg, request, m, 80ll * 1000 * 1000);
       const int64_t w = area.x1 - area.x0, h = area.y1 - area.y0;
-      if (w <= 0 || h <= 0) fz_throw(c, FZ_ERROR_ARGUMENT, "nothing to draw");
-      if (w * h > 80ll * 1000 * 1000) fz_throw(c, FZ_ERROR_ARGUMENT, "picture too large");
       pix = fz_new_pixmap_with_bbox(c, fz_device_rgb(c), area, nullptr, 1);
       fz_clear_pixmap_with_value(c, pix, 0xFF);
       device = fz_new_draw_device(c, fz_identity, pix);
@@ -319,17 +332,9 @@ json pagePicture(Doc& doc, const json& request) {
     fz_var(png);
     fz_try(c) {
       pg = fz_load_page(c, &doc.pdf->super, page);
-      fz_rect box = fz_bound_page(c, pg);
-      if (request.contains("clip") && request["clip"].is_array() && request["clip"].size() == 4) {
-        const json& clip = request["clip"];
-        box = fz_intersect_rect(box, fz_make_rect(clip[0].get<float>(), clip[1].get<float>(),
-                                                  clip[2].get<float>(), clip[3].get<float>()));
-      }
       const fz_matrix m = fz_scale(scale, scale);
-      const fz_irect area = fz_round_rect(fz_transform_rect(box, m));
+      const fz_irect area = areaOf(c, pg, request, m, 16ll * 1000 * 1000);
       const int64_t w = area.x1 - area.x0, h = area.y1 - area.y0;
-      if (w <= 0 || h <= 0) fz_throw(c, FZ_ERROR_ARGUMENT, "nothing to draw");
-      if (w * h > 16ll * 1000 * 1000) fz_throw(c, FZ_ERROR_ARGUMENT, "picture too large");
       pix = fz_new_pixmap_with_bbox(c, fz_device_rgb(c), area, nullptr, 0);
       fz_clear_pixmap_with_value(c, pix, 0xFF);
       device = fz_new_draw_device(c, fz_identity, pix);
@@ -356,16 +361,9 @@ const std::set<std::u32string>& wordsOfPage(Doc& doc, int page) {
   const auto found = doc.pageWords.find(page);
   if (found != doc.pageWords.end() && found->second.first == revision) return found->second.second;
   std::set<std::u32string> words;
-  fz_context* c = ctx();
   fz_stext_page* text = nullptr;
   try {
-    guard([&] {
-      fz_stext_options options;
-      std::memset(&options, 0, sizeof options);
-      options.flags = FZ_STEXT_PRESERVE_WHITESPACE;
-      options.scale = 1;
-      text = fz_new_stext_page_from_page_number(c, &doc.pdf->super, page, &options);
-    });
+    text = readText(doc, page);
     for (fz_stext_block* block = text->first_block; block; block = block->next) {
       if (block->type != FZ_STEXT_BLOCK_TEXT) continue;
       for (fz_stext_line* line = block->u.t.first_line; line; line = line->next) {
@@ -377,7 +375,7 @@ const std::set<std::u32string>& wordsOfPage(Doc& doc, int page) {
   } catch (const Error&) {
     // A page that cannot be read says nothing of any word.
   }
-  if (text) fz_drop_stext_page(c, text);
+  if (text) fz_drop_stext_page(ctx(), text);
   auto& kept = doc.pageWords[page];
   kept = {revision, std::move(words)};
   return kept.second;
@@ -483,7 +481,7 @@ json outlineOf(Doc& doc) {
     fz_try(c) {
       outline = fz_load_outline(c, &doc.pdf->super);
       pdf_obj* const root = pdf_dict_getp(c, pdf_trailer(c, doc.pdf), "Root/Outlines");
-      items = outlineJson(c, &doc.pdf->super, outline, pdf_dict_get(c, root, PDF_NAME(First)), 0);
+      items = outlineJson(c, outline, pdf_dict_get(c, root, PDF_NAME(First)), 0);
     }
     fz_always(c) fz_drop_outline(c, outline);
     fz_catch(c) fz_rethrow(c);

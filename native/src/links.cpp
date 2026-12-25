@@ -52,6 +52,34 @@ std::map<int, Held> refsOf(Doc& doc, const std::set<int>& pages) {
   return out;
 }
 
+pdf_obj* annotsOf(fz_context* c, Doc& doc, int page) {
+  return pdf_dict_get(c, pdf_lookup_page_obj(c, doc.pdf, page), PDF_NAME(Annots));
+}
+
+void quadsOf(fz_context* c, pdf_obj* annot, std::vector<fz_quad>& out) {
+  pdf_obj* const points = pdf_dict_get(c, annot, PDF_NAME(QuadPoints));
+  for (int k = 0, n = pdf_array_len(c, points); k + 7 < n; k += 8) {
+    float v[8];
+    for (int j = 0; j < 8; j++) v[j] = pdf_array_get_real(c, points, k + j);
+    out.push_back(fz_make_quad(v[0], v[1], v[2], v[3], v[4], v[5], v[6], v[7]));
+  }
+}
+
+float heightLed(Doc& doc, int page, const json& to) {
+  const auto model = modelOf(doc, page);
+  const float y = std::clamp(to.value("y", model->bounds.y0), model->bounds.y0, model->bounds.y1);
+  return fz_transform_point_xy(model->bounds.x0, y, fz_invert_matrix(model->pageCtm)).y;
+}
+
+void leadTo(fz_context* c, pdf_obj* from, pdf_obj* page, float height) {
+  pdf_obj* const place = pdf_dict_put_array(c, from, PDF_NAME(Dest), 5);
+  pdf_array_push(c, place, page);
+  pdf_array_push(c, place, PDF_NAME(XYZ));
+  pdf_array_push(c, place, PDF_NULL);
+  pdf_array_push_real(c, place, height);
+  pdf_array_push(c, place, PDF_NULL);
+}
+
 void takeAlong(fz_context* c, pdf_obj* mark, pdf_obj* from, pdf_obj* to, std::vector<int>& group) {
   if (!pdf_is_indirect(c, mark)) return;
   pdf_obj* const annots = pdf_resolve_indirect_chain(c, pdf_dict_get(c, from, PDF_NAME(Annots)));
@@ -231,7 +259,7 @@ std::vector<Link> linksOn(Doc& doc, int page) {
   fz_context* c = ctx();
   std::vector<Link> out;
   guard([&] {
-    pdf_obj* annots = pdf_dict_get(c, pdf_lookup_page_obj(c, doc.pdf, page), PDF_NAME(Annots));
+    pdf_obj* annots = annotsOf(c, doc, page);
     for (int i = 0, n = pdf_array_len(c, annots); i < n; i++) {
       pdf_obj* obj = pdf_array_get(c, annots, i);
       pdf_obj* kind = pdf_dict_get(c, obj, PDF_NAME(Subtype));
@@ -245,12 +273,7 @@ std::vector<Link> linksOn(Doc& doc, int page) {
       out.back().obj = Held(pdf_keep_obj(c, obj));
       out.back().mark = mark;
       out.back().rect = pdf_dict_get_rect(c, obj, PDF_NAME(Rect));
-      for (int k = 0, count = pdf_array_len(c, points); k + 7 < count; k += 8) {
-        float v[8];
-        for (int j = 0; j < 8; j++) v[j] = pdf_array_get_real(c, points, k + j);
-        out.back().quads.push_back(
-            fz_make_quad(v[0], v[1], v[2], v[3], v[4], v[5], v[6], v[7]));
-      }
+      quadsOf(c, obj, out.back().quads);
     }
   });
   return out;
@@ -904,23 +927,17 @@ const Leads& leadsOf(Doc& doc) {
       } catch (const Error&) {
       }
     };
+    auto root = [&] { return into(c, Way{}, "Root", -1, pdf_dict_get(c, pdf_trailer(c, doc.pdf), PDF_NAME(Root))); };
     int left = 200000;
+    part([&] { addNames(c, into(c, into(c, root(), "Names"), "Dests"), 0, &left, leads.fixed); });
     part([&] {
-      const Way root = into(c, Way{}, "Root", -1, pdf_dict_get(c, pdf_trailer(c, doc.pdf), PDF_NAME(Root)));
-      addNames(c, into(c, into(c, root, "Names"), "Dests"), 0, &left, leads.fixed);
-    });
-    part([&] {
-      const Way root = into(c, Way{}, "Root", -1, pdf_dict_get(c, pdf_trailer(c, doc.pdf), PDF_NAME(Root)));
-      const Way old = into(c, root, "Dests");
+      const Way old = into(c, root(), "Dests");
       for (int i = 0, n = pdf_dict_len(c, old.obj); i < n; i++) {
         const char* name = pdf_to_name(c, pdf_dict_get_key(c, old.obj, i));
         if (std::strncmp(name, "page.", 5) != 0) addSpot(c, into(c, old, name), leads.fixed);
       }
     });
-    part([&] {
-      const Way root = into(c, Way{}, "Root", -1, pdf_dict_get(c, pdf_trailer(c, doc.pdf), PDF_NAME(Root)));
-      addContents(c, into(c, into(c, root, "Outlines"), "First"), 0, &left, leads.fixed);
-    });
+    part([&] { addContents(c, into(c, into(c, root(), "Outlines"), "First"), 0, &left, leads.fixed); });
   }
   for (int page = 0; page < count; page++) {
     if (leads.links.count(page)) continue;
@@ -1205,7 +1222,7 @@ std::vector<Link> notesOn(Doc& doc, int page) {
   fz_context* c = ctx();
   std::vector<Link> out;
   guard([&] {
-    pdf_obj* const annots = pdf_dict_get(c, pdf_lookup_page_obj(c, doc.pdf, page), PDF_NAME(Annots));
+    pdf_obj* const annots = annotsOf(c, doc, page);
     for (int i = 0, n = pdf_array_len(c, annots); i < n; i++) {
       pdf_obj* const obj = pdf_array_get(c, annots, i);
       if (!pdf_name_eq(c, pdf_dict_get(c, obj, PDF_NAME(Subtype)), PDF_NAME(Text))) continue;
@@ -1307,7 +1324,7 @@ std::string addressOf(const std::string& text) {
 
 // The link of a page that is number `index` in its list of annotations.
 pdf_obj* linkAt(fz_context* c, Doc& doc, int page, int index) {
-  pdf_obj* const annots = pdf_dict_get(c, pdf_lookup_page_obj(c, doc.pdf, page), PDF_NAME(Annots));
+  pdf_obj* const annots = annotsOf(c, doc, page);
   pdf_obj* const obj = index >= 0 ? pdf_array_get(c, annots, index) : nullptr;
   return pdf_name_eq(c, pdf_dict_get(c, obj, PDF_NAME(Subtype)), PDF_NAME(Link)) ? obj : nullptr;
 }
@@ -1316,14 +1333,6 @@ struct LinkPart {
   int page = 0;
   std::vector<fz_rect> boxes;  // as the page is seen
 };
-
-int pageIn(Doc& doc, const json& item) {
-  json asked = {{"page", item.value("page", -1)}};
-  const int page = pageOf(doc, asked);
-  if (item.contains("revision")) asked["revision"] = item["revision"];
-  checkRevision(doc, page, asked);
-  return page;
-}
 
 }  // namespace
 
@@ -1338,7 +1347,7 @@ json editLinks(Doc& doc, const json& request) {
   const json none = json::array();
   for (const json& item : request.value("parts", none)) {
     LinkPart part;
-    part.page = pageIn(doc, item);
+    part.page = pageAsked(doc, item);
     const fz_rect& paper = modelOf(doc, part.page)->bounds;
     for (const json& b : item.value("boxes", none)) {
       if (!b.is_array() || b.size() != 4) throw Error("bad-request", "A box is left, top, right, bottom.");
@@ -1348,8 +1357,8 @@ json editLinks(Doc& doc, const json& request) {
     }
     if (!part.boxes.empty()) parts.push_back(std::move(part));
   }
-  for (const json& item : request.value("change", none)) change.emplace_back(pageIn(doc, item), item.value("link", -1));
-  for (const json& item : request.value("drop", none)) drop.emplace_back(pageIn(doc, item), item.value("link", -1));
+  for (const json& item : request.value("change", none)) change.emplace_back(pageAsked(doc, item), item.value("link", -1));
+  for (const json& item : request.value("drop", none)) drop.emplace_back(pageAsked(doc, item), item.value("link", -1));
   if (parts.empty() && change.empty() && drop.empty()) throw Error("no-item", "There is nothing there to link.");
   for (const auto* list : {&change, &drop})
     for (const auto& one : *list) {
@@ -1360,13 +1369,11 @@ json editLinks(Doc& doc, const json& request) {
 
   std::string uri;
   int to = -1;
-  fz_point spot{0, 0};
+  float height = 0;
   if (!parts.empty() || !change.empty()) {
     if (request.contains("to") && request["to"].is_object()) {
       to = pageOf(doc, request["to"]);
-      const auto model = modelOf(doc, to);
-      const float y = std::clamp(request["to"].value("y", model->bounds.y0), model->bounds.y0, model->bounds.y1);
-      spot = fz_transform_point_xy(model->bounds.x0, y, fz_invert_matrix(model->pageCtm));
+      height = heightLed(doc, to, request["to"]);
     } else {
       uri = addressOf(request.value("uri", ""));
     }
@@ -1390,12 +1397,7 @@ json editLinks(Doc& doc, const json& request) {
         pdf_dict_put_string(c, action, PDF_NAME(URI), uri.c_str(), uri.size());
         return;
       }
-      pdf_obj* const place = pdf_dict_put_array(c, obj, PDF_NAME(Dest), 5);
-      pdf_array_push(c, place, refs.at(to).get());
-      pdf_array_push(c, place, PDF_NAME(XYZ));
-      pdf_array_push(c, place, PDF_NULL);
-      pdf_array_push_real(c, place, spot.y);
-      pdf_array_push(c, place, PDF_NULL);
+      leadTo(c, obj, refs.at(to).get(), height);
     };
     for (const auto& one : change)
       guard([&] { aim(linkAt(c, doc, one.first, one.second)); });
@@ -1461,7 +1463,7 @@ json linksOf(Doc& doc, const json& request) {
     fz_try(c) {
       pg = fz_load_page(c, &doc.pdf->super, page);
       first = fz_load_links(c, pg);
-      pdf_obj* const annots = pdf_dict_get(c, pdf_lookup_page_obj(c, doc.pdf, page), PDF_NAME(Annots));
+      pdf_obj* const annots = annotsOf(c, doc, page);
       int at = 0;
       const int count = pdf_array_len(c, annots);
       for (fz_link* link = first; link; link = link->next) {
@@ -1480,14 +1482,10 @@ json linksOf(Doc& doc, const json& request) {
         if (!link->uri) continue;
         json item = {{"box", rectJson(link->rect)}, {"link", own}};
         if (own >= 0) {
-          pdf_obj* const points = pdf_dict_get(c, pdf_array_get(c, annots, own), PDF_NAME(QuadPoints));
+          std::vector<fz_quad> quads;
+          quadsOf(c, pdf_array_get(c, annots, own), quads);
           json boxes = json::array();
-          for (int k = 0, n = pdf_array_len(c, points); k + 7 < n; k += 8) {
-            float v[8];
-            for (int j = 0; j < 8; j++) v[j] = pdf_array_get_real(c, points, k + j);
-            boxes.push_back(rectJson(fz_transform_rect(
-                boundsOf(fz_make_quad(v[0], v[1], v[2], v[3], v[4], v[5], v[6], v[7])), seen)));
-          }
+          for (const fz_quad& quad : quads) boxes.push_back(rectJson(fz_transform_rect(boundsOf(quad), seen)));
           if (boxes.size() > 1) item["boxes"] = std::move(boxes);
         }
         if (fz_is_external_link(c, link->uri)) {

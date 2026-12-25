@@ -155,9 +155,7 @@ json change(Doc& doc, const json& request, bool within) {
   float height = 0;
   if (leads) {
     to = pageOf(doc, what["to"]);
-    const auto model = modelOf(doc, to);
-    const float y = std::clamp(what["to"].value("y", model->bounds.y0), model->bounds.y0, model->bounds.y1);
-    height = fz_transform_point_xy(model->bounds.x0, y, fz_invert_matrix(model->pageCtm)).y;
+    height = heightLed(doc, to, what["to"]);
     refs = refsOf(doc, {to});
   }
   const std::string title = adds || request.contains("title") ? titleOf(what) : "";
@@ -190,12 +188,7 @@ json change(Doc& doc, const json& request, bool within) {
           if (!title.empty()) pdf_dict_put_text_string(c, one, PDF_NAME(Title), title.c_str());
           if (leads) {
             for (const char* key : {"A", "Dest", "SE"}) pdf_dict_dels(c, one, key);
-            pdf_obj* const place = pdf_dict_put_array(c, one, PDF_NAME(Dest), 5);
-            pdf_array_push(c, place, refs.at(to).get());
-            pdf_array_push(c, place, PDF_NAME(XYZ));
-            pdf_array_push(c, place, PDF_NULL);
-            pdf_array_push_real(c, place, height);
-            pdf_array_push(c, place, PDF_NULL);
+            leadTo(c, one, refs.at(to).get(), height);
           }
           if (goes && !under) {
             // The first entry of a file that has no contents yet.

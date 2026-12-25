@@ -101,8 +101,6 @@
 #include <mutex>
 
 namespace palimpsest {
-void setFontFolders(const std::vector<std::string>& folders);
-
 namespace {
 
 std::recursive_mutex g_lock;

@@ -53,15 +53,16 @@ bool belongs(fz_context* c, pdf_obj* annot) { return pdf_is_dict(c, pdf_dict_get
 
 // The comment of a page that is number `index` in its list of annotations.
 pdf_obj* commentAt(fz_context* c, Doc& doc, int page, int index) {
-  pdf_obj* const annots = pdf_dict_get(c, pdf_lookup_page_obj(c, doc.pdf, page), PDF_NAME(Annots));
+  pdf_obj* const annots = annotsOf(c, doc, page);
   pdf_obj* const obj = index >= 0 ? pdf_array_get(c, annots, index) : nullptr;
   return obj && kindOf(c, obj) ? obj : nullptr;
 }
 
-fz_matrix seenBy(fz_context* c, Doc& doc, int page) {
-  fz_rect box;
+// From a page's own space to the page as it is seen, and its paper there.
+fz_matrix seenBy(fz_context* c, Doc& doc, int page, fz_rect* paper) {
   fz_matrix seen;
-  pdf_page_obj_transform(c, pdf_lookup_page_obj(c, doc.pdf, page), &box, &seen);
+  pdf_page_obj_transform(c, pdf_lookup_page_obj(c, doc.pdf, page), paper, &seen);
+  *paper = fz_transform_rect(*paper, seen);
   return seen;
 }
 
@@ -85,8 +86,6 @@ json saysOf(fz_context* c, pdf_obj* annot) {
   if (at > 0) out["at"] = at;
   return out;
 }
-
-fz_rect around(const fz_quad& q) { return fz_rect_from_quad(q); }
 
 // The words under the boxes of a mark, line by line, no more than it takes to
 // know them by.
@@ -132,10 +131,11 @@ void listComments(Doc& doc, int page, json& list) {
   std::vector<Found> found;
   std::vector<Answer> answers;
   guard([&] {
-    pdf_obj* const annots = pdf_dict_get(c, pdf_lookup_page_obj(c, doc.pdf, page), PDF_NAME(Annots));
+    pdf_obj* const annots = annotsOf(c, doc, page);
     const int count = pdf_array_len(c, annots);
     if (count == 0) return;
-    const fz_matrix seen = seenBy(c, doc, page);
+    fz_rect paper;
+    const fz_matrix seen = seenBy(c, doc, page, &paper);
     for (int i = 0; i < count; i++) {
       pdf_obj* const obj = pdf_array_get(c, annots, i);
       const Kind* const kind = kindOf(c, obj);
@@ -163,13 +163,12 @@ void listComments(Doc& doc, int page, json& list) {
       one.item["mayWrite"] = kind->annot != PDF_ANNOT_FREE_TEXT && (flags & (kReadOnly | kLockedContents)) == 0;
       const json colour = colourOf(c, obj);
       if (!colour.is_null()) one.item["color"] = colour;
-      pdf_obj* const points = pdf_dict_get(c, obj, PDF_NAME(QuadPoints));
       if (kind->words) {
         json boxes = json::array();
-        for (int k = 0, n = pdf_array_len(c, points); k + 7 < n; k += 8) {
-          float v[8];
-          for (int j = 0; j < 8; j++) v[j] = pdf_array_get_real(c, points, k + j);
-          one.boxes.push_back(fz_transform_rect(around(fz_make_quad(v[0], v[1], v[2], v[3], v[4], v[5], v[6], v[7])), seen));
+        std::vector<fz_quad> quads;
+        quadsOf(c, obj, quads);
+        for (const fz_quad& quad : quads) {
+          one.boxes.push_back(fz_transform_rect(fz_rect_from_quad(quad), seen));
           boxes.push_back(rectJson(one.boxes.back()));
         }
         if (one.boxes.empty()) one.boxes.push_back(box);
@@ -228,14 +227,6 @@ void refuseUnless(Doc& doc, int page, int index, int flags, const char* refusal)
   });
   if (!there) throw Error("no-item", "There is no such comment on the page.");
   if (held) throw Error("locked", refusal);
-}
-
-int pageAsked(Doc& doc, const json& item) {
-  json asked = {{"page", item.value("page", -1)}};
-  const int page = pageOf(doc, asked);
-  if (item.contains("revision")) asked["revision"] = item["revision"];
-  checkRevision(doc, page, asked);
-  return page;
 }
 
 }  // namespace
@@ -301,11 +292,7 @@ json addComment(Doc& doc, const json& request) {
     Part part;
     part.page = pageAsked(doc, request);
     fz_rect paper = fz_empty_rect;
-    guard([&] {
-      fz_matrix seen;
-      pdf_page_obj_transform(c, pdf_lookup_page_obj(c, doc.pdf, part.page), &paper, &seen);
-      paper = fz_transform_rect(paper, seen);
-    });
+    guard([&] { seenBy(c, doc, part.page, &paper); });
     // Its icon stays on the paper.
     constexpr float side = 20;
     const float x = std::clamp(request.value("x", 0.0f), paper.x0, std::max(paper.x0, paper.x1 - side));
@@ -386,9 +373,7 @@ json changeComment(Doc& doc, const json& request) {
       if (says) say(c, obj, text);
       if (moves) {
         fz_rect paper;
-        fz_matrix seen;
-        pdf_page_obj_transform(c, pdf_lookup_page_obj(c, doc.pdf, page), &paper, &seen);
-        paper = fz_transform_rect(paper, seen);
+        const fz_matrix seen = seenBy(c, doc, page, &paper);
         fz_rect box = fz_transform_rect(pdf_dict_get_rect(c, obj, PDF_NAME(Rect)), seen);
         const float w = box.x1 - box.x0, h = box.y1 - box.y0;
         box.x0 = std::clamp(x, paper.x0, std::max(paper.x0, paper.x1 - w));

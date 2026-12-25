@@ -531,6 +531,8 @@ struct Doc {
 Doc& docOf(const json& request);
 int pageOf(Doc& doc, const json& request);
 void checkRevision(Doc& doc, int page, const json& request);  // refuses (`stale`) what was asked of a page as it no longer is
+// The page that a request, or a part of one, is about, as it was read.
+int pageAsked(Doc& doc, const json& item);
 // The line, or the picture, that a request names by its number on the page.
 int lineIn(const PageModel& model, const json& request);
 int drawingIn(const PageModel& model, const json& request);
@@ -551,6 +553,10 @@ bool isHyphen(char32_t ch);
 // written with a hyphen inside is one word ("time-dependent").
 void wordsIn(const std::u32string& text, std::set<std::u32string>& words);
 void ensureOwnResources(Doc& doc, pdf_page* page);
+// The picture the page's draw number `op` shows, kept for the caller to
+// drop; null when that draw shows none.
+fz_image* imageOfDraw(Doc& doc, int page, int op);
+json paraJson(const PageModel& model, const Para& para);
 
 // edit.cpp
 json editLine(Doc& doc, const json& request);
@@ -568,7 +574,6 @@ int runAt(const PageModel& model, fz_point origin);
 // para.cpp
 json typeText(Doc& doc, const json& request);
 json styleText(Doc& doc, const json& request);
-json paraJson(const PageModel& model, const Para& para);
 
 // lay.cpp
 json paragraphAt(Doc& doc, const json& request);
@@ -579,6 +584,7 @@ json chainBlocks(Doc& doc, const json& request);
 json unchainBlocks(Doc& doc, const json& request);
 
 // fonts.cpp
+void setFontFolders(const std::vector<std::string>& folders);
 std::shared_ptr<FontInfo> fontInfo(Doc& doc, pdf_font_desc* desc, pdf_obj* obj);
 Donor* donorFor(Doc& doc, pdf_page* page, const FontInfo& font,
                 const std::u32string& needed, std::string* missing);
@@ -602,22 +608,18 @@ json fontFamilies();
 json pagePicture(Doc& doc, const json& request);
 // A picture of a page as the file holds it, written to a file.
 json exportImage(Doc& doc, const json& request);
-// The picture the page's draw number `op` shows, kept for the caller to
-// drop; null when that draw shows none.
-fz_image* imageOfDraw(Doc& doc, int page, int op);
 json pageText(Doc& doc, const json& request);
 fz_stext_page* stextOf(Doc& doc, int page);
 void appendUtf8(std::string& out, int ch);
 // The words of a page (wordsIn), read from the page as it stands now.
 const std::set<std::u32string>& wordsOfPage(Doc& doc, int page);
 json searchText(Doc& doc, const json& request);
-// tables.cpp
-json tablesOf(Doc& doc, const json& request);
 json selectText(Doc& doc, const json& request);
 json outlineOf(Doc& doc);
-json linksOf(Doc& doc, const json& request);
-json editLinks(Doc& doc, const json& request);
 uint8_t* renderPage(Doc& doc, const json& request, int* width, int* height);
+
+// tables.cpp
+json tablesOf(Doc& doc, const json& request);
 
 // dark.cpp
 // Where a drawn page shows its photographs, which stay as they are on a dark
@@ -630,6 +632,16 @@ fz_pixmap* picturesThatStay(Doc& doc, int page, fz_display_list* list, fz_matrix
 void darken(uint8_t* pixels, int width, int height, const fz_pixmap* stay, const json& how);
 
 // links.cpp
+json linksOf(Doc& doc, const json& request);
+json editLinks(Doc& doc, const json& request);
+// The marks and links of a page, as its own list has them.
+pdf_obj* annotsOf(fz_context* c, Doc& doc, int page);
+// The boxes that one lies over, in the page's own space, added to `out`.
+void quadsOf(fz_context* c, pdf_obj* annot, std::vector<fz_quad>& out);
+// How high on a page, in its own space, the place {y} is that something is to
+// lead to; and that said in a link or in an entry of the contents.
+float heightLed(Doc& doc, int page, const json& to);
+void leadTo(fz_context* c, pdf_obj* from, pdf_obj* page, float height);
 // The links of a page changed, or of all (-1): what is known of them is let
 // go of.
 void forgetLeads(Doc& doc, int page);

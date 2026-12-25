@@ -91,24 +91,6 @@ struct Token {
   int last = -1;      // place of its last piece in the changed sequence
 };
 
-// A rule drawn with a line: an underline, a line through words, the bar of a
-// root or of a fraction. It goes where the letters it was drawn for go
-// (along.cpp).
-struct Rule {
-  int path = -1, line = -1;   // in the model
-  int from = 0, to = 0;       // the first and the last of the line's atoms that it stands under or over
-  float x0 = 0, x1 = 0;       // along the line
-  float start = 0, end = 0;   // those atoms, along the line
-  float over = 0;             // above the baseline
-  // Drawn along words, however many and wherever their line ends, and not
-  // over what has to stay together.
-  bool plain = false;
-};
-// Tells which line of a page each of its thin rules is drawn with.
-void tieRules(PageModel& m);
-// The rules drawn with a line, from left to right.
-std::vector<Rule> rulesOf(const PageModel& m, int line);
-
 // The text of a paragraph in pieces, line after line, with a mark where each
 // line ends.
 struct Pieces {
@@ -404,8 +386,64 @@ class Flow {
 // Writes all that a change does, page by page.
 void writeChanges(Doc& doc, const Changes& changes);
 
+// A paragraph as it is to be read after a change, by where its lines stand
+// then.
+struct Kept {
+  struct Line {
+    Place at;
+    float width = 0;  // of its part
+    int ends = 0;     // see Mark
+    float in = 0, column = 0;
+    std::u32string text;  // what it shows of the paragraph's
+  };
+  std::vector<Line> lines;
+  std::u32string text;
+  Mark mark;  // what else its lines would say of it
+};
+// The paragraphs near a change to `own` (null: to none, lines only move),
+// before it is written: it leaves them what they are. `flow`: what it does to
+// the text after it; null when that does not run on.
+std::vector<Kept> keptAround(Doc& doc, const Changes& changes, const Reading* own, const Flow* flow);
+// When it is written: a paragraph that the look of the page no longer shows
+// to be one, or shows to be one with another, is marked. Of two that are read
+// as one, the one that comes first in `paragraphs` is, and that parts them.
+void keep(Doc& doc, const std::vector<Kept>& paragraphs);
+// Takes lines back to the foot of a column that has room for them again, now
+// that the mark of a note no longer holds the first of them back. `line`: its
+// last. Written at once, as part of the change under way; `places` are those
+// of lines that somebody holds on to.
+void refill(Doc& doc, int page, int line, const std::vector<Place*>& places);
+
+// A number for a new mark, and a paragraph's mark for the lines of one of
+// its parts.
+int newMark();
+Mark markOf(const PageModel& m, const Para& para, int part, int id);
+int endsOf(const Para& para, size_t slot);  // Mark::ends, for one of its lines as it reads now
+// Mark::in and Mark::column for each part of a paragraph as it stands now.
+std::vector<std::pair<float, float>> columnsOf(Doc& doc, const Reading& reading);
+
+// A paragraph over all its pages, for the window: each line with its page.
+json wholeJson(const Reading& reading);
+
 // -------------------------------------------------------- along.cpp ------
 
+// A rule drawn with a line: an underline, a line through words, the bar of a
+// root or of a fraction. It goes where the letters it was drawn for go
+// (along.cpp).
+struct Rule {
+  int path = -1, line = -1;   // in the model
+  int from = 0, to = 0;       // the first and the last of the line's atoms that it stands under or over
+  float x0 = 0, x1 = 0;       // along the line
+  float start = 0, end = 0;   // those atoms, along the line
+  float over = 0;             // above the baseline
+  // Drawn along words, however many and wherever their line ends, and not
+  // over what has to stay together.
+  bool plain = false;
+};
+// Tells which line of a page each of its thin rules is drawn with.
+void tieRules(PageModel& m);
+// The rules drawn with a line, from left to right.
+std::vector<Rule> rulesOf(const PageModel& m, int line);
 // Takes the rules of the lines that are set anew along: each is drawn along
 // its words where they stand now, as often as they are in different lines.
 // False when one would have to be drawn once more, or on another page, and
@@ -455,45 +493,6 @@ std::vector<Place> layAnew(Doc& doc, const Reading& reading, int from, int to, s
 // Whether the lines of a paragraph, by page and number in the order they are
 // read, stand on something else now, or in one column on those of another.
 bool standsOnOthers(Doc& doc, const std::vector<std::pair<int, int>>& lines);
-
-// A paragraph as it is to be read after a change, by where its lines stand
-// then.
-struct Kept {
-  struct Line {
-    Place at;
-    float width = 0;  // of its part
-    int ends = 0;     // see Mark
-    float in = 0, column = 0;
-    std::u32string text;  // what it shows of the paragraph's
-  };
-  std::vector<Line> lines;
-  std::u32string text;
-  Mark mark;  // what else its lines would say of it
-};
-// The paragraphs near a change to `own` (null: to none, lines only move),
-// before it is written: it leaves them what they are. `flow`: what it does to
-// the text after it; null when that does not run on.
-std::vector<Kept> keptAround(Doc& doc, const Changes& changes, const Reading* own, const Flow* flow);
-// When it is written: a paragraph that the look of the page no longer shows
-// to be one, or shows to be one with another, is marked. Of two that are read
-// as one, the one that comes first in `paragraphs` is, and that parts them.
-void keep(Doc& doc, const std::vector<Kept>& paragraphs);
-// Takes lines back to the foot of a column that has room for them again, now
-// that the mark of a note no longer holds the first of them back. `line`: its
-// last. Written at once, as part of the change under way; `places` are those
-// of lines that somebody holds on to.
-void refill(Doc& doc, int page, int line, const std::vector<Place*>& places);
-
-// A number for a new mark, and a paragraph's mark for the lines of one of
-// its parts.
-int newMark();
-Mark markOf(const PageModel& m, const Para& para, int part, int id);
-int endsOf(const Para& para, size_t slot);  // Mark::ends, for one of its lines as it reads now
-// Mark::in and Mark::column for each part of a paragraph as it stands now.
-std::vector<std::pair<float, float>> columnsOf(Doc& doc, const Reading& reading);
-
-// A paragraph over all its pages, for the window: each line with its page.
-json wholeJson(const Reading& reading);
 
 // fonts.cpp
 bool looksBold(const FontInfo& font);
