@@ -43,11 +43,14 @@ finish() {
   echo "$1"
   exit 0
 }
-# wait_for <seconds> <what> <command…>: until it is so.
+# wait_for <seconds> <what> <command…>: until it is so. A Mac at GitHub can be
+# slow, and gets three times as long.
+patience=1
+if [ "$system" = Darwin ]; then patience=3; fi
 wait_for() {
-  local tries=$(($1 * 5)) what="$2"
+  local until=$((SECONDS + $1 * patience)) what="$2"
   shift 2
-  for _ in $(seq 1 "$tries"); do
+  while [ "$SECONDS" -le "$until" ]; do
     if "$@" >/dev/null 2>&1; then return 0; fi
     sleep 0.2
   done
@@ -134,7 +137,7 @@ choose() { ask "click menu item \"$2\" of menu 1 of menu bar item \"$1\" of menu
 edited() { [ "$(ask 'get value of attribute "AXEdited" of (first button of window 1 whose subrole is "AXCloseButton")')" = true ]; }
 # The full screen brings a second window along, for the title bar above it.
 full() { ask 'get value of attribute "AXFullScreen" of every window' | grep -q true; }
-not_full() { ! full; }
+not_full() { ask 'get value of attribute "AXFullScreen" of every window' | grep -v true | grep -q false; }
 count() { copies | wc -l | tr -d ' '; }
 shot() { [ -z "$pictures" ] || screencapture -x "$pictures/$1.png" || true; }
 
@@ -178,18 +181,6 @@ wait_for 5 "it stands where it stood, $kept" is frame "$kept"
 echo "place kept: $kept"
 echo "Open Recent: $(ask 'get name of every menu item of menu 1 of menu item "Open Recent" of menu 1 of menu bar item "File" of menu bar 1')"
 
-# An entry for the window does nothing while the app is not the one in front.
-front() {
-  ask 'set frontmost to true' && ask 'get frontmost' | grep -q true &&
-    ask 'get value of attribute "AXMain" of window 1' | grep -q true
-}
-wait_for 20 'it comes to the front' front
-choose View 'Enter Full Screen'
-wait_for 30 'View fills the screen' full
-osascript -e 'tell application "System Events" to keystroke "f" using {control down, command down}'
-wait_for 30 'and its key leaves it again' not_full
-sleep 2
-
 # drop <file> <what comes of it> <command…>
 drop() {
   local file="$1" what="$2"
@@ -212,5 +203,20 @@ if [ -n "$pictures" ]; then
   osascript -e 'tell application "System Events" to key code 53' >/dev/null || true
   wait $! || true
 fi
+
+# An entry for the window does nothing while the app is not the one in front.
+front() {
+  ask 'set frontmost to true' && ask 'get frontmost' | grep -q true &&
+    ask 'get value of attribute "AXMain" of window 1' | grep -q true
+}
+wait_for 30 'it comes to the front' front
+# Last, because the window has another size then. On a slow Mac it can take a
+# minute until it begins.
+asked=$SECONDS
+choose View 'Enter Full Screen'
+wait_for 60 'View fills the screen' full
+echo "the full screen came after $((SECONDS - asked)) s"
+osascript -e 'tell application "System Events" to keystroke "f" using {control down, command down}'
+wait_for 60 'and its key leaves it again' not_full
 
 finish 'Menu bar, Finder, place, dropped files and full screen are right.'
