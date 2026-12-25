@@ -11,7 +11,7 @@ import 'package:palimpsest/agent/bridge.dart';
 import 'package:palimpsest/app_settings.dart';
 import 'package:palimpsest/session.dart';
 import 'package:palimpsest/ui/shell.dart';
-import 'package:paper_clay/agent.dart';
+import 'package:paper_clay/assistant.dart';
 import 'package:path/path.dart' as p;
 
 import 'support.dart';

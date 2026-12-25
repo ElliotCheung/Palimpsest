@@ -4,7 +4,6 @@ import 'package:fluent_ui/fluent_ui.dart';
 import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/gestures.dart';
 import 'package:palimpsest_core/palimpsest_core.dart';
-import 'package:paper_clay/glass.dart';
 
 import '../agent/doing.dart';
 import '../host.dart';

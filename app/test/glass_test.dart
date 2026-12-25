@@ -11,8 +11,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:palimpsest/session.dart';
 import 'package:palimpsest/ui/viewer.dart';
-import 'package:paper_clay/glass.dart';
-import 'package:paper_clay/paper_clay.dart';
+import 'package:paper_clay/window.dart';
 
 import 'support.dart';
 
@@ -28,8 +27,14 @@ void main() {
   testWidgets('elsewhere nothing floats', (tester) async {
     await openShell(tester, file: data('book.pdf'), look: GlassLook.none);
     expect(find.byType(GlassPane), findsNothing);
-    expect(find.byType(GlassFrame), findsNothing);
-    expect(tester.getRect(find.byType(DocViewer)).left, sidebarWidth);
+    final pages = tester.getRect(find.byType(DocViewer));
+    expect(pages.left, sidebarWidth);
+    expect(
+      pages.top,
+      greaterThan(
+        tester.getRect(find.byKey(const ValueKey('bar-file'))).bottom,
+      ),
+    );
     await closeShell(tester);
   });
 
@@ -44,21 +49,21 @@ void main() {
     final window = Offset.zero & const Size(1600, 1000);
     expect(tester.getRect(find.byType(DocViewer)), window);
     final first = tester.getRect(page(0));
-    expect(first.top, GlassFrame.head + DocViewer.margin);
+    expect(first.top, PaperFrame.head + DocViewer.margin);
     // In the middle of what the sidebar leaves.
     expect(first.center.dx, moreOrLessEquals((sidebarWidth + 1600) / 2));
     // The bar is beside the sidebar, and beside the window's three buttons
     // once the sidebar is hidden.
-    expect(tester.getRect(find.byType(GlassBar)).left, sidebarWidth + 8);
+    expect(tester.getRect(find.byType(PaperBar)).left, sidebarWidth + 8);
     await tester.tap(find.byTooltip('Hide the sidebar (Ctrl+B)'));
     await tester.pumpAndSettle();
-    expect(tester.getRect(find.byType(GlassBar)).left, 76 + 8);
+    expect(tester.getRect(find.byType(PaperBar)).left, 76 + 8);
     expect(tester.getRect(page(0)).center.dx, moreOrLessEquals(800));
     // Scrolled, they go by under the bar.
     shell.session!.goTo(1);
     await tester.pumpAndSettle();
-    expect(tester.getRect(page(1)).top, GlassFrame.head + 8);
-    expect(tester.getRect(page(0)).bottom, lessThan(GlassFrame.head));
+    expect(tester.getRect(page(1)).top, PaperFrame.head + 8);
+    expect(tester.getRect(page(0)).bottom, lessThan(PaperFrame.head));
     expect(sessionOf(shell).page, 1);
     await closeShell(tester);
   });
@@ -76,7 +81,7 @@ void main() {
     // Which point of the page is in the middle of the room under the bar.
     double middle() {
       final box = tester.getRect(page(2));
-      return ((GlassFrame.head + 1000) / 2 - box.top) / box.height;
+      return ((PaperFrame.head + 1000) / 2 - box.top) / box.height;
     }
 
     final before = middle();
@@ -99,8 +104,8 @@ void main() {
     session.goTo(0, y: 250);
     await desk.settle();
     await desk.clickLine(0, 'Most of what follows');
-    final panel = tester.getRect(find.byType(GlassFoot));
-    expect(panel.bottom, 1000 - GlassBar.gap);
+    final panel = tester.getRect(find.byType(PaperFoot));
+    expect(panel.bottom, 1000 - PaperBar.gap);
     expect(panel.left, greaterThan(sidebarWidth));
     // Line by line to the end of it, and back: the pages move before the
     // caret is under the panel, or under the bar.
@@ -114,7 +119,7 @@ void main() {
         desk.at(page, x0, y0),
         desk.at(page, x1, y1),
       );
-      expect(caret.top, greaterThan(GlassFrame.head));
+      expect(caret.top, greaterThan(PaperFrame.head));
       expect(caret.bottom, lessThan(panel.top));
     }
     await closeShell(tester);

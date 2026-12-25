@@ -4,12 +4,9 @@ import 'package:fluent_ui/fluent_ui.dart';
 import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/services.dart';
 import 'package:palimpsest_core/palimpsest_core.dart';
-import 'package:paper_clay/glass.dart';
-import 'package:paper_clay/tokens.dart';
 
 import '../agent/doing.dart';
 import '../findings.dart';
-import '../host.dart';
 import '../session.dart';
 import '../view_state.dart';
 import 'comments.dart';
@@ -21,7 +18,6 @@ import 'review.dart';
 import 'theme.dart';
 import 'viewer.dart';
 import 'widgets/common.dart';
-import 'widgets/kit.dart';
 
 /// What the window can do with the open file, for the bars and panels that
 /// offer it. The shell owns each, so a button and its shortcut do the same.
@@ -126,19 +122,9 @@ class DocPage extends StatelessWidget {
         onPaper: session.locked ? null : onPaper,
       );
       if (session.locked) {
-        final locked = _Locked(session: session);
-        if (context.glass.floats) {
-          return GlassFrame(
-            bar: bar,
-            child: SafeArea(child: locked),
-          );
-        }
-        return Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            bar,
-            Expanded(child: locked),
-          ],
+        return PaperFrame(
+          bar: bar,
+          child: SafeArea(child: _Locked(session: session)),
         );
       }
       final info = session.info;
@@ -205,22 +191,22 @@ class DocPage extends StatelessWidget {
           ReviewBar(session: session, view: view),
         _PickedPanel(session: session, actions: actions, onTyped: typed),
       ];
-      if (context.glass.floats) {
-        return GlassFrame(
-          bar: bar,
-          under: Column(mainAxisSize: MainAxisSize.min, children: under),
-          foot: Column(mainAxisSize: MainAxisSize.min, children: foot),
-          child: work,
-        );
-      }
-      return Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          bar,
-          ...under,
-          Expanded(child: work),
-          ...foot,
-        ],
+      // On paper they are bands across the page, on glass as wide as their
+      // words need.
+      Widget? band(List<Widget> parts) => parts.isEmpty
+          ? null
+          : Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: context.glass.floats
+                  ? CrossAxisAlignment.center
+                  : CrossAxisAlignment.stretch,
+              children: parts,
+            );
+      return PaperFrame(
+        bar: bar,
+        under: band(under),
+        foot: band(foot),
+        child: work,
       );
     },
   );
@@ -327,19 +313,15 @@ class _Bar extends StatelessWidget {
     // needed first.
     final named = room > 1040, words = room > 900, sizes = room > 810;
     final steps = room > 650, marks = room > 560;
-    Widget together(List<Widget> controls) => Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 4),
-      child: Row(mainAxisSize: MainAxisSize.min, children: controls),
-    );
-    return GlassBar(
+    return PaperBar(
       items: [
         if (!view.sidebarOpen)
-          BarItem(
-            together([SidebarToggle(onPressed: () => view.sidebarOpen = true)]),
-          ),
+          BarItem.buttons([
+            SidebarToggle(onPressed: () => view.sidebarOpen = true),
+          ]),
         BarItem(_tool()),
-        if (!locked) BarItem(together([_add(named), _comment(named)])),
-        if (steps) BarItem(together([_undo(), _redo()])),
+        if (!locked) BarItem.buttons([_add(named), _comment(named)]),
+        if (steps) BarItem.buttons([_undo(), _redo()]),
         BarItem.words(
           LayoutBuilder(
             builder: (context, cell) => Row(
@@ -356,16 +338,14 @@ class _Bar extends StatelessWidget {
         ),
         if (!locked) ...[
           if (sizes)
-            BarItem(
-              together([
-                _smaller(),
-                _size(),
-                _larger(),
-                if (onPaper != null) _paper(),
-              ]),
-            ),
-          if (marks) BarItem(together([_bookmark(context), _find()])),
-          BarItem(together([_file()])),
+            BarItem.buttons([
+              _smaller(),
+              _size(),
+              _larger(),
+              if (onPaper != null) _paper(),
+            ]),
+          if (marks) BarItem.buttons([_bookmark(context), _find()]),
+          BarItem.buttons([_file()]),
           BarItem(
             _saveOnGlass(context, words),
             tint: session.changed ? context.accent : null,
@@ -891,7 +871,7 @@ class _PickedPanel extends StatelessWidget {
       return const SizedBox.shrink();
     }
     final floats = context.glass.floats;
-    return GlassFoot(
+    return PaperFoot(
       child: Container(
         key: const ValueKey('picked-panel'),
         padding: floats
@@ -1294,7 +1274,7 @@ class _TypingBarState extends State<_TypingBar> {
                 ),
                 const SizedBox(width: 6),
                 Tooltip(
-                  message: shortcut(
+                  message: AppKeys.name(
                     bold ? 'Not bold (Ctrl B)' : 'Bold (Ctrl B)',
                   ),
                   child: ToggleButton(
@@ -1311,7 +1291,7 @@ class _TypingBarState extends State<_TypingBar> {
                 ),
                 const SizedBox(width: 4),
                 Tooltip(
-                  message: shortcut(
+                  message: AppKeys.name(
                     italic ? 'Upright (Ctrl I)' : 'Italic (Ctrl I)',
                   ),
                   child: ToggleButton(
@@ -1331,7 +1311,7 @@ class _TypingBarState extends State<_TypingBar> {
           ),
           if (fresh == null)
             Tooltip(
-              message: shortcut(
+              message: AppKeys.name(
                 link != null
                     ? 'Change or remove this link (Ctrl K)'
                     : selected
@@ -1405,7 +1385,7 @@ class _TypingBarState extends State<_TypingBar> {
               ),
               const SizedBox(width: 8),
               Tooltip(
-                message: shortcut('Keep what was typed (Ctrl Enter)'),
+                message: AppKeys.name('Keep what was typed (Ctrl Enter)'),
                 child: FilledButton(
                   key: const ValueKey('typing-done'),
                   onPressed: () => _end(keep: true),

@@ -1,8 +1,7 @@
 import 'dart:async';
 
 import 'package:fluent_ui/fluent_ui.dart';
-import 'package:paper_clay/agent.dart';
-import 'package:paper_clay/tokens.dart';
+import 'package:paper_clay/assistant.dart';
 
 import '../session.dart';
 import '../view_state.dart';
@@ -14,8 +13,6 @@ import 'page_sheet.dart';
 import 'review.dart';
 import 'side_places.dart';
 import 'theme.dart';
-import 'widgets/common.dart';
-import 'widgets/kit.dart';
 import 'widgets/side_tabs.dart';
 
 /// What the sidebar lists of the open file: its pages, its own table of

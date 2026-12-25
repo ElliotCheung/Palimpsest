@@ -4,8 +4,7 @@ import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'package:fluent_ui/fluent_ui.dart';
-import 'package:paper_clay/agent_work.dart';
-import 'package:paper_clay/tokens.dart';
+import 'package:paper_clay/assistant.dart';
 
 import '../findings.dart';
 import '../session.dart';
@@ -13,7 +12,6 @@ import '../view_state.dart';
 import 'doc_page.dart' show DocActions;
 import 'theme.dart';
 import 'widgets/common.dart';
-import 'widgets/kit.dart';
 
 /// How much of it there is, and from where: "12 rows, pages 3–5".
 String findingFacts(Finding f) {

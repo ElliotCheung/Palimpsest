@@ -3,16 +3,11 @@ import 'dart:async';
 import 'package:fluent_ui/fluent_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:palimpsest_core/palimpsest_core.dart';
-import 'package:paper_clay/glass.dart';
-import 'package:paper_clay/lists.dart';
-import 'package:paper_clay/tokens.dart';
 
-import '../host.dart';
 import '../session.dart';
 import 'dialogs.dart';
 import 'theme.dart';
 import 'widgets/common.dart';
-import 'widgets/kit.dart';
 
 /// What a kind of comment is called, and its icon.
 (String, IconData) commentKind(String kind) => switch (kind) {
@@ -255,7 +250,7 @@ class _CommentPanelState extends State<CommentPanel> {
           widget.picked.draft = c.text;
           session.pick(null);
         },
-        command(LogicalKeyboardKey.enter): () => session.pick(null),
+        AppKeys.command(LogicalKeyboardKey.enter): () => session.pick(null),
       },
       child: Column(
         key: const ValueKey('comment-panel'),

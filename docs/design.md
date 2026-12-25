@@ -409,8 +409,9 @@ page floats over them: the sidebar, the bar, menus, dialogs, the search and the
 panel at the foot. On macOS 26 and later these stand on Apple's Liquid Glass,
 tinted with the paper of the theme; before that they are frosted, and solid
 where the person asked the system for less transparency. All of it comes from
-`paper_clay/glass.dart`. On Windows and Linux the window is laid out as before:
-`context.glass.floats` is false there, and each bar keeps its place.
+paper_clay: `PaperWindow` is the window and `PaperFrame` the page about the open
+file, with its bar and its foot. On Windows and Linux the same two lay it out
+flat: `context.glass.floats` is false there, and each bar keeps its place.
 
 How much of the pages the glass covers is `MediaQuery.paddingOf(context)`. The
 viewer (`viewer.dart`) reckons with it: a page starts clear of it and scrolls

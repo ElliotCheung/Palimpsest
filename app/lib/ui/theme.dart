@@ -1,10 +1,10 @@
-/// The paper-and-clay theme comes from the paper_clay package, which Imprint,
-/// Folio and Ember use too; change the look there. This file adds the app's
-/// own icon names.
+/// The look, the pieces and the window come from the paper_clay package,
+/// shared with Imprint, Folio, Platen, Ember and Spindle; change them there.
+/// A file of the interface imports this one, which adds Palimpsest's own icon
+/// names.
 library;
 
-export 'package:paper_clay/theme.dart';
-export 'package:paper_clay/window_frame.dart';
+export 'package:paper_clay/window.dart';
 
 export 'icons.dart';
 

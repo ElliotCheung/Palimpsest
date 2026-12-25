@@ -1,8 +1,6 @@
 import 'package:fluent_ui/fluent_ui.dart';
-import 'package:paper_clay/glass.dart';
 
 import '../theme.dart';
-import 'kit.dart';
 
 /// What one narrow pane can show, when there is more of it than names fit in a
 /// row: an icon for each, and the name of the one that is shown. It looks like

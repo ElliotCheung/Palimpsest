@@ -2,9 +2,6 @@ import 'dart:async';
 
 import 'package:fluent_ui/fluent_ui.dart';
 import 'package:palimpsest_core/palimpsest_core.dart';
-import 'package:paper_clay/glass.dart';
-import 'package:paper_clay/lists.dart';
-import 'package:paper_clay/tokens.dart';
 
 import '../bookmarks.dart';
 import '../session.dart';
@@ -12,7 +9,6 @@ import 'dialogs.dart';
 import 'doc_page.dart' show DocActions, afterMenu;
 import 'theme.dart';
 import 'widgets/common.dart';
-import 'widgets/kit.dart';
 
 /// A row of a list of places: its name, its page, and what can be done with
 /// it from a right click or the button that shows while the pointer is on it.

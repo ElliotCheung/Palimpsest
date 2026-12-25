@@ -1,31 +1,19 @@
-/// What differs between Windows, Linux and macOS, in one place: which key
-/// goes with a letter for a command, where settings live, what an assistant
+/// What differs between Windows, Linux and macOS, in one place: whether
+/// the command key is down, where settings live, what an assistant
 /// host starts, and how a link is handed to the system.
 library;
 
 import 'dart:io';
 
 import 'package:flutter/services.dart';
-import 'package:flutter/widgets.dart';
+import 'package:paper_clay/look.dart' show AppKeys;
 import 'package:path/path.dart' as p;
 
-/// A command key with a letter: Control, or Command on a Mac.
-SingleActivator command(LogicalKeyboardKey key, {bool shift = false}) =>
-    SingleActivator(
-      key,
-      control: !Platform.isMacOS,
-      meta: Platform.isMacOS,
-      shift: shift,
-    );
-
-/// Whether that key is down now (for the wheel).
-bool get commandPressed => Platform.isMacOS
+/// Whether the command key is down now (for the wheel): Control, or Command
+/// on a Mac.
+bool get commandPressed => AppKeys.mac
     ? HardwareKeyboard.instance.isMetaPressed
     : HardwareKeyboard.instance.isControlPressed;
-
-/// 'Ctrl S' as this system writes it: '⌘ S' on a Mac.
-String shortcut(String keys) =>
-    Platform.isMacOS ? keys.replaceAll('Ctrl', '⌘') : keys;
 
 /// Where settings are kept when nothing names another file:
 /// `%LOCALAPPDATA%\Palimpsest` on Windows, `~/Library/Application

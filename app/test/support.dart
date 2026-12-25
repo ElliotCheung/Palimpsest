@@ -11,7 +11,6 @@ import 'package:palimpsest/session.dart';
 import 'package:palimpsest/ui/shell.dart';
 import 'package:palimpsest/ui/theme.dart';
 import 'package:palimpsest_core/palimpsest_core.dart';
-import 'package:paper_clay/glass.dart';
 import 'package:path/path.dart' as p;
 
 /// A file of testdata/, at the top of the repository.
@@ -63,16 +62,19 @@ final GlassLook testLook = Platform.environment['PALIMPSEST_TEST_GLASS'] == null
 /// The layout on a Mac, with its three buttons in the head of the window.
 const macLook = GlassLook(GlassMaterial.frosted, bar: 52, lights: 76);
 
-Widget host(Widget child, {bool dark = false, GlassLook? look}) => GlassScope(
-  look: look ?? testLook,
-  child: FluentApp(
-    theme: buildTheme(dark ? Brightness.dark : Brightness.light),
+Widget host(Widget child, {bool dark = false, GlassLook? look}) {
+  // A test is set to another platform than the computer it runs on.
+  AppKeys.mac = Platform.isMacOS;
+  return PaperApp(
+    title: 'Palimpsest',
+    look: look ?? testLook,
+    themeMode: dark ? ThemeMode.dark : ThemeMode.light,
     home: child,
-  ),
-);
+  );
+}
 
 /// The key that goes with a letter for a command on the computer the test runs
-/// on: Control, or a Mac's Command (host.dart).
+/// on: Control, or a Mac's Command.
 LogicalKeyboardKey get commandKey => Platform.isMacOS
     ? LogicalKeyboardKey.metaLeft
     : LogicalKeyboardKey.controlLeft;
@@ -229,8 +231,7 @@ class Desk {
   }
 
   /// Presses [key]. With [command], together with the key that goes with a
-  /// letter on the computer the test runs on, Control or a Mac's Command:
-  /// host.dart asks the computer, not the platform a test is set to.
+  /// letter on the computer the test runs on, Control or a Mac's Command.
   Future<void> press(
     LogicalKeyboardKey key, {
     bool control = false,

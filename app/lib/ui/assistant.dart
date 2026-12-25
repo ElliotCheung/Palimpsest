@@ -1,10 +1,6 @@
 import 'package:fluent_ui/fluent_ui.dart';
 import 'package:flutter/foundation.dart' show ValueListenable;
-import 'package:paper_clay/agent.dart';
-import 'package:paper_clay/agent_now.dart';
-import 'package:paper_clay/agent_setup.dart';
-import 'package:paper_clay/agent_task.dart';
-import 'package:paper_clay/glass.dart';
+import 'package:paper_clay/assistant.dart';
 
 import '../agent/bridge.dart';
 import '../agent/doing.dart';
@@ -14,8 +10,6 @@ import '../host.dart';
 import '../session.dart';
 import 'findings.dart' show findingFacts;
 import 'theme.dart';
-import 'widgets/common.dart';
-import 'widgets/kit.dart';
 
 /// Shows on a page that the assistant is at it: a light goes over what it
 /// reads, the edge glows of what it looks at.
@@ -119,12 +113,14 @@ class AssistantApproval extends StatelessWidget {
           Button(onPressed: bridge.decline, child: const Text('Decline')),
         ],
       );
-      return Padding(
-        padding: const EdgeInsets.fromLTRB(12, 8, 12, 4),
-        child: context.glass.floats
-            ? GlassPane(radius: 18, weight: GlassWeight.thick, child: ask)
-            : ask,
-      );
+      const around = EdgeInsets.fromLTRB(12, 8, 12, 4);
+      if (context.glass.floats) {
+        return Padding(
+          padding: around,
+          child: GlassPane(radius: 18, weight: GlassWeight.thick, child: ask),
+        );
+      }
+      return Container(color: context.chrome, padding: around, child: ask);
     },
   );
 }

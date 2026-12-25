@@ -6,8 +6,6 @@ import 'dart:ui' show AppExitResponse;
 import 'package:fluent_ui/fluent_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:palimpsest_core/palimpsest_core.dart';
-import 'package:paper_clay/glass.dart';
-import 'package:paper_clay/lists.dart';
 import 'package:path/path.dart' as p;
 
 import '../agent/bridge.dart';
@@ -30,7 +28,6 @@ import 'signature.dart';
 import 'start_page.dart';
 import 'theme.dart';
 import 'widgets/common.dart';
-import 'widgets/kit.dart';
 
 const _mark = AssetImage('images/mark.png');
 
@@ -1039,7 +1036,7 @@ class AppShellState extends State<AppShell> {
         group: 'Actions',
         icon: AppIcons.folder_open,
         label: 'Open a PDF',
-        detail: shortcut('Ctrl O'),
+        detail: AppKeys.name('Ctrl O'),
         onRun: _choose,
       ),
       if (open) ...[
@@ -1047,7 +1044,7 @@ class AppShellState extends State<AppShell> {
           group: 'Actions',
           icon: AppIcons.search,
           label: 'Find words in the file',
-          detail: shortcut('Ctrl F'),
+          detail: AppKeys.name('Ctrl F'),
           onRun: _view.find,
         ),
         PaletteItem(
@@ -1090,7 +1087,7 @@ class AppShellState extends State<AppShell> {
             group: 'Actions',
             icon: AppIcons.highlight,
             label: 'Highlight words',
-            detail: shortcut('Ctrl Shift H'),
+            detail: AppKeys.name('Ctrl Shift H'),
             keywords: 'comment mark annotate marker',
             onRun: () => _markWords('highlight'),
           ),
@@ -1098,7 +1095,7 @@ class AppShellState extends State<AppShell> {
             group: 'Actions',
             icon: AppIcons.underline,
             label: 'Underline words',
-            detail: shortcut('Ctrl Shift U'),
+            detail: AppKeys.name('Ctrl Shift U'),
             keywords: 'comment mark annotate',
             onRun: () => _markWords('underline'),
           ),
@@ -1106,7 +1103,7 @@ class AppShellState extends State<AppShell> {
             group: 'Actions',
             icon: AppIcons.strike,
             label: 'Strike words out',
-            detail: shortcut('Ctrl Shift X'),
+            detail: AppKeys.name('Ctrl Shift X'),
             keywords: 'comment mark annotate cross',
             onRun: () => _markWords('strike'),
           ),
@@ -1114,7 +1111,7 @@ class AppShellState extends State<AppShell> {
             group: 'Actions',
             icon: AppIcons.note,
             label: 'Add a note',
-            detail: shortcut('Ctrl Shift M'),
+            detail: AppKeys.name('Ctrl Shift M'),
             keywords: 'comment sticky annotate remark',
             onRun: _note,
           ),
@@ -1125,7 +1122,7 @@ class AppShellState extends State<AppShell> {
           label: session.pageMark(session.page) == null
               ? 'Bookmark this page'
               : 'Take the bookmark off this page',
-          detail: shortcut('Ctrl D'),
+          detail: AppKeys.name('Ctrl D'),
           keywords: 'favourite favorite remember place',
           onRun: _bookmark,
         ),
@@ -1142,14 +1139,14 @@ class AppShellState extends State<AppShell> {
             group: 'Actions',
             icon: AppIcons.save,
             label: 'Save',
-            detail: shortcut('Ctrl S'),
+            detail: AppKeys.name('Ctrl S'),
             onRun: _save,
           ),
         PaletteItem(
           group: 'Actions',
           icon: AppIcons.save_copy,
           label: 'Save a copy',
-          detail: shortcut('Ctrl Shift S'),
+          detail: AppKeys.name('Ctrl Shift S'),
           onRun: _saveCopy,
         ),
         PaletteItem(
@@ -1164,7 +1161,7 @@ class AppShellState extends State<AppShell> {
             group: 'Actions',
             icon: AppIcons.undo,
             label: 'Undo: ${last.words}',
-            detail: shortcut('Ctrl Z'),
+            detail: AppKeys.name('Ctrl Z'),
             onRun: _undo,
           ),
         if (session.nextStep case final next?)
@@ -1172,7 +1169,7 @@ class AppShellState extends State<AppShell> {
             group: 'Actions',
             icon: AppIcons.redo,
             label: 'Put back: ${next.words}',
-            detail: shortcut('Ctrl Y'),
+            detail: AppKeys.name('Ctrl Y'),
             keywords: 'redo restore',
             onRun: _redo,
           ),
@@ -1205,7 +1202,7 @@ class AppShellState extends State<AppShell> {
           group: 'Actions',
           icon: AppIcons.fit_width,
           label: 'Fit the page to the width of the window',
-          detail: shortcut('Ctrl 0'),
+          detail: AppKeys.name('Ctrl 0'),
           keywords: 'zoom',
           onRun: _view.fit,
         ),
@@ -1216,7 +1213,7 @@ class AppShellState extends State<AppShell> {
             label: widget.settings.darkPages
                 ? 'Show pages in their own colours'
                 : 'Show pages on dark paper',
-            detail: shortcut('Ctrl Shift L'),
+            detail: AppKeys.name('Ctrl Shift L'),
             keywords: 'dark light white night colors theme',
             onRun: _paper,
           ),
@@ -1232,7 +1229,7 @@ class AppShellState extends State<AppShell> {
         group: 'Actions',
         icon: AppIcons.settings,
         label: 'Settings',
-        detail: shortcut('Ctrl ,'),
+        detail: AppKeys.name('Ctrl ,'),
         keywords: 'theme dark light assistants',
         onRun: _settings,
       ),
@@ -1255,7 +1252,7 @@ class AppShellState extends State<AppShell> {
         group: 'Actions',
         icon: AppIcons.list,
         label: _view.sidebarOpen ? 'Hide the sidebar' : 'Show the sidebar',
-        detail: shortcut('Ctrl B'),
+        detail: AppKeys.name('Ctrl B'),
         onRun: () => _view.sidebarOpen = !_view.sidebarOpen,
       ),
     ];
@@ -1362,169 +1359,96 @@ class AppShellState extends State<AppShell> {
             ),
           );
 
-    return ShortcutScope(
-      bindings: {
-        command(LogicalKeyboardKey.keyO): _choose,
-        command(LogicalKeyboardKey.keyK): _search,
-        command(LogicalKeyboardKey.keyB): () =>
-            _view.sidebarOpen = !_view.sidebarOpen,
-        command(LogicalKeyboardKey.comma): _settings,
-        const SingleActivator(LogicalKeyboardKey.f1): _shortcuts,
-        if (open) ...{
-          command(LogicalKeyboardKey.keyF): _view.find,
-          const SingleActivator(LogicalKeyboardKey.f3): session.nextHit,
-          const SingleActivator(LogicalKeyboardKey.f3, shift: true): () =>
-              session.nextHit(-1),
-          command(LogicalKeyboardKey.keyD): _bookmark,
-          command(LogicalKeyboardKey.keyH, shift: true): () =>
-              _markWords('highlight'),
-          command(LogicalKeyboardKey.keyU, shift: true): () =>
-              _markWords('underline'),
-          command(LogicalKeyboardKey.keyX, shift: true): () =>
-              _markWords('strike'),
-          command(LogicalKeyboardKey.keyM, shift: true): _comment,
-          command(LogicalKeyboardKey.keyS): _save,
-          command(LogicalKeyboardKey.keyS, shift: true): _saveCopy,
-          command(LogicalKeyboardKey.keyZ): _undo,
-          command(LogicalKeyboardKey.keyY): _redo,
-          command(LogicalKeyboardKey.keyZ, shift: true): _redo,
-          command(LogicalKeyboardKey.keyC): _copy,
-          command(LogicalKeyboardKey.equal): () =>
-              _view.zoomTo(_view.shownZoom.value * 1.2),
-          command(LogicalKeyboardKey.add): () =>
-              _view.zoomTo(_view.shownZoom.value * 1.2),
-          command(LogicalKeyboardKey.numpadAdd): () =>
-              _view.zoomTo(_view.shownZoom.value * 1.2),
-          command(LogicalKeyboardKey.minus): () =>
-              _view.zoomTo(_view.shownZoom.value / 1.2),
-          command(LogicalKeyboardKey.numpadSubtract): () =>
-              _view.zoomTo(_view.shownZoom.value / 1.2),
-          command(LogicalKeyboardKey.digit0): _view.fit,
-          if (context.dark)
-            command(LogicalKeyboardKey.keyL, shift: true): _paper,
-          // What is typed or picked has the keys before the suggestions do.
-          command(LogicalKeyboardKey.enter): () {
-            if (_view.review == null ||
-                session.picked != null ||
-                session.typing != null) {
-              return;
-            }
-            unawaited(decideReview(context, session, _view, accept: true));
-          },
-          const SingleActivator(LogicalKeyboardKey.arrowDown, alt: true): () =>
-              stepReview(session, _view, 1),
-          const SingleActivator(LogicalKeyboardKey.arrowUp, alt: true): () =>
-              stepReview(session, _view, -1),
-          const SingleActivator(LogicalKeyboardKey.f2): () =>
-              session.tool = session.tool == Tool.read ? Tool.edit : Tool.read,
-          const SingleActivator(LogicalKeyboardKey.escape): () {
-            // A block that is just being sized goes back to what it was.
-            session.shaping == null
-                ? session.pick(null)
-                : unawaited(
-                    session.endShaping(keep: false).catchError((_) => null),
-                  );
-          },
-          const SingleActivator(LogicalKeyboardKey.delete): () {
-            switch (session.picked) {
-              case final PickedDrawing picked:
-                unawaited(_removePicked(picked));
-              case final PickedBlock picked:
-                unawaited(_removePicked(picked));
-              case final PickedSeveral picked:
-                unawaited(_removePicked(picked));
-              case PickedComment(:final comment) when comment.mayChange:
-                unawaited(
-                  attempt(context, () => session.removeComment(comment)),
+    final shortcuts = <ShortcutActivator, VoidCallback>{
+      AppKeys.command(LogicalKeyboardKey.keyO): _choose,
+      const SingleActivator(LogicalKeyboardKey.f1): _shortcuts,
+      if (open) ...{
+        AppKeys.command(LogicalKeyboardKey.keyF): _view.find,
+        const SingleActivator(LogicalKeyboardKey.f3): session.nextHit,
+        const SingleActivator(LogicalKeyboardKey.f3, shift: true): () =>
+            session.nextHit(-1),
+        AppKeys.command(LogicalKeyboardKey.keyD): _bookmark,
+        AppKeys.command(LogicalKeyboardKey.keyH, shift: true): () =>
+            _markWords('highlight'),
+        AppKeys.command(LogicalKeyboardKey.keyU, shift: true): () =>
+            _markWords('underline'),
+        AppKeys.command(LogicalKeyboardKey.keyX, shift: true): () =>
+            _markWords('strike'),
+        AppKeys.command(LogicalKeyboardKey.keyM, shift: true): _comment,
+        AppKeys.command(LogicalKeyboardKey.keyS): _save,
+        AppKeys.command(LogicalKeyboardKey.keyS, shift: true): _saveCopy,
+        AppKeys.command(LogicalKeyboardKey.keyZ): _undo,
+        AppKeys.command(LogicalKeyboardKey.keyY): _redo,
+        AppKeys.command(LogicalKeyboardKey.keyZ, shift: true): _redo,
+        AppKeys.command(LogicalKeyboardKey.keyC): _copy,
+        AppKeys.command(LogicalKeyboardKey.equal): () =>
+            _view.zoomTo(_view.shownZoom.value * 1.2),
+        AppKeys.command(LogicalKeyboardKey.add): () =>
+            _view.zoomTo(_view.shownZoom.value * 1.2),
+        AppKeys.command(LogicalKeyboardKey.numpadAdd): () =>
+            _view.zoomTo(_view.shownZoom.value * 1.2),
+        AppKeys.command(LogicalKeyboardKey.minus): () =>
+            _view.zoomTo(_view.shownZoom.value / 1.2),
+        AppKeys.command(LogicalKeyboardKey.numpadSubtract): () =>
+            _view.zoomTo(_view.shownZoom.value / 1.2),
+        AppKeys.command(LogicalKeyboardKey.digit0): _view.fit,
+        if (context.dark)
+          AppKeys.command(LogicalKeyboardKey.keyL, shift: true): _paper,
+        // What is typed or picked has the keys before the suggestions do.
+        AppKeys.command(LogicalKeyboardKey.enter): () {
+          if (_view.review == null ||
+              session.picked != null ||
+              session.typing != null) {
+            return;
+          }
+          unawaited(decideReview(context, session, _view, accept: true));
+        },
+        const SingleActivator(LogicalKeyboardKey.arrowDown, alt: true): () =>
+            stepReview(session, _view, 1),
+        const SingleActivator(LogicalKeyboardKey.arrowUp, alt: true): () =>
+            stepReview(session, _view, -1),
+        const SingleActivator(LogicalKeyboardKey.f2): () =>
+            session.tool = session.tool == Tool.read ? Tool.edit : Tool.read,
+        const SingleActivator(LogicalKeyboardKey.escape): () {
+          // A block that is just being sized goes back to what it was.
+          session.shaping == null
+              ? session.pick(null)
+              : unawaited(
+                  session.endShaping(keep: false).catchError((_) => null),
                 );
-              default:
-            }
-          },
+        },
+        const SingleActivator(LogicalKeyboardKey.delete): () {
+          switch (session.picked) {
+            case final PickedDrawing picked:
+              unawaited(_removePicked(picked));
+            case final PickedBlock picked:
+              unawaited(_removePicked(picked));
+            case final PickedSeveral picked:
+              unawaited(_removePicked(picked));
+            case PickedComment(:final comment) when comment.mayChange:
+              unawaited(attempt(context, () => session.removeComment(comment)));
+            default:
+          }
         },
       },
-      child: ListenableBuilder(
-        listenable: Listenable.merge([_view, widget.settings, ?session]),
-        builder: (context, _) => ColoredBox(
-          color: context.chrome,
-          child: GlassStage(
-            width: sidebarWidth,
-            sidebar: _view.sidebarOpen ? _sidebar(context, session) : null,
-            child: context.glass.floats
-                ? _floating(page, session)
-                : Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      if (bridge != null) AssistantApproval(bridge: bridge),
-                      Expanded(
-                        child: ColoredBox(
-                          color: context.pageFill,
-                          child: Stack(
-                            children: [
-                              Positioned.fill(child: page),
-                              // The open file keeps this button in its own
-                              // bar.
-                              if (!_view.sidebarOpen && session == null)
-                                Positioned(
-                                  left: 8,
-                                  top: 8,
-                                  child: SidebarToggle(
-                                    onPressed: () => _view.sidebarOpen = true,
-                                  ),
-                                ),
-                            ],
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-          ),
-        ),
+    };
+    return ListenableBuilder(
+      listenable: Listenable.merge([_view, widget.settings, ?session]),
+      builder: (context, _) => PaperWindow(
+        state: _view.sidebar,
+        sidebar: (context, hide) => _sidebar(context, session),
+        // Pages are read beside it however narrow the window is.
+        narrow: 0,
+        // The open file has a frame of its own, with its bar in it.
+        framed: session != null && opening == null,
+        notices: [if (bridge != null) AssistantApproval(bridge: bridge)],
+        onSearch: _search,
+        onSettings: _settings,
+        shortcuts: shortcuts,
+        page: page,
       ),
     );
   }
-
-  /// The page, from edge to edge under what floats over it.
-  Widget _floating(Widget page, DocSession? session) => Builder(
-    builder: (context) => ColoredBox(
-      color: context.pageFill,
-      child: Stack(
-        children: [
-          Positioned.fill(
-            // The open file has a frame of its own, with its bar in it.
-            child: session != null && _opening == null
-                ? page
-                : GlassFrame(
-                    ground: context.pageFill,
-                    bar: _view.sidebarOpen
-                        ? null
-                        : GlassBar(
-                            items: [
-                              BarItem(
-                                Padding(
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 4,
-                                  ),
-                                  child: SidebarToggle(
-                                    onPressed: () => _view.sidebarOpen = true,
-                                  ),
-                                ),
-                              ),
-                            ],
-                          ),
-                    child: SafeArea(child: page),
-                  ),
-          ),
-          if (widget.bridge case final bridge?)
-            Positioned(
-              top: GlassFrame.head,
-              left: MediaQuery.paddingOf(context).left,
-              right: 0,
-              child: AssistantApproval(bridge: bridge),
-            ),
-        ],
-      ),
-    ),
-  );
 
   Widget _sidebar(BuildContext context, DocSession? session) {
     final bridge = widget.bridge;
@@ -1549,14 +1473,14 @@ class AppShellState extends State<AppShell> {
       'Search',
       key: const ValueKey('side-search'),
       icon: AppIcons.search,
-      trailing: Kbd(shortcut('Ctrl K')),
+      trailing: Kbd('Ctrl K'),
       onPressed: _search,
     );
     final openRow = NewRow(
       'Open a PDF',
       key: const ValueKey('side-open'),
       onPressed: _choose,
-      trailing: Kbd(shortcut('Ctrl O')),
+      trailing: Kbd('Ctrl O'),
     );
     if (session == null) {
       final recent = widget.settings.recent;

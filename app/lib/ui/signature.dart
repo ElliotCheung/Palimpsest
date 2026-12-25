@@ -2,12 +2,10 @@ import 'dart:io';
 import 'dart:ui' as ui;
 
 import 'package:fluent_ui/fluent_ui.dart';
-import 'package:paper_clay/tokens.dart';
 import 'package:path/path.dart' as p;
 
 import 'dialogs.dart';
 import 'theme.dart';
-import 'widgets/common.dart';
 
 /// A signature to put on a page: the file it is in, and whether that file
 /// was written only for this (one just drawn).

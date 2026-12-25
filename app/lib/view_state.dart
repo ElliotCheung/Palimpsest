@@ -1,4 +1,5 @@
 import 'package:flutter/foundation.dart';
+import 'package:paper_clay/window.dart' show SidebarState;
 
 /// What the sidebar lists of the open file.
 enum SideView { pages, contents, bookmarks, comments, changes, extracted }
@@ -7,13 +8,13 @@ enum SideView { pages, contents, bookmarks, comments, changes, extracted }
 /// shows and what it lists, how large the pages are drawn, whether the find
 /// bar is open.
 class ViewState extends ChangeNotifier {
-  bool _sidebarOpen = true;
-  bool get sidebarOpen => _sidebarOpen;
-  set sidebarOpen(bool value) {
-    if (value == _sidebarOpen) return;
-    _sidebarOpen = value;
-    notifyListeners();
+  ViewState() {
+    sidebar.addListener(notifyListeners);
   }
+
+  final sidebar = SidebarState();
+  bool get sidebarOpen => sidebar.shown;
+  set sidebarOpen(bool value) => sidebar.shown = value;
 
   SideView _view = SideView.pages;
   SideView get view => _view;
@@ -114,6 +115,7 @@ class ViewState extends ChangeNotifier {
 
   @override
   void dispose() {
+    sidebar.dispose();
     shownZoom.dispose();
     super.dispose();
   }

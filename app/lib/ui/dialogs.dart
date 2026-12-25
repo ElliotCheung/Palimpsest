@@ -1,11 +1,8 @@
 import 'package:fluent_ui/fluent_ui.dart';
 import 'package:palimpsest_core/palimpsest_core.dart';
 
-import '../host.dart';
 import '../session.dart';
 import 'theme.dart';
-import 'widgets/common.dart';
-import 'widgets/kit.dart';
 
 /// A short message at the bottom of the window. A warning or an error says
 /// what happened in plain words and folds the raw text under Details; with
@@ -163,7 +160,7 @@ Future<String?> showTextPrompt(
   bool secret = false,
 }) => paperDialog<String>(
   context,
-  (_) => _TextPrompt(
+  (_) => PaperPrompt(
     title: title,
     label: label,
     initial: initial,
@@ -172,78 +169,6 @@ Future<String?> showTextPrompt(
     secret: secret,
   ),
 );
-
-class _TextPrompt extends StatefulWidget {
-  final String title, label, initial, action;
-  final String? help;
-  final bool secret;
-  const _TextPrompt({
-    required this.title,
-    required this.label,
-    required this.initial,
-    required this.action,
-    required this.help,
-    required this.secret,
-  });
-
-  @override
-  State<_TextPrompt> createState() => _TextPromptState();
-}
-
-class _TextPromptState extends State<_TextPrompt> {
-  late final _controller = TextEditingController(text: widget.initial);
-
-  @override
-  void dispose() {
-    _controller.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) => PaperDialog(
-    constraints: const BoxConstraints(maxWidth: 540),
-    title: Text(widget.title),
-    content: Column(
-      mainAxisSize: MainAxisSize.min,
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        if (widget.help != null) ...[
-          Text(widget.help!),
-          const SizedBox(height: 12),
-        ],
-        InfoLabel(
-          label: widget.label,
-          child: widget.secret
-              ? PasswordBox(
-                  key: const ValueKey('prompt-field'),
-                  controller: _controller,
-                  autofocus: true,
-                  onSubmitted: (value) => Navigator.pop(context, value),
-                )
-              : TextBox(
-                  key: const ValueKey('prompt-field'),
-                  decoration: fieldBox(context),
-                  foregroundDecoration: fieldEdge,
-                  controller: _controller,
-                  autofocus: true,
-                  onSubmitted: (value) => Navigator.pop(context, value),
-                ),
-        ),
-      ],
-    ),
-    actions: [
-      Button(
-        child: const Text('Cancel'),
-        onPressed: () => Navigator.pop(context),
-      ),
-      FilledButton(
-        key: const ValueKey('prompt-ok'),
-        child: Text(widget.action),
-        onPressed: () => Navigator.pop(context, _controller.text),
-      ),
-    ],
-  );
-}
 
 /// What the person wants of a link: that it leads to [aim], that they show the
 /// place in the file ([point]), or that it goes ([remove]).
@@ -677,10 +602,12 @@ class ShortcutsSheet extends StatelessWidget {
                       width: 130,
                       child: Align(
                         alignment: Alignment.centerLeft,
-                        child: Kbd(shortcut(key)),
+                        child: Kbd(key),
                       ),
                     ),
-                    Expanded(child: Text(shortcut(what), style: context.body)),
+                    Expanded(
+                      child: Text(AppKeys.name(what), style: context.body),
+                    ),
                   ],
                 ),
               ),

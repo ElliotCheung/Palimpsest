@@ -1,7 +1,7 @@
 // Names follow the roles the app gives its icons, so a glyph is swapped here.
 // ignore_for_file: constant_identifier_names
 import 'package:flutter/widgets.dart' show IconData;
-import 'package:paper_clay/icon_font.dart';
+import 'theme.dart';
 
 /// Phosphor Icons, regular weight: rounded line glyphs that sit with the warm
 /// paper-and-clay look. The font comes with the paper_clay package

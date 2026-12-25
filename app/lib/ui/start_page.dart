@@ -6,8 +6,6 @@ import 'package:path/path.dart' as p;
 import '../app_settings.dart';
 import 'dialogs.dart';
 import 'theme.dart';
-import 'widgets/common.dart';
-import 'widgets/kit.dart';
 
 /// No file open: one box for the file you bring, and the files you can
 /// pick up again.

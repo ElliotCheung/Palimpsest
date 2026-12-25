@@ -4,9 +4,9 @@ import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart';
 import 'package:palimpsest_core/palimpsest_core.dart' show DarkPaper;
-import 'package:paper_clay/tokens.dart' show nightInk, nightSheet;
 
 import '../session.dart';
+import 'theme.dart';
 
 /// A page as it was last drawn: for which state of the page, and how
 /// finely.

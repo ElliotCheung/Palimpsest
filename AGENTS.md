@@ -93,9 +93,10 @@ What differs between Windows, Linux and macOS is kept in few places:
 - Engine: `agent_pipe.cpp` and `shell_win.cpp` (Windows), `agent_socket.cpp`
   (Linux and macOS), `shell_linux.cpp`, `shell_mac.mm`. The same calls and the
   same JSON on all three.
-- App: `app/lib/host.dart` (command key, settings folder, the program an
+- App: `app/lib/host.dart` (settings folder, the program an
   assistant host starts, opening a link). Ask it; do not test `Platform` in a
-  widget.
+  widget. A key is written `Ctrl S` everywhere; paper_clay's `AppKeys` makes a
+  Mac's of it.
 - The assistant helper is the app itself on Windows (`--mcp`) and
   `app/bin/palimpsest_mcp.dart`, compiled beside the app, elsewhere.
 - On macOS the sidebar, the bar and the panels float over the pages on glass
@@ -109,14 +110,13 @@ What differs between Windows, Linux and macOS is kept in few places:
 
 Palimpsest's look and its way of speaking come from the shared
 [`paper_clay`](https://github.com/ElliotCheung/paper_clay) package, which Imprint, Folio, Platen,
-Ember and Palimpsest all build on. Its README is the reference: what each library holds, which piece to
+Ember and Palimpsest all build on. Its README is the reference: the four ways in and what each holds, which piece to
 use when, and how the apps speak. Build on it before building anything here.
 
 1. **Look there first.** Before writing a widget, a dialog, a colour, a gap, a text style or a
-   message surface, look for it in paper_clay: `theme.dart`, `kit.dart`, `common.dart`,
-   `surfaces.dart` (chips, notices, section titles, meters, choice cards, the paper dialog, the
-   hairline field), `glass.dart` (what floats on a Mac) and `agent.dart` (anything an assistant did,
-   asks or proposes). If it is there, use it as it is.
+   message surface, look for it in paper_clay: `window.dart` holds the look, the pieces and the
+   window (`app/lib/ui/theme.dart` passes it on to every file here), and `assistant.dart` anything an
+   assistant did, asks or proposes. If it is there, use it as it is.
 2. **Do not copy and adjust.** A copy here drifts, and then there are two. If a piece is close but
    not right, change it in paper_clay, with a new optional argument that leaves the other apps as
    they were. Its public API is frozen: nothing there is renamed or removed.
@@ -124,8 +124,8 @@ use when, and how the apps speak. Build on it before building anything here.
    from `context.body`, `context.caption`, `context.serif(…)` and the rest. A hex colour or a bare
    `fontSize` in app code means something is missing in paper_clay.
 4. **New, and only Palimpsest needs it:** build it here from those tokens, and keep it here.
-5. **A second app needs it too:** move it to paper_clay, in a library imported by name, with tests
-   and a changelog line, then delete the copy here.
+5. **A second app needs it too:** move it to paper_clay, with tests and a changelog line, then
+   delete the copy here.
 6. **Words** follow "Voice" in the paper_clay README: plain words, a button says what it does,
    always a way back, ask only before what cannot be undone, no blame, quiet when all is well,
    honest about a guess, the owner decides.

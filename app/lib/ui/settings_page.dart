@@ -4,8 +4,6 @@ import '../agent/bridge.dart';
 import '../app_settings.dart';
 import 'assistant.dart';
 import 'theme.dart';
-import 'widgets/common.dart';
-import 'widgets/kit.dart';
 
 /// Settings, over whatever is open: appearance, assistants, and what Palimpsest
 /// does with your files.

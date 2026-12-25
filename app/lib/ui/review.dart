@@ -2,14 +2,12 @@ import 'dart:async';
 
 import 'package:fluent_ui/fluent_ui.dart';
 import 'package:palimpsest_core/palimpsest_core.dart' show EngineError;
-import 'package:paper_clay/agent_work.dart';
-import 'package:paper_clay/glass.dart';
-import 'package:paper_clay/tokens.dart';
+import 'package:paper_clay/assistant.dart';
 
-import '../host.dart';
 import '../session.dart';
 import '../view_state.dart';
 import 'dialogs.dart';
+import 'theme.dart';
 import 'widgets/changed_words.dart';
 import 'widgets/common.dart';
 
@@ -162,7 +160,7 @@ class ReviewBar extends StatelessWidget {
       if (all.every((s) => view.putOff.contains(s.id))) {
         return const SizedBox.shrink();
       }
-      return GlassFoot(
+      return PaperFoot(
         child: AgentReview(
           key: const ValueKey('review-start'),
           title:
@@ -180,7 +178,7 @@ class ReviewBar extends StatelessWidget {
       );
     }
     final s = all[at];
-    return GlassFoot(
+    return PaperFoot(
       child: AgentReview(
         key: const ValueKey('review'),
         title: s.summary,
@@ -199,7 +197,7 @@ class ReviewBar extends StatelessWidget {
             child: const Text('Dismiss'),
           ),
           Tooltip(
-            message: shortcut('Ctrl Enter'),
+            message: AppKeys.name('Ctrl Enter'),
             child: FilledButton(
               key: const ValueKey('review-accept'),
               onPressed: () =>
