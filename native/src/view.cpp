@@ -228,9 +228,7 @@ std::string base64(const unsigned char* data, size_t n) {
 json exportImage(Doc& doc, const json& request) {
   const int page = pageOf(doc, request);
   auto model = modelOf(doc, page);
-  const int index = request.value("drawing", -1);
-  if (index < 0 || index >= static_cast<int>(model->drawings.size())) throw Error("no-item", "There is no such picture.");
-  const Drawing& drawing = model->drawings[static_cast<size_t>(index)];
+  const Drawing& drawing = model->drawings[static_cast<size_t>(drawingIn(*model, request))];
   if (drawing.kind == 'f')
     throw Error("locked", "This is a drawing made of lines and shapes, not a picture: there is no bitmap to save.");
   const std::string path = request.value("path", "");

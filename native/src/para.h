@@ -45,7 +45,7 @@ struct Piece {
   LineAtom::Kind kind = LineAtom::G;
   int run = -1;         // the run it is written by, or whose font it is in
   int atom = -1;        // that run's atom, when it is still written by it
-  int home = -1;        // the line a piece of the page stands in; -1 when typed
+  int home = -1;        // the line a piece of the page stands in; -1 when typed; for brk: its place in the paragraph
   int nth = -1;         // which of that line's atoms it is
   int overHome = -1, overNth = -1;  // typed over others: the same of the first of those
   bool fresh = false;   // no longer written by its own show operator
@@ -148,6 +148,12 @@ struct Edited {
   std::u32string typed;
 };
 Edited editedOf(const std::u32string& now, const std::u32string& want);
+// The same stretch in the pieces (or atoms) of a line, where `at` says which
+// one a character is of and `count` how many there are: the first, and the one
+// after the last. One that stands for several characters (fi) goes whole, and
+// `typed` takes on those of them that were to stay.
+std::pair<int, int> spanOf(const std::vector<int>& at, int count, const std::u32string& now, size_t from, size_t to,
+                           std::u32string& typed);
 
 bool isRoom(const Piece& piece);  // room between two words, where a line may end
 std::string codeBytes(uint32_t code, int nbytes);
@@ -156,6 +162,13 @@ int units16(const std::u32string& text, size_t upTo);
 size_t placeOf16(const std::u32string& text, size_t units);  // the character that starts there
 float liftOf(const Run& run, const Line& line);  // how far a run's baseline stands above its line's
 float median(std::vector<float> values);
+// The advance of a glyph of a run on the page, from its width in thousandths;
+// `blank`: it is the code that takes word spacing.
+float advanceOf(const Run& run, float thousandths, bool blank);
+// The glyph that a font file has for a character, and its advance in ems.
+std::pair<int, float> glyphIn(fz_font* font, char32_t ch);
+// Adds one more thing to tell the person, if there is any.
+void also(std::string& note, const std::string& more);
 
 // The space a run would write between two words: a glyph where the
 // paragraph's spaces are glyphs, else room alone.
@@ -169,9 +182,12 @@ struct Layout {
   explicit Layout(size_t runs) : newStart(runs, 0), newWidth(runs, 0), hasStart(runs, 0), changed(runs, 0) {}
 };
 // Writes pieces as the operators of a run (its own state in force) would.
-void segmentsOf(const Run& run, const PageModel& m, const std::vector<const Piece*>& mine, std::vector<Segment>& segments);
+// `apart`: each space is a number of its own, so that two of them read back
+// as two.
+void segmentsOf(const Run& run, const PageModel& m, const std::vector<const Piece*>& mine, std::vector<Segment>& segments,
+                bool apart = true);
 // Writes what line `li` now holds into the show operators of its own runs.
-void setLine(const PageModel& m, int li, const std::vector<Piece>& pieces, Layout& layout, Changes& changes);
+void setLine(const PageModel& m, int li, const std::vector<Piece>& pieces, Layout& layout, Changes& changes, bool apart = true);
 // Moves runs to where their line now has them; to be called last.
 void setPens(const PageModel& m, const Layout& layout, Changes& changes);
 

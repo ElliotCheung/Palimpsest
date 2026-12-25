@@ -531,6 +531,10 @@ struct Doc {
 Doc& docOf(const json& request);
 int pageOf(Doc& doc, const json& request);
 void checkRevision(Doc& doc, int page, const json& request);  // refuses (`stale`) what was asked of a page as it no longer is
+// The line, or the picture, that a request names by its number on the page.
+int lineIn(const PageModel& model, const json& request);
+int drawingIn(const PageModel& model, const json& request);
+void requireEditable(const Line& line);
 
 // content.cpp
 std::shared_ptr<PageModel> modelOf(Doc& doc, int page);

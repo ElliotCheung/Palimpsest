@@ -9,6 +9,7 @@
 
 #include <algorithm>
 #include <optional>
+#include <tuple>
 
 namespace palimpsest {
 
@@ -23,14 +24,24 @@ bool samePaint(const std::shared_ptr<const Paint>& a, const std::shared_ptr<cons
   return a == b || (a && b && *a == *b);
 }
 
-// The advance of a glyph of a run on the page, from its width in thousandths.
+}  // namespace
+
 float advanceOf(const Run& run, float thousandths, bool blank) {
   float adv = (thousandths * 0.001f * run.size + run.charSpace) * run.scale;
   if (blank) adv += run.wordSpace * run.scale;
   return adv * run.sx;
 }
 
-}  // namespace
+std::pair<int, float> glyphIn(fz_font* font, char32_t ch) {
+  fz_context* c = ctx();
+  int gid = 0;
+  float advance = 0;
+  guard([&] {
+    gid = fz_encode_character(c, font, static_cast<int>(ch));
+    advance = fz_advance_glyph(c, font, gid, 0);
+  });
+  return {gid, advance};
+}
 
 std::string codeBytes(uint32_t code, int nbytes) {
   std::string out;
@@ -95,6 +106,33 @@ Edited editedOf(const std::u32string& now, const std::u32string& want) {
   return out;
 }
 
+std::pair<int, int> spanOf(const std::vector<int>& at, int count, const std::u32string& now, size_t from, size_t to,
+                           std::u32string& typed) {
+  auto charsBefore = [&](int item) {
+    size_t i = 0;
+    while (i < at.size() && at[i] < item) i++;
+    return i;
+  };
+  if (from < to) {
+    const int first = at[from], last = at[to - 1] + 1;
+    const size_t startsAt = charsBefore(first), endsAt = charsBefore(last);
+    if (startsAt < from) typed = now.substr(startsAt, from - startsAt) + typed;
+    if (endsAt > to) typed += now.substr(to, endsAt - to);
+    return {first, last};
+  }
+  if (from >= now.size()) return {count, count};
+  const int item = at[from];
+  const size_t startsAt = charsBefore(item);
+  if (startsAt >= from) return {item, item};
+  typed = now.substr(startsAt, from - startsAt) + typed + now.substr(from, charsBefore(item + 1) - from);
+  return {item, item + 1};
+}
+
+void also(std::string& note, const std::string& more) {
+  if (!note.empty() && !more.empty()) note += ' ';
+  note += more;
+}
+
 float liftOf(const Run& run, const Line& line) {
   return dot(fz_make_point(run.origin.x - line.origin.x, run.origin.y - line.origin.y), line.up);
 }
@@ -108,17 +146,16 @@ fz_point inPage(const PageModel& m, int sheet, float dx, float dy) {
 }
 
 void segmentsOf(const Run& run, const PageModel& m, const std::vector<const Piece*>& mine,
-                std::vector<Segment>& segments) {
-  // A space is a number of its own, so that two spaces read back as two.
+                std::vector<Segment>& segments, bool apart) {
   bool spaceBefore = false;
   auto kern = [&](Segment& seg, float w, bool space = false) {
     // Page points per em of kern: a kern counts in the size in force.
     const float unit = (seg.size != 0 ? seg.size : run.size) * run.scale * run.sx;
     if (std::fabs(unit) < 1e-6f || std::fabs(w) < 1e-5f) return;
     const float number = -w * 1000.0f / unit;
-    const bool apart = space && spaceBefore;
+    const bool own = apart && space && spaceBefore;
     spaceBefore = space;
-    if (!seg.items.empty() && seg.items.back().kern && !apart)
+    if (!seg.items.empty() && seg.items.back().kern && !own)
       seg.items.back().number += number;
     else {
       Segment::Item item;
@@ -172,7 +209,7 @@ void segmentsOf(const Run& run, const PageModel& m, const std::vector<const Piec
   }
 }
 
-void setLine(const PageModel& m, int li, const std::vector<Piece>& pieces, Layout& L, Changes& changes) {
+void setLine(const PageModel& m, int li, const std::vector<Piece>& pieces, Layout& L, Changes& changes, bool apart) {
   const Line& line = m.lines[li];
   L.lines.insert(li);
   std::map<int, std::vector<const Piece*>> held;
@@ -205,7 +242,7 @@ void setLine(const PageModel& m, int li, const std::vector<Piece>& pieces, Layou
     L.changed[ri] = 1;
     ShowMod& mod = showOf(m, ri, changes);
     mod.replace = true;
-    segmentsOf(run, m, mine, mod.segments);
+    segmentsOf(run, m, mine, mod.segments, apart);
   }
 }
 
@@ -1033,7 +1070,6 @@ Piece spacePiece(Doc& doc, const PageModel& m, int ri, bool glyph, float natural
   return piece;
 }
 
-
 namespace {
 
 // Another font, size or face for a stretch of a paragraph.
@@ -1071,17 +1107,9 @@ namespace {
 
 json setParagraph(Doc& doc, const json& request, const Restyle* restyle) {
   const int page = pageOf(doc, request);
-  if (request.contains("revision") && request["revision"].is_number_integer() &&
-      request["revision"].get<int>() != doc.pageRev(page))
-    throw Error("stale", "The page changed since it was read. Read it again.");
-  const int index = request.value("line", -1);
-  {
-    auto own = modelOf(doc, page);
-    if (index < 0 || index >= static_cast<int>(own->lines.size())) throw Error("no-item", "There is no such line.");
-    if (!own->lines[index].editable)
-      throw Error("locked",
-                  std::string("This text cannot be edited: ") + (own->lines[index].locked ? own->lines[index].locked : ""));
-  }
+  checkRevision(doc, page, request);
+  const int index = lineIn(*modelOf(doc, page), request);
+  requireEditable(modelOf(doc, page)->lines[static_cast<size_t>(index)]);
   if (!restyle && (!request.contains("text") || !request["text"].is_string()))
     throw Error("bad-request", "text is needed.");
   // The model and the paragraph in it stay as they were read while the pages
@@ -1208,40 +1236,19 @@ json setParagraph(Doc& doc, const json& request, const Restyle* restyle) {
   // before it, else the one after it.
   auto ofSpaceBefore = [&](int i) { return pieces[i].stretch && i > 0 && pieces[i - 1].blank; };
   auto ofSpaceAfter = [&](int i) { return pieces[i].stretch && !ofSpaceBefore(i); };
-  auto charsBefore = [&](int piece) {
-    size_t i = 0;
-    while (i < charPiece.size() && charPiece[i] < piece) i++;
-    return i;
-  };
   if (restyle) {
     first = charPiece[a];
     last = charPiece[b - 1] + 1;
-  } else if (a < b) {
-    first = charPiece[a];
-    last = charPiece[b - 1] + 1;
-    const size_t startsAt = charsBefore(first);
-    if (startsAt < a) typed = now.substr(startsAt, a - startsAt) + typed;
-    const size_t endsAt = charsBefore(last);
-    if (endsAt > b) typed += now.substr(b, endsAt - b);
-  } else if (a < now.size()) {
-    const int at = charPiece[a];
-    const size_t startsAt = charsBefore(at);
-    if (startsAt < a) {
-      const size_t endsAt = charsBefore(at + 1);
-      typed = now.substr(startsAt, a - startsAt) + typed + now.substr(a, endsAt - a);
-      first = at;
-      last = at + 1;
-    } else {
-      first = last = at;
-      // Typed where a line ends: before the break and its hyphen, so the
-      // words join the line the caret was on.
-      while (first > 0 && a > 0 && charPiece[a - 1] < first - 1 &&
+  } else {
+    std::tie(first, last) = spanOf(charPiece, count, now, a, b, typed);
+    // Typed where a line ends: before the break and its hyphen, so the
+    // words join the line the caret was on.
+    if (first == last && a > 0 && a < now.size()) {
+      while (first > 0 && charPiece[a - 1] < first - 1 &&
              (pieces[first - 1].brk || pieces[first - 1].soft || pieces[first - 1].kind == LineAtom::K) && !ofSpaceBefore(first - 1))
         first--;
       last = first;
     }
-  } else {
-    first = last = count;
   }
   bool removesGlyph = false;
   for (int i = first; i < last && !restyle; i++) removesGlyph = removesGlyph || (pieces[i].kind == LineAtom::G && !pieces[i].brk);
@@ -1479,15 +1486,10 @@ json setParagraph(Doc& doc, const json& request, const Restyle* restyle) {
           piece.spaceCode = nbytes == 1 && code == 32;
           piece.face = hostRun.fontRes;
         } else {
-          int gid = 0;
-          float adv = 0;
-          guard([&] {
-            gid = fz_encode_character(c, donor->font, static_cast<int>(ch));
-            adv = fz_advance_glyph(c, donor->font, gid, 0);
-          });
+          const auto [gid, advance] = glyphIn(donor->font, ch);
           piece.face = donor->resName;
           piece.bytes = codeBytes(static_cast<uint32_t>(gid), 2);
-          piece.unit = adv;
+          piece.unit = advance;
         }
         piece.w = (piece.unit * hostRun.size + hostRun.charSpace) * hostRun.scale * hostRun.sx;
         seq.push_back(std::move(piece));
@@ -1578,15 +1580,10 @@ json setParagraph(Doc& doc, const json& request, const Restyle* restyle) {
               q.soft = p.soft;
               q.fresh = true;
               q.text = std::u32string(1, ch);
-              int gid = 0;
-              float adv = 0;
-              guard([&] {
-                gid = fz_encode_character(c, donor->font, static_cast<int>(ch));
-                adv = fz_advance_glyph(c, donor->font, gid, 0);
-              });
+              const auto [gid, advance] = glyphIn(donor->font, ch);
               q.face = donor->resName;
               q.bytes = codeBytes(static_cast<uint32_t>(gid), 2);
-              q.unit = adv;
+              q.unit = advance;
               q.em = p.em * ratio;
               q.lift = p.lift * ratio;
               q.w = (q.unit * from.size * ratio + from.charSpace) * from.scale * from.sx;
@@ -2144,9 +2141,9 @@ json setParagraph(Doc& doc, const json& request, const Restyle* restyle) {
     result["para"] = {{"lines", lines}, {"pages", pages}, {"text", utf8(want)}, {"at", at}, {"len", length}, {"wraps", para.wraps}};
   {
     std::string note = strayed ? kStrayed : "";
-    if (vacated) note += (note.empty() ? "" : " ") + std::string(kRoomForAll);
-    if (onLooks >= 0) note += (note.empty() ? "" : " ") + onLooksNote(onLooks);
-    if (!joined.empty()) note += (note.empty() ? "" : " ") + joined;
+    if (vacated) also(note, kRoomForAll);
+    if (onLooks >= 0) also(note, onLooksNote(onLooks));
+    also(note, joined);
     if (!note.empty()) result["note"] = note;
   }
   if (grew > 0) result["grew"] = grew;

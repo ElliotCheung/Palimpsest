@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <cstdio>
+#include <tuple>
 
 namespace palimpsest {
 
@@ -38,8 +39,6 @@ int runAt(const PageModel& model, fz_point origin) {
 
 namespace {
 
-int lineNear(const PageModel& model, fz_point origin) { return lineAt(model, origin); }
-
 json applyLineEdit(Doc& doc, std::shared_ptr<PageModel> model, int lineIndex, const std::u32string& want,
                    const std::string& fit) {
   const PageModel& m = *model;
@@ -48,39 +47,13 @@ json applyLineEdit(Doc& doc, std::shared_ptr<PageModel> model, int lineIndex, co
   const int page = m.page;
 
   const Edited edited = editedOf(now, want);
-  const size_t a = edited.from, b = edited.to;
   std::u32string typed = edited.typed;
 
   // The same span in atoms. A glyph that stands for several characters (fi)
   // is replaced whole.
   const int count = static_cast<int>(line.atoms.size());
   int first, last;  // atoms [first, last) go
-  auto charsBefore = [&](int atom) {
-    size_t i = 0;
-    while (i < line.charAtom.size() && line.charAtom[i] < atom) i++;
-    return i;
-  };
-  if (a < b) {
-    first = line.charAtom[a];
-    last = line.charAtom[b - 1] + 1;
-    const size_t startsAt = charsBefore(first);
-    if (startsAt < a) typed = now.substr(startsAt, a - startsAt) + typed;
-    const size_t endsAt = charsBefore(last);
-    if (endsAt > b) typed += now.substr(b, endsAt - b);
-  } else if (a < now.size()) {
-    const int at = line.charAtom[a];
-    const size_t startsAt = charsBefore(at);
-    if (startsAt < a) {
-      const size_t endsAt = charsBefore(at + 1);
-      typed = now.substr(startsAt, a - startsAt) + typed + now.substr(a, endsAt - a);
-      first = at;
-      last = at + 1;
-    } else {
-      first = last = at;
-    }
-  } else {
-    first = last = count;
-  }
+  std::tie(first, last) = spanOf(line.charAtom, count, now, edited.from, edited.to, typed);
   bool removesGlyph = false;
   for (int i = first; i < last; i++) removesGlyph = removesGlyph || line.atoms[i].kind == LineAtom::G;
   if (removesGlyph) {
@@ -110,19 +83,13 @@ json applyLineEdit(Doc& doc, std::shared_ptr<PageModel> model, int lineIndex, co
   uint32_t spaceCode = 0;
   int spaceBytes = 0;
   const bool hasSpace = font.encode(U' ', &spaceCode, &spaceBytes);
-  auto glyphWidth = [&](float thousandths, bool blank) {
-    float adv = (thousandths * 0.001f * hostRun.size + hostRun.charSpace) * hostRun.scale;
-    if (blank) adv += hostRun.wordSpace * hostRun.scale;
-    return adv * hostRun.sx;
-  };
   float natural = median(gaps);
   if (natural <= 0)
-    natural = hasSpace ? glyphWidth(font.width(spaceCode), spaceBytes == 1 && spaceCode == 32) : 0.28f * hostRun.em;
+    natural = hasSpace ? advanceOf(hostRun, font.width(spaceCode), spaceBytes == 1 && spaceCode == 32) : 0.28f * hostRun.em;
   if (natural <= 0) natural = 0.28f * hostRun.em;
 
   json result = {{"changed", true}};
   Changes changes;
-  Mods& mods = changes[page];
   const fz_point keptOrigin = line.origin;
 
   operation(doc, "Edit text", [&] {
@@ -200,7 +167,7 @@ json applyLineEdit(Doc& doc, std::shared_ptr<PageModel> model, int lineIndex, co
           piece.kind = LineAtom::G;
           piece.blank = true;
           piece.bytes = codeBytes(spaceCode, spaceBytes);
-          piece.w = glyphWidth(font.width(spaceCode), spaceBytes == 1 && spaceCode == 32);
+          piece.w = advanceOf(hostRun, font.width(spaceCode), spaceBytes == 1 && spaceCode == 32);
         } else {
           piece.kind = LineAtom::Gap;
           piece.w = natural;
@@ -214,14 +181,9 @@ json applyLineEdit(Doc& doc, std::shared_ptr<PageModel> model, int lineIndex, co
       if (!allFromDonor && font.encode(ch, &code, &nbytes)) {
         font.claim(doc, code);
         piece.bytes = codeBytes(code, nbytes);
-        piece.w = glyphWidth(font.width(code), false);
+        piece.w = advanceOf(hostRun, font.width(code), false);
       } else {
-        int gid = 0;
-        float advance = 0;
-        guard([&] {
-          gid = fz_encode_character(c, donor->font, static_cast<int>(ch));
-          advance = fz_advance_glyph(c, donor->font, gid, 0);
-        });
+        const auto [gid, advance] = glyphIn(donor->font, ch);
         piece.fontRes = donor->resName;
         piece.bytes = codeBytes(static_cast<uint32_t>(gid), 2);
         piece.w = (advance * hostRun.size + hostRun.charSpace) * hostRun.scale * hostRun.sx;
@@ -281,110 +243,9 @@ json applyLineEdit(Doc& doc, std::shared_ptr<PageModel> model, int lineIndex, co
     result["edge"] = std::fabs(change) <= 0.001f ? "same" : fitted ? "kept" : "moved";
 
     // Where every run now starts, and what each now holds.
-    const size_t runCount = m.runs.size();
-    std::vector<float> newStart(runCount, 0), newWidth(runCount, 0);
-    std::vector<char> hasStart(runCount, 0), changed(runCount, 0);
-    std::vector<std::vector<const Piece*>> held(runCount);
-    float x = 0;
-    for (const Piece& piece : pieces) {
-      if (piece.between) {
-        x += piece.w;
-        continue;
-      }
-      if (!hasStart[piece.run]) {
-        hasStart[piece.run] = 1;
-        newStart[piece.run] = x;
-      }
-      held[piece.run].push_back(&piece);
-      x += piece.w + piece.extra;
-    }
-    for (int ri : line.runs) {
-      const Run& run = m.runs[ri];
-      const std::vector<const Piece*>& mine = held[ri];
-      bool same = mine.size() == run.atoms.size();
-      for (size_t k = 0; same && k < mine.size(); k++) {
-        const Piece& piece = *mine[k];
-        same = !piece.fresh && piece.atom == static_cast<int>(k) && piece.extra == 0 &&
-               std::fabs(piece.w - run.atoms[k].adv * run.sx) < 1e-4f;
-      }
-      float width = 0;
-      for (const Piece* piece : mine) width += piece->w + piece->extra;
-      newWidth[ri] = width;
-      if (same) continue;
-      changed[ri] = 1;
-      ShowMod& mod = mods.shows[run.op];
-      mod.replace = true;
-      const float unit = run.size * run.scale * run.sx;  // page points per em of kern
-      auto kern = [&](Segment& seg, float w) {
-        if (std::fabs(unit) < 1e-6f || std::fabs(w) < 1e-5f) return;
-        const float number = -w * 1000.0f / unit;
-        if (!seg.items.empty() && seg.items.back().kern)
-          seg.items.back().number += number;
-        else {
-          Segment::Item item;
-          item.kern = true;
-          item.number = number;
-          seg.items.push_back(std::move(item));
-        }
-      };
-      auto glyph = [&](Segment& seg, const std::string& bytes) {
-        if (!seg.items.empty() && !seg.items.back().kern)
-          seg.items.back().bytes += bytes;
-        else {
-          Segment::Item item;
-          item.bytes = bytes;
-          seg.items.push_back(std::move(item));
-        }
-      };
-      for (const Piece* p : mine) {
-        const Piece& piece = *p;
-        const std::string res = piece.kind == LineAtom::G
-                                    ? piece.fontRes
-                                    : (mod.segments.empty() ? piece.fontRes : mod.segments.back().fontRes);
-        if (mod.segments.empty() || mod.segments.back().fontRes != res) {
-          mod.segments.emplace_back();
-          mod.segments.back().fontRes = res;
-        }
-        Segment& seg = mod.segments.back();
-        if (piece.kind == LineAtom::G) {
-          if (piece.fresh) {
-            glyph(seg, piece.bytes);
-          } else {
-            const Atom& atom = run.atoms[piece.atom];
-            glyph(seg, codeBytes(atom.code, atom.nbytes));
-          }
-          kern(seg, piece.extra);
-        } else {
-          kern(seg, piece.w);
-        }
-      }
-    }
-
-    // Runs set at a place of their own are moved to where the line now has
-    // them; runs that follow on from the one before move with it.
-    float carried = 0;  // how far the pen is from where it was, after the last run
-    for (size_t j = 0; j < runCount; j++) {
-      const Run& run = m.runs[j];
-      const float base = run.explicitPos ? 0 : carried;
-      const float oldWidth = run.width * run.sx;
-      if (run.line == lineIndex && run.glyphs > 0 && !hasStart[j]) {
-        // Nothing of it is left.
-        ShowMod& mod = mods.shows[run.op];
-        mod.replace = true;
-        mod.segments.clear();
-        carried = base - oldWidth;
-        continue;
-      }
-      float wanted = 0;
-      if (run.line == lineIndex) {
-        const float old = dot(fz_make_point(run.origin.x - line.origin.x, run.origin.y - line.origin.y), line.dir);
-        wanted = newStart[j] - old;
-      }
-      const float correction = wanted - base;
-      if (std::fabs(correction) > 0.004f && run.sx > 0) mods.shows[run.op].before = correction / run.sx;
-      const float width = (run.line == lineIndex && changed[j]) ? newWidth[j] : oldWidth;
-      carried = wanted + (width - oldWidth);
-    }
+    Layout layout(m.runs.size());
+    setLine(m, lineIndex, pieces, layout, changes, false);
+    setPens(m, layout, changes);
     // What is drawn with its words goes with them, and so do its links.
     if (line.para >= 0) {
       const Reading reading{model, line.para};
@@ -404,7 +265,7 @@ json applyLineEdit(Doc& doc, std::shared_ptr<PageModel> model, int lineIndex, co
 
   auto fresh = modelOf(doc, page);
   result["revision"] = fresh->revision;
-  const int at = lineNear(*fresh, keptOrigin);
+  const int at = lineAt(*fresh, keptOrigin);
   if (at >= 0) {
     result["line"] = at;
     result["text"] = utf8(fresh->lines[at].text);
@@ -418,6 +279,22 @@ void checkRevision(Doc& doc, int page, const json& request) {
   if (request.contains("revision") && request["revision"].is_number_integer() &&
       request["revision"].get<int>() != doc.pageRev(page))
     throw Error("stale", "The page changed since it was read. Read it again.");
+}
+
+int lineIn(const PageModel& model, const json& request) {
+  const int index = request.value("line", -1);
+  if (index < 0 || index >= static_cast<int>(model.lines.size())) throw Error("no-item", "There is no such line.");
+  return index;
+}
+
+int drawingIn(const PageModel& model, const json& request) {
+  const int index = request.value("drawing", -1);
+  if (index < 0 || index >= static_cast<int>(model.drawings.size())) throw Error("no-item", "There is no such picture.");
+  return index;
+}
+
+void requireEditable(const Line& line) {
+  if (!line.editable) throw Error("locked", std::string("This text cannot be edited: ") + (line.locked ? line.locked : ""));
 }
 
 namespace {
@@ -464,10 +341,9 @@ json editLine(Doc& doc, const json& request) {
   const int page = pageOf(doc, request);
   checkRevision(doc, page, request);
   auto model = modelOf(doc, page);
-  const int index = request.value("line", -1);
-  if (index < 0 || index >= static_cast<int>(model->lines.size())) throw Error("no-item", "There is no such line.");
+  const int index = lineIn(*model, request);
   const Line& line = model->lines[index];
-  if (!line.editable) throw Error("locked", std::string("This text cannot be edited: ") + (line.locked ? line.locked : ""));
+  requireEditable(line);
   if (!request.contains("text") || !request["text"].is_string()) throw Error("bad-request", "text is needed.");
   const std::u32string want = tidy(request["text"].get<std::string>());
   if (want == line.text) return {{"changed", false}, {"revision", model->revision}, {"line", index}};
@@ -509,7 +385,7 @@ json replaceText(Doc& doc, const json& request) {
   const size_t pick = occurrence > 0 ? static_cast<size_t>(occurrence - 1) : 0;
   if (pick >= hits.size()) throw Error("not-found", "There are only " + std::to_string(hits.size()) + " of that text on the page.");
   const Line& line = model->lines[hits[pick].line];
-  if (!line.editable) throw Error("locked", std::string("This text cannot be edited: ") + (line.locked ? line.locked : ""));
+  requireEditable(line);
   std::u32string want = line.text;
   want.replace(hits[pick].at, find.size(), put);
   if (want == line.text) return {{"changed", false}, {"revision", model->revision}, {"line", hits[pick].line}};
@@ -625,7 +501,6 @@ std::string addPicture(Doc& doc, int page, const std::string& path, int* w, int*
   return name;
 }
 
-
 float number(const json& request, const char* key, float otherwise) {
   return request.contains(key) && request[key].is_number() ? request[key].get<float>() : otherwise;
 }
@@ -636,8 +511,7 @@ json replaceImage(Doc& doc, const json& request) {
   const int page = pageOf(doc, request);
   checkRevision(doc, page, request);
   auto model = modelOf(doc, page);
-  const int index = request.value("drawing", -1);
-  if (index < 0 || index >= static_cast<int>(model->drawings.size())) throw Error("no-item", "There is no such picture.");
+  const int index = drawingIn(*model, request);
   const Drawing& drawing = model->drawings[index];
   if (drawing.kind != 'i') throw Error("locked", "Only a picture can be replaced, not a drawing made of lines.");
   const std::string path = request.value("path", "");
@@ -723,8 +597,7 @@ json placeDrawing(Doc& doc, const json& request) {
   const int page = pageOf(doc, request);
   checkRevision(doc, page, request);
   auto model = modelOf(doc, page);
-  const int index = request.value("drawing", -1);
-  if (index < 0 || index >= static_cast<int>(model->drawings.size())) throw Error("no-item", "There is no such picture.");
+  const int index = drawingIn(*model, request);
   if (!request.contains("box") || !request["box"].is_array() || request["box"].size() != 4)
     throw Error("bad-request", "box is needed: left, top, right, bottom.");
   const float l = request["box"][0].get<float>(), t = request["box"][1].get<float>();

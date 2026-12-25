@@ -38,12 +38,8 @@ int slotOf(const Reading& reading, int page, int line) {
 // The paragraph that a request is about, when it may be set anew as a whole.
 Reading asked(Doc& doc, const json& request, int* page, int* line) {
   *page = pageOf(doc, request);
-  if (request.contains("revision") && request["revision"].is_number_integer() &&
-      request["revision"].get<int>() != doc.pageRev(*page))
-    throw Error("stale", "The page changed since it was read. Read it again.");
-  *line = request.value("line", -1);
-  const auto own = modelOf(doc, *page);
-  if (*line < 0 || *line >= static_cast<int>(own->lines.size())) throw Error("no-item", "There is no such line.");
+  checkRevision(doc, *page, request);
+  *line = lineIn(*modelOf(doc, *page), request);
   return readingOf(doc, *page, *line);
 }
 
@@ -115,7 +111,7 @@ float naturalOf(const PageModel& m, const Para& para, const Pieces& read) {
   uint32_t code = 0;
   int nbytes = 0;
   if (run.font && run.font->encode(U' ', &code, &nbytes)) {
-    const float w = (run.font->width(code) * 0.001f * run.size + run.charSpace) * run.scale * run.sx;
+    const float w = advanceOf(run, run.font->width(code), false);
     if (w > 0) return w;
   }
   return 0.28f * run.em;
@@ -215,6 +211,14 @@ struct Work {
     for (size_t k = 0; k < para.lines.size(); k++) slots[para.lines[k]] = k;
     for (const Para::Part& part : para.parts) widths.push_back(part.right - part.left);
     columns = columnsOf(doc, reading);
+  }
+
+  // The words from line number `slot` of the paragraph on.
+  std::vector<Token> tokensFrom(int slot) const {
+    size_t start = 0;
+    for (size_t i = 0; i < read.all.size(); i++)
+      if (read.all[i].brk && read.all[i].home < slot) start = i + 1;
+    return tokensOf(read.all, static_cast<int>(start), natural);
   }
 
   // The pieces of a row, each written by the run it comes from. `slot`: it
@@ -759,7 +763,6 @@ json shapeParagraph(Doc& doc, const json& request) {
   const float firstY = m.lines[static_cast<size_t>(para.lines[static_cast<size_t>(own.from)])].origin.y;
   const size_t lastOfPart = static_cast<size_t>(own.from) + room[static_cast<size_t>(part)] - 1;
   const float hang = box.y1 - m.lines[static_cast<size_t>(para.lines[lastOfPart])].origin.y;  // the box under the last baseline
-  json notes = json::array();
   bool tight = false;
   // The last of linked blocks is as tall as the text that is left for it.
   const bool asTall = linked && part + 1 == parts && given("bottom") && !given("left") && !given("right");
@@ -868,18 +871,14 @@ json shapeParagraph(Doc& doc, const json& request) {
     result["para"] = described(after);
     if (reaches(doc, after)) result["touches"] = true;
   });
-  if (widest) notes.push_back(beside);
-  if (static_cast<int>(work.rows.size()) > 0 && linked && work.spots.back().on + 1 < parts) notes.push_back(kRoomForAll);
-  if (tight) notes.push_back("The lines are as close together as the letters allow.");
-  if (sticksOut) notes.push_back("A word is wider than the block and reaches out of it.");
-  if (work.strayed) notes.push_back(kStrayed);
-  if (work.onLooks >= 0) notes.push_back(onLooksNote(work.onLooks));
-  if (const std::string joined = joinedNote(tokens, rows); !joined.empty()) notes.push_back(joined);
-  if (!notes.empty()) {
-    std::string note;
-    for (const json& one : notes) note += (note.empty() ? "" : " ") + one.get<std::string>();
-    result["note"] = note;
-  }
+  std::string note = widest ? beside : "";
+  if (static_cast<int>(work.rows.size()) > 0 && linked && work.spots.back().on + 1 < parts) also(note, kRoomForAll);
+  if (tight) also(note, "The lines are as close together as the letters allow.");
+  if (sticksOut) also(note, "A word is wider than the block and reaches out of it.");
+  if (work.strayed) also(note, kStrayed);
+  if (work.onLooks >= 0) also(note, onLooksNote(work.onLooks));
+  also(note, joinedNote(tokens, rows));
+  if (!note.empty()) result["note"] = note;
   result["revision"] = doc.pageRev(page);
   return result;
 }
@@ -1070,10 +1069,7 @@ json joinParagraphs(Doc& doc, const json& request) {
   const int slots = static_cast<int>(para.lines.size());
   // Words come up from the second until a row of it starts where one did.
   const int from = slot - 1;
-  size_t start = 0;
-  for (size_t i = 0; i < work.read.all.size(); i++)
-    if (work.read.all[i].brk && work.read.all[i].home < from) start = i + 1;
-  const std::vector<Token> tokens = tokensOf(work.read.all, static_cast<int>(start), work.natural);
+  const std::vector<Token> tokens = work.tokensFrom(from);
   const float indent = indentOf(m, para);
   const int part = para.partOf(from);
   const Para::Part& own = para.parts[static_cast<size_t>(part)];
@@ -1276,10 +1272,7 @@ json linkToPlace(Doc& doc, const Reading& a, int page, const json& to) {
   para.parts.push_back(part);
   Work work(doc, reading);
   const int from = slots - n;
-  size_t start = 0;
-  for (size_t i = 0; i < work.read.all.size(); i++)
-    if (work.read.all[i].brk && work.read.all[i].home < from) start = i + 1;
-  const std::vector<Token> tokens = tokensOf(work.read.all, static_cast<int>(start), work.natural);
+  const std::vector<Token> tokens = work.tokensFrom(from);
   const auto rows = broken(tokens, 0, [&](size_t) { return width; }, para.justified, work.natural);
   for (size_t r = 0; r < rows.size(); r++) {
     Row row = work.row(tokens, rows[r].first, rows[r].second, width, para.justified && r + 1 < rows.size());
@@ -1304,7 +1297,7 @@ json linkToPlace(Doc& doc, const Reading& a, int page, const json& to) {
     if (reaches(doc, after)) result["touches"] = true;
   });
   std::string note = work.strayed ? kStrayed : "";
-  if (const std::string joined = joinedNote(tokens, rows); !joined.empty()) note += (note.empty() ? "" : " ") + joined;
+  also(note, joinedNote(tokens, rows));
   if (!note.empty()) result["note"] = note;
   result["revision"] = doc.pageRev(page);
   return result;
