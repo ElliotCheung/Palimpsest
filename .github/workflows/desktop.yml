@@ -85,6 +85,7 @@ jobs:
       # Glass is macOS's own: it can be looked at only where it is drawn.
       - name: Take pictures of the Mac app
         if: runner.os == 'macOS'
+        continue-on-error: true
         run: tool/mac_pictures.sh "$RUNNER_TEMP/pictures"
       - uses: actions/upload-artifact@v7
         if: always() && runner.os == 'macOS'
@@ -93,16 +94,6 @@ jobs:
           path: ${{ runner.temp }}/pictures/*.png
           if-no-files-found: warn
           retention-days: 14
-      # For now, while the look is being made: the pictures in the log.
-      - name: Pictures in the log
-        if: always() && runner.os == 'macOS'
-        run: |
-          cat "$RUNNER_TEMP/pictures/app.log" || true
-          cd "$RUNNER_TEMP/pictures"
-          for f in *.png; do
-            sips -s format jpeg -s formatOptions 88 "$f" --out "${f%.png}.jpg" >/dev/null
-            echo "@@BEGIN ${f%.png}.jpg"; base64 -b 4000 -i "${f%.png}.jpg"; echo "@@END"
-          done
       - uses: actions/upload-artifact@v7
         if: always()
         with:
