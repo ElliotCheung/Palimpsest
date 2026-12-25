@@ -625,7 +625,6 @@ json saveDocument(Doc& doc, const json& request) {
   guard([&] { position = pdf_undoredo_state(c, doc.pdf, &steps); });
   if (!asCopy) {
     doc.savedStep = position;
-    doc.savedRevision = doc.revision;
     doc.path = path;
     if (asked != "keep") {
       doc.protectAs = protect;

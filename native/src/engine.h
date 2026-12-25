@@ -363,7 +363,6 @@ struct PageModel {
   std::set<std::u32string> words;  // its words, to tell a word's own hyphen from a line break's
   bool setsIn = false;             // a new paragraph starts further in than its other lines
   mutable std::shared_ptr<const struct Sketch> sketch;  // its running text, when flow.cpp asked (kept there)
-  int pageOfLine(int line) const { return sheets[static_cast<size_t>(lines[static_cast<size_t>(line)].sheet)].page; }
   int pageOfRun(int run) const { return sheets[static_cast<size_t>(runs[static_cast<size_t>(run)].sheet)].page; }
 };
 
@@ -485,7 +484,6 @@ struct Doc {
   // the open document itself is never written, only copies of it.
   std::string protectAs, protectUser, protectOwner;
   int revision = 1;           // grows with every change
-  int savedRevision = 1;
   int savedStep = 0;
   std::map<int, int> pageRevision;  // page -> revision it last changed at
   std::map<int, std::shared_ptr<PageModel>> models;
@@ -520,7 +518,6 @@ struct Doc {
   bool donorNamesRead = false;  // donorSeq starts past the names earlier sessions left in the file
   bool fontsAdded = false;     // a stand-in font was put in the file this session
   bool widthsAdded = false;    // a font's list of widths grew: what MuPDF keeps of it is stale
-  std::vector<std::string> fontFolders;
   std::shared_ptr<struct Leads> leads;  // what leads where, when links.cpp asked (kept there)
   std::map<int, std::shared_ptr<struct Made>> made;  // how pages were laid out before any change (flow.cpp)
 
