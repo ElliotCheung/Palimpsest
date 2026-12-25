@@ -74,6 +74,9 @@ class _DocViewerState extends State<DocViewer> {
   final _horizontal = ScrollController();
   double _zoom = 1;
   double _viewport = 0, _width = 0;
+
+  /// What controls that float over the pages cover of them, on each side.
+  EdgeInsets _covered = EdgeInsets.zero;
   List<double> _tops = const [];
   Caret? _caret;
 
@@ -120,7 +123,7 @@ class _DocViewerState extends State<DocViewer> {
 
   /// Where each page starts, for the zoom in use.
   void _layOut(double zoom) {
-    var y = DocViewer.margin;
+    var y = _covered.top + DocViewer.margin;
     _tops = [
       for (final (_, h) in session.info.sizes)
         (() {
@@ -146,18 +149,20 @@ class _DocViewerState extends State<DocViewer> {
 
   void _scrolled() {
     if (_tops.isEmpty || !_vertical.hasClients) return;
-    session.page = _pageAt(_vertical.offset + _viewport * 0.35);
+    final seen = _viewport - _covered.vertical;
+    session.page = _pageAt(_vertical.offset + _covered.top + seen * 0.35);
     _sayPlace();
   }
 
   /// The place at the head of the window, as a jump to it would put it there.
   void _sayPlace() {
-    final at = _vertical.offset + 60;
+    final head = _vertical.offset + _covered.top;
+    final at = head + 60;
     final page = _pageAt(at);
     session.place.value = (
       page: page,
       y: ((at - _tops[page]) / _zoom).clamp(0.0, session.info.sizes[page].$2),
-      top: _tops[page] >= _vertical.offset,
+      top: _tops[page] >= head,
     );
   }
 
@@ -167,7 +172,10 @@ class _DocViewerState extends State<DocViewer> {
     void go() {
       if (!mounted || !_vertical.hasClients || to.page >= _tops.length) return;
       final target =
-          _tops[to.page] + (to.y ?? 0) * _zoom - (to.y == null ? 8 : 60);
+          _tops[to.page] +
+          (to.y ?? 0) * _zoom -
+          (to.y == null ? 8 : 60) -
+          _covered.top;
       _vertical.jumpTo(target.clamp(0.0, _vertical.position.maxScrollExtent));
     }
 
@@ -182,7 +190,9 @@ class _DocViewerState extends State<DocViewer> {
   Rect _caretBox(Caret caret) {
     final (page, (x0, y0, x1, y1)) = caret;
     final sheet = Offset(
-      (_width - session.info.sizes[page].$1 * _zoom) / 2 -
+      _covered.left +
+          (_width - _covered.horizontal - session.info.sizes[page].$1 * _zoom) /
+              2 -
           (_horizontal.hasClients ? _horizontal.offset : 0),
       _tops[page] - (_vertical.hasClients ? _vertical.offset : 0),
     );
@@ -206,19 +216,35 @@ class _DocViewerState extends State<DocViewer> {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted || _caret != caret || caret.$1 >= _tops.length) return;
       final box = _caretBox(caret);
-      _reveal(_vertical, box.top, box.bottom);
-      _reveal(_horizontal, box.left, box.right);
+      _reveal(
+        _vertical,
+        box.top - _covered.top,
+        box.bottom - _covered.top,
+        _covered.vertical,
+      );
+      _reveal(
+        _horizontal,
+        box.left - _covered.left,
+        box.right - _covered.left,
+        _covered.horizontal,
+      );
     });
   }
 
-  /// Scrolls as little as brings what is from [from] to [to] into view.
-  void _reveal(ScrollController scroll, double from, double to) {
+  /// Scrolls as little as brings what is from [from] to [to] into view, of
+  /// which [covered] is not seen.
+  void _reveal(
+    ScrollController scroll,
+    double from,
+    double to,
+    double covered,
+  ) {
     if (!scroll.hasClients) return;
     const clear = 8.0;
     final view = scroll.position;
     final by = from < clear
         ? from - clear
-        : math.max(0.0, to + clear - view.viewportDimension);
+        : math.max(0.0, to + clear - (view.viewportDimension - covered));
     if (by == 0) return;
     scroll.jumpTo((view.pixels + by).clamp(0.0, view.maxScrollExtent));
   }
@@ -229,13 +255,15 @@ class _DocViewerState extends State<DocViewer> {
   void _keepPlace() {
     final old = _zoom;
     if (!_vertical.hasClients || _tops.isEmpty || _viewport <= 0) return;
-    final middle = _vertical.offset + _viewport / 2;
+    final half = _covered.top + (_viewport - _covered.vertical) / 2;
+    final middle = _vertical.offset + half;
     final page = _pageAt(middle);
     final within = (middle - _tops[page]) / old;
     final across = _across;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted || !_vertical.hasClients || page >= _tops.length) return;
-      final target = _tops[page] + within * _zoom - _viewport / 2;
+      final half = _covered.top + (_viewport - _covered.vertical) / 2;
+      final target = _tops[page] + within * _zoom - half;
       _vertical.jumpTo(target.clamp(0.0, _vertical.position.maxScrollExtent));
       if (_horizontal.hasClients) {
         final view = _horizontal.position;
@@ -274,15 +302,21 @@ class _DocViewerState extends State<DocViewer> {
       builder: (context, constraints) {
         final view = widget.view;
         final widest = _widest;
-        final room = constraints.maxWidth - 2 * DocViewer.margin;
+        final covered = MediaQuery.paddingOf(context);
+        final room =
+            constraints.maxWidth - covered.horizontal - 2 * DocViewer.margin;
         final zoom = view.fitWidth
             ? (room / widest).clamp(ViewState.minZoom, ViewState.fitMost)
             : view.zoom;
-        if (zoom != _zoom || _tops.length != session.pageCount) {
+        if (zoom != _zoom ||
+            covered.top != _covered.top ||
+            _tops.length != session.pageCount) {
           if (_tops.length == session.pageCount) _keepPlace();
           _zoom = zoom;
+          _covered = covered;
           _layOut(zoom);
         }
+        _covered = covered;
         _viewport = constraints.maxHeight;
         if (view.shownZoom.value != zoom) {
           WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -291,7 +325,7 @@ class _DocViewerState extends State<DocViewer> {
         }
         final width = math.max(
           constraints.maxWidth,
-          widest * zoom + 2 * DocViewer.margin,
+          widest * zoom + 2 * DocViewer.margin + covered.horizontal,
         );
         _width = width;
         final sizes = session.info.sizes;
@@ -300,10 +334,12 @@ class _DocViewerState extends State<DocViewer> {
           child: ListView.builder(
             key: const ValueKey('pages'),
             controller: _vertical,
-            padding: const EdgeInsets.only(
-              top: DocViewer.margin,
-              bottom: DocViewer.margin - DocViewer.gap,
-            ),
+            padding:
+                covered +
+                const EdgeInsets.only(
+                  top: DocViewer.margin,
+                  bottom: DocViewer.margin - DocViewer.gap,
+                ),
             itemCount: sizes.length,
             itemExtentBuilder: (index, _) =>
                 sizes[index].$2 * zoom + DocViewer.gap,
@@ -352,7 +388,7 @@ class _DocViewerState extends State<DocViewer> {
                         : pages,
                   ),
                   Positioned(
-                    top: 10,
+                    top: covered.top + 10,
                     right: 16,
                     child: AssistantTag(doing: widget.doing),
                   ),

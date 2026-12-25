@@ -6,6 +6,7 @@ import 'package:fluent_ui/fluent_ui.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
 import 'package:palimpsest_core/palimpsest_core.dart';
+import 'package:paper_clay/glass.dart';
 import 'package:paper_clay/tokens.dart';
 
 import '../host.dart';
@@ -1073,15 +1074,13 @@ class _PageSheetState extends State<PageSheet> {
       await _menu.showFlyout<void>(
         position: global,
         placementMode: FlyoutPlacementMode.bottomLeft,
-        builder: (context) => MenuFlyout(
-          items: [
-            if (whole != null) ...[
-              ...runOnItems(this.context, session, whole, pick: true),
-              if (more.isNotEmpty) const MenuFlyoutSeparator(),
-            ],
-            ...more,
+        builder: (context) => paperMenu(context, [
+          if (whole != null) ...[
+            ...runOnItems(this.context, session, whole, pick: true),
+            if (more.isNotEmpty) const MenuFlyoutSeparator(),
           ],
-        ),
+          ...more,
+        ]),
       );
       return;
     }
@@ -1094,53 +1093,51 @@ class _PageSheetState extends State<PageSheet> {
     await _menu.showFlyout<void>(
       position: global,
       placementMode: FlyoutPlacementMode.bottomLeft,
-      builder: (context) => MenuFlyout(
-        items: [
-          if (link != null)
-            MenuFlyoutItem(
-              key: const ValueKey('link-open'),
-              leading: const Icon(AppIcons.link, size: 16),
-              text: Text(
-                link.page == null
-                    ? 'Open the link'
-                    : 'Go to page ${link.page! + 1}',
-              ),
-              onPressed: () => _followLink(link),
+      builder: (context) => paperMenu(context, [
+        if (link != null)
+          MenuFlyoutItem(
+            key: const ValueKey('link-open'),
+            leading: const Icon(AppIcons.link, size: 16),
+            text: Text(
+              link.page == null
+                  ? 'Open the link'
+                  : 'Go to page ${link.page! + 1}',
             ),
-          if (change) ...[
-            MenuFlyoutItem(
-              key: const ValueKey('link-change'),
-              leading: const Icon(AppIcons.edit, size: 16),
-              text: const Text('Change the link…'),
-              onPressed: () => unawaited(
-                Future<void>.delayed(
-                  Duration.zero,
-                  () => widget.onLink?.call(page, link),
-                ),
+            onPressed: () => _followLink(link),
+          ),
+        if (change) ...[
+          MenuFlyoutItem(
+            key: const ValueKey('link-change'),
+            leading: const Icon(AppIcons.edit, size: 16),
+            text: const Text('Change the link…'),
+            onPressed: () => unawaited(
+              Future<void>.delayed(
+                Duration.zero,
+                () => widget.onLink?.call(page, link),
               ),
             ),
-            MenuFlyoutItem(
-              key: const ValueKey('link-remove'),
-              leading: const Icon(AppIcons.delete, size: 16),
-              text: const Text('Remove the link'),
-              onPressed: () => unawaited(
-                attempt(this.context, () => session.removeLink(page, link)),
-              ),
+          ),
+          MenuFlyoutItem(
+            key: const ValueKey('link-remove'),
+            leading: const Icon(AppIcons.delete, size: 16),
+            text: const Text('Remove the link'),
+            onPressed: () => unawaited(
+              attempt(this.context, () => session.removeLink(page, link)),
             ),
-          ],
-          if (link != null && picked != null) const MenuFlyoutSeparator(),
-          if (picked != null)
-            MenuFlyoutItem(
-              key: const ValueKey('picture-save'),
-              leading: const Icon(AppIcons.save_copy, size: 16),
-              text: const Text('Save the picture as…'),
-              onPressed: () => widget.onSavePicture?.call(picked),
-            ),
-          if ((link != null || picked != null) && more.isNotEmpty)
-            const MenuFlyoutSeparator(),
-          ...more,
+          ),
         ],
-      ),
+        if (link != null && picked != null) const MenuFlyoutSeparator(),
+        if (picked != null)
+          MenuFlyoutItem(
+            key: const ValueKey('picture-save'),
+            leading: const Icon(AppIcons.save_copy, size: 16),
+            text: const Text('Save the picture as…'),
+            onPressed: () => widget.onSavePicture?.call(picked),
+          ),
+        if ((link != null || picked != null) && more.isNotEmpty)
+          const MenuFlyoutSeparator(),
+        ...more,
+      ]),
     );
   }
 

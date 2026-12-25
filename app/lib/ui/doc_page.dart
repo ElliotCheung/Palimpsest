@@ -4,6 +4,7 @@ import 'package:fluent_ui/fluent_ui.dart';
 import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/services.dart';
 import 'package:palimpsest_core/palimpsest_core.dart';
+import 'package:paper_clay/glass.dart';
 import 'package:paper_clay/tokens.dart';
 
 import '../agent/doing.dart';
@@ -117,12 +118,26 @@ class DocPage extends StatelessWidget {
   Widget build(BuildContext context) => ListenableBuilder(
     listenable: Listenable.merge([session, view]),
     builder: (context, _) {
+      final bar = _Bar(
+        session: session,
+        view: view,
+        actions: actions,
+        dark: !session.locked && images.dark,
+        onPaper: session.locked ? null : onPaper,
+      );
       if (session.locked) {
+        final locked = _Locked(session: session);
+        if (context.glass.floats) {
+          return GlassFrame(
+            bar: bar,
+            child: SafeArea(child: locked),
+          );
+        }
         return Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            _Bar(session: session, view: view, actions: actions),
-            Expanded(child: _Locked(session: session)),
+            bar,
+            Expanded(child: locked),
           ],
         );
       }
@@ -131,74 +146,80 @@ class DocPage extends StatelessWidget {
           .where((f) => f.id == view.finding)
           .firstOrNull;
       void typed(Typing t, bool kept) => _typed(context, t, kept);
+      final under = [
+        if (view.findOpen) _FindBar(session: session, view: view),
+        if (session.tool != Tool.read && !info.mayChange)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(12, 8, 12, 0),
+            child: Notice(
+              key: const ValueKey('notice-restricted'),
+              tone: ChipTone.warn,
+              icon: AppIcons.lock,
+              title: const Text(
+                'The owner of this file does not allow changes',
+              ),
+              content: const Text(
+                'You can read it and search it. With the owner password, '
+                'changes can be made.',
+              ),
+              action: Button(
+                onPressed: actions.ownerPassword,
+                child: const Text('Enter the owner password'),
+              ),
+            ),
+          ),
+      ];
+      final work = SplitWithPanel(
+        initial: 420,
+        min: 280,
+        panel: finding == null
+            ? null
+            : FindingPanel(
+                key: ValueKey('panel-${finding.id}'),
+                session: session,
+                view: view,
+                finding: finding,
+                actions: actions,
+              ),
+        child: DocViewer(
+          doing: doing,
+          reviewing: view.review,
+          session: session,
+          images: images,
+          view: view,
+          onAddress: actions.openAddress,
+          actions: actions,
+          onSavePicture: actions.savePicture,
+          onLink: (page, link) => unawaited(actions.link(at: (page, link))),
+          onAddLink: () => unawaited(actions.link()),
+          onSuggestion: actions.showSuggestion,
+          onTyped: typed,
+          onUndo: actions.undo,
+          onRedo: actions.redo,
+        ),
+      );
+      final foot = [
+        if (session.picked == null &&
+            session.typing == null &&
+            session.placing == null)
+          ReviewBar(session: session, view: view),
+        _PickedPanel(session: session, actions: actions, onTyped: typed),
+      ];
+      if (context.glass.floats) {
+        return GlassFrame(
+          bar: bar,
+          under: Column(mainAxisSize: MainAxisSize.min, children: under),
+          foot: Column(mainAxisSize: MainAxisSize.min, children: foot),
+          child: work,
+        );
+      }
       return Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          _Bar(
-            session: session,
-            view: view,
-            actions: actions,
-            dark: images.dark,
-            onPaper: onPaper,
-          ),
-          if (view.findOpen) _FindBar(session: session, view: view),
-          if (session.tool != Tool.read && !info.mayChange)
-            Padding(
-              padding: const EdgeInsets.fromLTRB(12, 8, 12, 0),
-              child: Notice(
-                key: const ValueKey('notice-restricted'),
-                tone: ChipTone.warn,
-                icon: AppIcons.lock,
-                title: const Text(
-                  'The owner of this file does not allow changes',
-                ),
-                content: const Text(
-                  'You can read it and search it. With the owner password, '
-                  'changes can be made.',
-                ),
-                action: Button(
-                  onPressed: actions.ownerPassword,
-                  child: const Text('Enter the owner password'),
-                ),
-              ),
-            ),
-          Expanded(
-            child: SplitWithPanel(
-              initial: 420,
-              min: 280,
-              panel: finding == null
-                  ? null
-                  : FindingPanel(
-                      key: ValueKey('panel-${finding.id}'),
-                      session: session,
-                      view: view,
-                      finding: finding,
-                      actions: actions,
-                    ),
-              child: DocViewer(
-                doing: doing,
-                reviewing: view.review,
-                session: session,
-                images: images,
-                view: view,
-                onAddress: actions.openAddress,
-                actions: actions,
-                onSavePicture: actions.savePicture,
-                onLink: (page, link) =>
-                    unawaited(actions.link(at: (page, link))),
-                onAddLink: () => unawaited(actions.link()),
-                onSuggestion: actions.showSuggestion,
-                onTyped: typed,
-                onUndo: actions.undo,
-                onRedo: actions.redo,
-              ),
-            ),
-          ),
-          if (session.picked == null &&
-              session.typing == null &&
-              session.placing == null)
-            ReviewBar(session: session, view: view),
-          _PickedPanel(session: session, actions: actions, onTyped: typed),
+          bar,
+          ...under,
+          Expanded(child: work),
+          ...foot,
         ],
       );
     },
@@ -231,6 +252,11 @@ class _Bar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    if (context.glass.floats) {
+      return LayoutBuilder(
+        builder: (context, room) => _panes(context, room.maxWidth),
+      );
+    }
     return Container(
       padding: const EdgeInsets.fromLTRB(8, 6, 12, 6),
       decoration: BoxDecoration(
@@ -247,7 +273,6 @@ class _Bar extends StatelessWidget {
   /// then the wheel and the keys are left to change the size.
   Widget _row(BuildContext context, double room) {
     final locked = session.locked;
-    final last = session.lastStep, next = session.nextStep;
     final named = room > 900, sizes = room > 720;
     return Row(
       children: [
@@ -255,256 +280,354 @@ class _Bar extends StatelessWidget {
           SidebarToggle(onPressed: () => view.sidebarOpen = true),
           const SizedBox(width: 4),
         ],
-        SizedBox(
-          width: 156,
-          child: Segmented<Tool>(
-            keyPrefix: 'tool',
-            items: const [(Tool.read, 'Read'), (Tool.edit, 'Edit')],
-            selected: session.tool,
-            onChanged: locked ? null : (tool) => session.tool = tool,
-          ),
-        ),
+        _tool(),
         const SizedBox(width: 8),
         if (!locked) ...[
-          DropDownButton(
-            key: const ValueKey('bar-insert'),
-            disabled: !session.info.mayChange,
-            title: named
-                ? iconLabel(AppIcons.add, 'Add')
-                : const Icon(AppIcons.add, size: 16, semanticLabel: 'Add'),
-            items: [
-              MenuFlyoutItem(
-                key: const ValueKey('insert-text'),
-                leading: const Icon(AppIcons.text, size: 16),
-                text: const Text('Text'),
-                onPressed: () => session.placing = const PlacingText(),
-              ),
-              MenuFlyoutItem(
-                key: const ValueKey('insert-picture'),
-                leading: const Icon(AppIcons.image, size: 16),
-                text: const Text('Picture…'),
-                onPressed: () => afterMenu(actions.insertPicture),
-              ),
-              MenuFlyoutItem(
-                key: const ValueKey('insert-signature'),
-                leading: const Icon(AppIcons.signature, size: 16),
-                text: const Text('Signature…'),
-                onPressed: () => afterMenu(actions.insertSignature),
-              ),
-            ],
-          ),
+          _add(named),
           const SizedBox(width: 4),
-          DropDownButton(
-            key: const ValueKey('bar-comment'),
-            disabled: !session.info.mayComment,
-            title: named
-                ? iconLabel(AppIcons.comment, 'Comment')
-                : const Icon(
-                    AppIcons.comment,
-                    size: 16,
-                    semanticLabel: 'Comment',
-                  ),
-            items: [
-              MenuFlyoutItem(
-                key: const ValueKey('comment-highlight'),
-                leading: const Icon(AppIcons.highlight, size: 16),
-                text: const Text('Highlight'),
-                onPressed: () => unawaited(actions.mark('highlight')),
-              ),
-              MenuFlyoutItem(
-                key: const ValueKey('comment-underline'),
-                leading: const Icon(AppIcons.underline, size: 16),
-                text: const Text('Underline'),
-                onPressed: () => unawaited(actions.mark('underline')),
-              ),
-              MenuFlyoutItem(
-                key: const ValueKey('comment-strike'),
-                leading: const Icon(AppIcons.strike, size: 16),
-                text: const Text('Strike out'),
-                onPressed: () => unawaited(actions.mark('strike')),
-              ),
-              const MenuFlyoutSeparator(),
-              MenuFlyoutItem(
-                key: const ValueKey('comment-note'),
-                leading: const Icon(AppIcons.note, size: 16),
-                text: const Text('Note'),
-                onPressed: actions.note,
-              ),
-            ],
-          ),
+          _comment(named),
           const SizedBox(width: 8),
         ],
-        Tooltip(
-          message: last == null
-              ? 'Nothing to undo'
-              : 'Undo: ${last.words} (Ctrl Z)',
-          child: IconButton(
-            key: const ValueKey('bar-undo'),
-            icon: const Icon(AppIcons.undo, size: 16),
-            onPressed: session.canUndo ? actions.undo : null,
-          ),
-        ),
-        Tooltip(
-          message: next == null
-              ? 'Nothing to put back'
-              : 'Put back: ${next.words} (Ctrl Y)',
-          child: IconButton(
-            key: const ValueKey('bar-redo'),
-            icon: const Icon(AppIcons.redo, size: 16),
-            onPressed: session.canRedo ? actions.redo : null,
-          ),
-        ),
+        _undo(),
+        _redo(),
         const SizedBox(width: 8),
         if (!locked) ...[
-          if (sizes)
-            Tooltip(
-              message: 'Smaller (Ctrl −)',
-              child: IconButton(
-                icon: const Icon(AppIcons.zoom_out, size: 16),
-                onPressed: () => view.zoomTo(view.shownZoom.value / 1.2),
-              ),
-            ),
-          if (room > 620)
-            ValueListenableBuilder<double>(
-              valueListenable: view.shownZoom,
-              builder: (context, zoom, _) => Tooltip(
-                message: view.fitWidth
-                    ? 'The page fills the width of the window'
-                    : 'Fit the page to the width of the window (Ctrl 0)',
-                child: HyperlinkButton(
-                  key: const ValueKey('bar-zoom'),
-                  onPressed: view.fit,
-                  child: Text(
-                    '${(zoom * 100).round()}%',
-                    style: context.caption,
-                  ),
-                ),
-              ),
-            ),
-          if (sizes)
-            Tooltip(
-              message: 'Larger (Ctrl +)',
-              child: IconButton(
-                icon: const Icon(AppIcons.zoom_in, size: 16),
-                onPressed: () => view.zoomTo(view.shownZoom.value * 1.2),
-              ),
-            ),
-          if (onPaper != null && sizes)
-            Tooltip(
-              message: dark
-                  ? 'Show the pages in their own colours (Ctrl Shift L)'
-                  : 'Show the pages on dark paper (Ctrl Shift L)',
-              child: IconButton(
-                key: const ValueKey('bar-paper'),
-                icon: Icon(dark ? AppIcons.sun : AppIcons.moon, size: 16),
-                onPressed: onPaper,
-              ),
-            ),
+          if (sizes) _smaller(),
+          if (room > 620) _size(),
+          if (sizes) _larger(),
+          if (onPaper != null && sizes) _paper(),
         ],
         Expanded(
           child: Padding(
             padding: EdgeInsets.symmetric(horizontal: sizes ? 12 : 4),
-            child: Text(
-              locked
-                  ? session.name
-                  : '${session.name}  ·  page ${session.page + 1} of ${session.pageCount}',
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              textAlign: TextAlign.center,
-              style: context.caption,
-            ),
+            child: _name(context),
           ),
         ),
-        ValueListenableBuilder<String?>(
-          valueListenable: session.busy,
-          builder: (context, busy, _) => busy == null
-              ? const SizedBox.shrink()
-              : Padding(
-                  padding: const EdgeInsets.only(right: 12),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      const SizedBox(
-                        width: 14,
-                        height: 14,
-                        child: ProgressRing(strokeWidth: 2),
-                      ),
-                      const SizedBox(width: 8),
-                      Text('$busy…', style: context.caption),
-                    ],
-                  ),
-                ),
-        ),
+        _busy(),
         if (!locked) ...[
-          Tooltip(
-            message: session.pageMark(session.page) == null
-                ? 'Bookmark this page (Ctrl D)'
-                : 'Take the bookmark off this page (Ctrl D)',
-            child: IconButton(
-              key: const ValueKey('bar-bookmark'),
-              icon: Icon(
-                AppIcons.bookmark,
-                size: 16,
-                color: session.pageMark(session.page) == null
-                    ? null
-                    : context.accent,
-              ),
-              onPressed: actions.bookmark,
-            ),
-          ),
-          Tooltip(
-            message: 'Find words in the file (Ctrl F)',
-            child: IconButton(
-              key: const ValueKey('bar-find'),
-              icon: const Icon(AppIcons.search, size: 16),
-              onPressed: view.find,
-            ),
-          ),
+          _bookmark(context),
+          _find(),
           const SizedBox(width: 4),
-          DropDownButton(
-            key: const ValueKey('bar-file'),
-            title: const Text('File'),
-            items: [
-              MenuFlyoutItem(
-                leading: const Icon(AppIcons.save_copy, size: 16),
-                text: const Text('Save a copy…'),
-                onPressed: actions.saveCopy,
-              ),
-              MenuFlyoutItem(
-                leading: const Icon(AppIcons.key, size: 16),
-                text: const Text('Save with other protection…'),
-                onPressed: actions.saveProtected,
-              ),
-              MenuFlyoutItem(
-                leading: const Icon(AppIcons.info, size: 16),
-                text: const Text('File facts'),
-                onPressed: actions.facts,
-              ),
-              const MenuFlyoutSeparator(),
-              MenuFlyoutItem(
-                leading: const Icon(AppIcons.cancel, size: 16),
-                text: const Text('Close this file'),
-                onPressed: actions.close,
-              ),
+          _file(),
+          const SizedBox(width: 8),
+          _save(sizes),
+        ],
+      ],
+    );
+  }
+
+  /// The same controls where they float over the pages: on a pane together
+  /// what is used together, and the name of the file on the desk between
+  /// them.
+  Widget _panes(BuildContext context, double room) {
+    final locked = session.locked;
+    final named = room > 1060, sizes = room > 860;
+    Widget together(List<Widget> controls) => Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 4),
+      child: Row(mainAxisSize: MainAxisSize.min, children: controls),
+    );
+    return GlassBar(
+      items: [
+        if (!view.sidebarOpen)
+          BarItem(
+            together([SidebarToggle(onPressed: () => view.sidebarOpen = true)]),
+          ),
+        BarItem(_tool()),
+        if (!locked) BarItem(together([_add(named), _comment(named)])),
+        BarItem(together([_undo(), _redo()])),
+        BarItem.words(
+          Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Flexible(child: _name(context)),
+              const SizedBox(width: 10),
+              _busy(),
             ],
           ),
-          const SizedBox(width: 8),
-          Tooltip(
-            message: session.changed
-                ? 'Save the changes to ${session.name} (Ctrl S)'
-                : 'Nothing has changed since the file was saved',
-            child: FilledButton(
-              key: const ValueKey('bar-save'),
-              onPressed: session.changed ? actions.save : null,
-              child: sizes
-                  ? iconLabel(AppIcons.save, 'Save')
-                  : const Icon(AppIcons.save, size: 16, semanticLabel: 'Save'),
+        ),
+        if (!locked) ...[
+          if (sizes)
+            BarItem(
+              together([
+                _smaller(),
+                _size(),
+                _larger(),
+                if (onPaper != null) _paper(),
+              ]),
             ),
+          BarItem(together([_bookmark(context), _find()])),
+          BarItem(together([_file()])),
+          BarItem(
+            _saveOnGlass(context, sizes),
+            tint: session.changed ? context.accent : null,
           ),
         ],
       ],
     );
   }
+
+  Widget _tool() => SizedBox(
+    width: 156,
+    child: Segmented<Tool>(
+      keyPrefix: 'tool',
+      items: const [(Tool.read, 'Read'), (Tool.edit, 'Edit')],
+      selected: session.tool,
+      onChanged: session.locked ? null : (tool) => session.tool = tool,
+    ),
+  );
+
+  Widget _add(bool named) => MenuButton(
+    key: const ValueKey('bar-insert'),
+    disabled: !session.info.mayChange,
+    title: named
+        ? iconLabel(AppIcons.add, 'Add')
+        : const Icon(AppIcons.add, size: 16, semanticLabel: 'Add'),
+    items: [
+      MenuFlyoutItem(
+        key: const ValueKey('insert-text'),
+        leading: const Icon(AppIcons.text, size: 16),
+        text: const Text('Text'),
+        onPressed: () => session.placing = const PlacingText(),
+      ),
+      MenuFlyoutItem(
+        key: const ValueKey('insert-picture'),
+        leading: const Icon(AppIcons.image, size: 16),
+        text: const Text('Picture…'),
+        onPressed: () => afterMenu(actions.insertPicture),
+      ),
+      MenuFlyoutItem(
+        key: const ValueKey('insert-signature'),
+        leading: const Icon(AppIcons.signature, size: 16),
+        text: const Text('Signature…'),
+        onPressed: () => afterMenu(actions.insertSignature),
+      ),
+    ],
+  );
+
+  Widget _comment(bool named) => MenuButton(
+    key: const ValueKey('bar-comment'),
+    disabled: !session.info.mayComment,
+    title: named
+        ? iconLabel(AppIcons.comment, 'Comment')
+        : const Icon(AppIcons.comment, size: 16, semanticLabel: 'Comment'),
+    items: [
+      MenuFlyoutItem(
+        key: const ValueKey('comment-highlight'),
+        leading: const Icon(AppIcons.highlight, size: 16),
+        text: const Text('Highlight'),
+        onPressed: () => unawaited(actions.mark('highlight')),
+      ),
+      MenuFlyoutItem(
+        key: const ValueKey('comment-underline'),
+        leading: const Icon(AppIcons.underline, size: 16),
+        text: const Text('Underline'),
+        onPressed: () => unawaited(actions.mark('underline')),
+      ),
+      MenuFlyoutItem(
+        key: const ValueKey('comment-strike'),
+        leading: const Icon(AppIcons.strike, size: 16),
+        text: const Text('Strike out'),
+        onPressed: () => unawaited(actions.mark('strike')),
+      ),
+      const MenuFlyoutSeparator(),
+      MenuFlyoutItem(
+        key: const ValueKey('comment-note'),
+        leading: const Icon(AppIcons.note, size: 16),
+        text: const Text('Note'),
+        onPressed: actions.note,
+      ),
+    ],
+  );
+
+  Widget _undo() {
+    final last = session.lastStep;
+    return Tooltip(
+      message: last == null
+          ? 'Nothing to undo'
+          : 'Undo: ${last.words} (Ctrl Z)',
+      child: IconButton(
+        key: const ValueKey('bar-undo'),
+        icon: const Icon(AppIcons.undo, size: 16),
+        onPressed: session.canUndo ? actions.undo : null,
+      ),
+    );
+  }
+
+  Widget _redo() {
+    final next = session.nextStep;
+    return Tooltip(
+      message: next == null
+          ? 'Nothing to put back'
+          : 'Put back: ${next.words} (Ctrl Y)',
+      child: IconButton(
+        key: const ValueKey('bar-redo'),
+        icon: const Icon(AppIcons.redo, size: 16),
+        onPressed: session.canRedo ? actions.redo : null,
+      ),
+    );
+  }
+
+  Widget _smaller() => Tooltip(
+    message: 'Smaller (Ctrl −)',
+    child: IconButton(
+      icon: const Icon(AppIcons.zoom_out, size: 16),
+      onPressed: () => view.zoomTo(view.shownZoom.value / 1.2),
+    ),
+  );
+
+  Widget _size() => ValueListenableBuilder<double>(
+    valueListenable: view.shownZoom,
+    builder: (context, zoom, _) => Tooltip(
+      message: view.fitWidth
+          ? 'The page fills the width of the window'
+          : 'Fit the page to the width of the window (Ctrl 0)',
+      child: HyperlinkButton(
+        key: const ValueKey('bar-zoom'),
+        onPressed: view.fit,
+        child: Text('${(zoom * 100).round()}%', style: context.caption),
+      ),
+    ),
+  );
+
+  Widget _larger() => Tooltip(
+    message: 'Larger (Ctrl +)',
+    child: IconButton(
+      icon: const Icon(AppIcons.zoom_in, size: 16),
+      onPressed: () => view.zoomTo(view.shownZoom.value * 1.2),
+    ),
+  );
+
+  Widget _paper() => Tooltip(
+    message: dark
+        ? 'Show the pages in their own colours (Ctrl Shift L)'
+        : 'Show the pages on dark paper (Ctrl Shift L)',
+    child: IconButton(
+      key: const ValueKey('bar-paper'),
+      icon: Icon(dark ? AppIcons.sun : AppIcons.moon, size: 16),
+      onPressed: onPaper,
+    ),
+  );
+
+  Widget _name(BuildContext context) {
+    final locked = session.locked;
+    return Text(
+      locked
+          ? session.name
+          : '${session.name}  ·  page ${session.page + 1} of ${session.pageCount}',
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
+      textAlign: TextAlign.center,
+      style: context.caption,
+    );
+  }
+
+  Widget _busy() => ValueListenableBuilder<String?>(
+    valueListenable: session.busy,
+    builder: (context, busy, _) => busy == null
+        ? const SizedBox.shrink()
+        : Padding(
+            padding: const EdgeInsets.only(right: 12),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const SizedBox(
+                  width: 14,
+                  height: 14,
+                  child: ProgressRing(strokeWidth: 2),
+                ),
+                const SizedBox(width: 8),
+                Text('$busy…', style: context.caption),
+              ],
+            ),
+          ),
+  );
+
+  Widget _bookmark(BuildContext context) => Tooltip(
+    message: session.pageMark(session.page) == null
+        ? 'Bookmark this page (Ctrl D)'
+        : 'Take the bookmark off this page (Ctrl D)',
+    child: IconButton(
+      key: const ValueKey('bar-bookmark'),
+      icon: Icon(
+        AppIcons.bookmark,
+        size: 16,
+        color: session.pageMark(session.page) == null ? null : context.accent,
+      ),
+      onPressed: actions.bookmark,
+    ),
+  );
+
+  Widget _find() => Tooltip(
+    message: 'Find words in the file (Ctrl F)',
+    child: IconButton(
+      key: const ValueKey('bar-find'),
+      icon: const Icon(AppIcons.search, size: 16),
+      onPressed: view.find,
+    ),
+  );
+
+  Widget _file() => MenuButton(
+    key: const ValueKey('bar-file'),
+    title: const Text('File'),
+    items: [
+      MenuFlyoutItem(
+        leading: const Icon(AppIcons.save_copy, size: 16),
+        text: const Text('Save a copy…'),
+        onPressed: actions.saveCopy,
+      ),
+      MenuFlyoutItem(
+        leading: const Icon(AppIcons.key, size: 16),
+        text: const Text('Save with other protection…'),
+        onPressed: actions.saveProtected,
+      ),
+      MenuFlyoutItem(
+        leading: const Icon(AppIcons.info, size: 16),
+        text: const Text('File facts'),
+        onPressed: actions.facts,
+      ),
+      const MenuFlyoutSeparator(),
+      MenuFlyoutItem(
+        leading: const Icon(AppIcons.cancel, size: 16),
+        text: const Text('Close this file'),
+        onPressed: actions.close,
+      ),
+    ],
+  );
+
+  Widget _save(bool named) => Tooltip(
+    message: _saveSays,
+    child: FilledButton(
+      key: const ValueKey('bar-save'),
+      onPressed: session.changed ? actions.save : null,
+      child: named
+          ? iconLabel(AppIcons.save, 'Save')
+          : const Icon(AppIcons.save, size: 16, semanticLabel: 'Save'),
+    ),
+  );
+
+  /// The pane is the button's own colour, so the button is only its words.
+  Widget _saveOnGlass(BuildContext context, bool named) => Tooltip(
+    message: _saveSays,
+    child: Button(
+      key: const ValueKey('bar-save'),
+      style: ButtonStyle(
+        foregroundColor: session.changed
+            ? WidgetStatePropertyAll(context.onAccent)
+            : null,
+      ),
+      onPressed: session.changed ? actions.save : null,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 4),
+        child: named
+            ? iconLabel(AppIcons.save, 'Save')
+            : const Icon(AppIcons.save, size: 16, semanticLabel: 'Save'),
+      ),
+    ),
+  );
+
+  String get _saveSays => session.changed
+      ? 'Save the changes to ${session.name} (Ctrl S)'
+      : 'Nothing has changed since the file was saved';
 }
 
 /// Words to find, how many places they were found in, and the way from one
@@ -558,12 +681,17 @@ class _FindBarState extends State<_FindBar> {
       });
     }
     final hits = session.hits.length;
-    return Container(
-      padding: const EdgeInsets.fromLTRB(12, 6, 12, 6),
-      decoration: BoxDecoration(
-        color: context.pageFill,
-        border: Border(bottom: BorderSide(color: context.divider)),
-      ),
+    final floats = context.glass.floats;
+    final Widget bar = Container(
+      padding: floats
+          ? const EdgeInsets.fromLTRB(8, 6, 6, 6)
+          : const EdgeInsets.fromLTRB(12, 6, 12, 6),
+      decoration: floats
+          ? null
+          : BoxDecoration(
+              color: context.pageFill,
+              border: Border(bottom: BorderSide(color: context.divider)),
+            ),
       child: CallbackShortcuts(
         bindings: {const SingleActivator(LogicalKeyboardKey.escape): _close},
         child: Row(
@@ -619,7 +747,7 @@ class _FindBarState extends State<_FindBar> {
                 onPressed: hits == 0 ? null : session.nextHit,
               ),
             ),
-            const Spacer(),
+            if (!floats) const Spacer(),
             Tooltip(
               message: 'Close (Esc)',
               child: IconButton(
@@ -630,6 +758,13 @@ class _FindBarState extends State<_FindBar> {
           ],
         ),
       ),
+    );
+    if (!floats) return bar;
+    // Under the button that opened it.
+    return Align(
+      alignment: Alignment.topRight,
+      heightFactor: 1,
+      child: SizedBox(width: 480, child: GlassPane(radius: 14, child: bar)),
     );
   }
 }
@@ -746,70 +881,81 @@ class _PickedPanel extends StatelessWidget {
     if (picked == null && typing == null && placing == null) {
       return const SizedBox.shrink();
     }
-    return Container(
-      key: const ValueKey('picked-panel'),
-      padding: const EdgeInsets.fromLTRB(16, 12, 16, 14),
-      decoration: BoxDecoration(
-        color: context.card,
-        border: Border(top: BorderSide(color: context.stroke)),
-        boxShadow: const [
-          BoxShadow(color: liftShadow, blurRadius: 4, offset: Offset(0, -1)),
-        ],
+    final floats = context.glass.floats;
+    return GlassFoot(
+      child: Container(
+        key: const ValueKey('picked-panel'),
+        padding: floats
+            ? const EdgeInsets.fromLTRB(18, 12, 12, 12)
+            : const EdgeInsets.fromLTRB(16, 12, 16, 14),
+        decoration: floats
+            ? null
+            : BoxDecoration(
+                color: context.card,
+                border: Border(top: BorderSide(color: context.stroke)),
+                boxShadow: const [
+                  BoxShadow(
+                    color: liftShadow,
+                    blurRadius: 4,
+                    offset: Offset(0, -1),
+                  ),
+                ],
+              ),
+        child: switch (picked) {
+          null when placing != null => _PlacingBar(
+            session: session,
+            placing: placing,
+          ),
+          null => _TypingBar(
+            session: session,
+            typing: typing!,
+            actions: actions,
+            onTyped: onTyped,
+          ),
+          PickedBlock() => _BlockPanel(
+            session: session,
+            picked: picked,
+            actions: actions,
+          ),
+          PickedLine() => _LineEditor(
+            // A line that changed under it is a new line to edit.
+            key: ValueKey(
+              'line-${picked.page}-${picked.line.line}-${picked.line.text}',
+            ),
+            session: session,
+            picked: picked,
+            actions: actions,
+          ),
+          PickedSeveral() => _SeveralPanel(
+            session: session,
+            picked: picked,
+            actions: actions,
+          ),
+          PickedDrawing() => _DrawingPanel(
+            session: session,
+            picked: picked,
+            actions: actions,
+          ),
+          PickedField() => _FieldEditor(
+            key: ValueKey(
+              'field-${picked.page}-${picked.field.widget}-${picked.field.value}',
+            ),
+            session: session,
+            picked: picked,
+          ),
+          PickedComment() => CommentPanel(
+            key: ValueKey('comment-${picked.page}-${picked.comment.comment}'),
+            session: session,
+            picked: picked,
+            onUndo: actions.undo,
+          ),
+          PickedText() => _SelectionBar(
+            session: session,
+            picked: picked,
+            actions: actions,
+          ),
+        },
       ),
-      child: switch (picked) {
-        null when placing != null => _PlacingBar(
-          session: session,
-          placing: placing,
-        ),
-        null => _TypingBar(
-          session: session,
-          typing: typing!,
-          actions: actions,
-          onTyped: onTyped,
-        ),
-        PickedBlock() => _BlockPanel(
-          session: session,
-          picked: picked,
-          actions: actions,
-        ),
-        PickedLine() => _LineEditor(
-          // A line that changed under it is a new line to edit.
-          key: ValueKey(
-            'line-${picked.page}-${picked.line.line}-${picked.line.text}',
-          ),
-          session: session,
-          picked: picked,
-          actions: actions,
-        ),
-        PickedSeveral() => _SeveralPanel(
-          session: session,
-          picked: picked,
-          actions: actions,
-        ),
-        PickedDrawing() => _DrawingPanel(
-          session: session,
-          picked: picked,
-          actions: actions,
-        ),
-        PickedField() => _FieldEditor(
-          key: ValueKey(
-            'field-${picked.page}-${picked.field.widget}-${picked.field.value}',
-          ),
-          session: session,
-          picked: picked,
-        ),
-        PickedComment() => CommentPanel(
-          key: ValueKey('comment-${picked.page}-${picked.comment.comment}'),
-          session: session,
-          picked: picked,
-          onUndo: actions.undo,
-        ),
-        PickedText() => _SelectionBar(
-          session: session,
-          picked: picked,
-          actions: actions,
-        ),
-      },
     );
   }
 }
@@ -1197,7 +1343,7 @@ class _TypingBarState extends State<_TypingBar> {
               message:
                   typing.start.fixed ??
                   'Make two paragraphs of it, or one with the next',
-              child: DropDownButton(
+              child: MenuButton(
                 key: const ValueKey('typing-paragraph'),
                 title: iconLabel(AppIcons.paragraph, 'Paragraph'),
                 placement: FlyoutPlacementMode.topCenter,
@@ -1411,7 +1557,7 @@ class _BlockPanel extends StatelessWidget {
         else
           Tooltip(
             message: para?.fixed ?? 'Make one paragraph of it and the next',
-            child: DropDownButton(
+            child: MenuButton(
               key: const ValueKey('block-join'),
               title: label(AppIcons.join, 'Join'),
               placement: FlyoutPlacementMode.topCenter,
@@ -1438,7 +1584,7 @@ class _BlockPanel extends StatelessWidget {
             message:
                 para?.fixed ??
                 'Let the text run on from this block into another one',
-            child: DropDownButton(
+            child: MenuButton(
               key: const ValueKey('block-run-on'),
               title: label(AppIcons.run_on, linked ? 'Continues' : 'Continue'),
               placement: FlyoutPlacementMode.topCenter,

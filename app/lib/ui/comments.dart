@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:fluent_ui/fluent_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:palimpsest_core/palimpsest_core.dart';
+import 'package:paper_clay/glass.dart';
 import 'package:paper_clay/lists.dart';
 import 'package:paper_clay/tokens.dart';
 
@@ -56,7 +57,7 @@ class _KindIcon extends StatelessWidget {
       height: 22,
       decoration: BoxDecoration(
         color: color == null
-            ? context.sunken
+            ? context.well
             : fileColor(color).withValues(alpha: 0.35),
         borderRadius: BorderRadius.circular(6),
       ),

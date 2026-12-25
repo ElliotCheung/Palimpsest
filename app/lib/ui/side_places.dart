@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:fluent_ui/fluent_ui.dart';
 import 'package:palimpsest_core/palimpsest_core.dart';
+import 'package:paper_clay/glass.dart';
 import 'package:paper_clay/lists.dart';
 import 'package:paper_clay/tokens.dart';
 
@@ -64,7 +65,7 @@ class _PlaceRowState extends State<_PlaceRow> {
       _menu.showFlyout<void>(
         position: at,
         placementMode: FlyoutPlacementMode.bottomRight,
-        builder: (_) => MenuFlyout(items: items),
+        builder: (context) => paperMenu(context, items),
       ),
     );
   }

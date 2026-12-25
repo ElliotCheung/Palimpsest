@@ -6,6 +6,7 @@ import 'dart:ui' show AppExitResponse;
 import 'package:fluent_ui/fluent_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:palimpsest_core/palimpsest_core.dart';
+import 'package:paper_clay/glass.dart';
 import 'package:paper_clay/lists.dart';
 import 'package:path/path.dart' as p;
 
@@ -1445,44 +1446,84 @@ class AppShellState extends State<AppShell> {
         listenable: Listenable.merge([_view, widget.settings, ?session]),
         builder: (context, _) => ColoredBox(
           color: context.chrome,
-          child: Row(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              if (_view.sidebarOpen) _sidebar(context, session),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    if (bridge != null) AssistantApproval(bridge: bridge),
-                    Expanded(
-                      child: ColoredBox(
-                        color: context.pageFill,
-                        child: Stack(
-                          children: [
-                            Positioned.fill(child: page),
-                            // The open file keeps this button in its own
-                            // bar.
-                            if (!_view.sidebarOpen && session == null)
-                              Positioned(
-                                left: 8,
-                                top: 8,
-                                child: SidebarToggle(
-                                  onPressed: () => _view.sidebarOpen = true,
+          child: GlassStage(
+            width: sidebarWidth,
+            sidebar: _view.sidebarOpen ? _sidebar(context, session) : null,
+            child: context.glass.floats
+                ? _floating(page, session)
+                : Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      if (bridge != null) AssistantApproval(bridge: bridge),
+                      Expanded(
+                        child: ColoredBox(
+                          color: context.pageFill,
+                          child: Stack(
+                            children: [
+                              Positioned.fill(child: page),
+                              // The open file keeps this button in its own
+                              // bar.
+                              if (!_view.sidebarOpen && session == null)
+                                Positioned(
+                                  left: 8,
+                                  top: 8,
+                                  child: SidebarToggle(
+                                    onPressed: () => _view.sidebarOpen = true,
+                                  ),
                                 ),
-                              ),
-                          ],
+                            ],
+                          ),
                         ),
                       ),
-                    ),
-                  ],
-                ),
-              ),
-            ],
+                    ],
+                  ),
           ),
         ),
       ),
     );
   }
+
+  /// The page, from edge to edge under what floats over it.
+  Widget _floating(Widget page, DocSession? session) => Builder(
+    builder: (context) => ColoredBox(
+      color: context.pageFill,
+      child: Stack(
+        children: [
+          Positioned.fill(
+            // The open file has a frame of its own, with its bar in it.
+            child: session != null && _opening == null
+                ? page
+                : GlassFrame(
+                    bar: _view.sidebarOpen
+                        ? null
+                        : GlassBar(
+                            items: [
+                              BarItem(
+                                Padding(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 4,
+                                  ),
+                                  child: SidebarToggle(
+                                    onPressed: () => _view.sidebarOpen = true,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                    child: SafeArea(child: page),
+                  ),
+          ),
+          if (widget.bridge case final bridge?)
+            Positioned(
+              top: GlassFrame.head,
+              left: MediaQuery.paddingOf(context).left,
+              right: 0,
+              child: AssistantApproval(bridge: bridge),
+            ),
+        ],
+      ),
+    ),
+  );
 
   Widget _sidebar(BuildContext context, DocSession? session) {
     final bridge = widget.bridge;

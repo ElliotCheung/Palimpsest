@@ -4,6 +4,7 @@ import 'package:paper_clay/agent.dart';
 import 'package:paper_clay/agent_now.dart';
 import 'package:paper_clay/agent_setup.dart';
 import 'package:paper_clay/agent_task.dart';
+import 'package:paper_clay/glass.dart';
 
 import '../agent/bridge.dart';
 import '../agent/doing.dart';
@@ -92,34 +93,37 @@ class AssistantApproval extends StatelessWidget {
     listenable: bridge,
     builder: (context, _) {
       if (bridge.state != AgentState.waiting) return const SizedBox.shrink();
+      final ask = AgentAsk(
+        title: '${bridge.clientName} asks to work on your PDFs',
+        description:
+            'It can read the open file with its comments, see pictures of its pages if '
+            'you share them, take tables and texts out of it for you, and suggest '
+            'changes. Nothing in the file changes without you, and it can only save a '
+            'copy beside the original.',
+        actions: [
+          if (bridge.canRemember)
+            FilledButton(
+              onPressed: () => bridge.allow(remember: true),
+              child: const Text('Always allow'),
+            ),
+          if (bridge.canRemember)
+            Button(
+              onPressed: bridge.allow,
+              child: const Text('Allow this time'),
+            )
+          else
+            FilledButton(
+              onPressed: bridge.allow,
+              child: const Text('Allow this time'),
+            ),
+          Button(onPressed: bridge.decline, child: const Text('Decline')),
+        ],
+      );
       return Padding(
         padding: const EdgeInsets.fromLTRB(12, 8, 12, 4),
-        child: AgentAsk(
-          title: '${bridge.clientName} asks to work on your PDFs',
-          description:
-              'It can read the open file with its comments, see pictures of its pages if '
-              'you share them, take tables and texts out of it for you, and suggest '
-              'changes. Nothing in the file changes without you, and it can only save a '
-              'copy beside the original.',
-          actions: [
-            if (bridge.canRemember)
-              FilledButton(
-                onPressed: () => bridge.allow(remember: true),
-                child: const Text('Always allow'),
-              ),
-            if (bridge.canRemember)
-              Button(
-                onPressed: bridge.allow,
-                child: const Text('Allow this time'),
-              )
-            else
-              FilledButton(
-                onPressed: bridge.allow,
-                child: const Text('Allow this time'),
-              ),
-            Button(onPressed: bridge.decline, child: const Text('Decline')),
-          ],
-        ),
+        child: context.glass.floats
+            ? GlassPane(radius: 18, weight: GlassWeight.thick, child: ask)
+            : ask,
       );
     },
   );

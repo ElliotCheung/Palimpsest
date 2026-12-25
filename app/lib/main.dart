@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:flutter/widgets.dart';
+import 'package:paper_clay/glass.dart';
 
 import 'agent/bridge.dart';
 import 'agent/stdio.dart';
@@ -14,6 +15,7 @@ Future<void> main(List<String> arguments) async {
     exit(await runAgentStdio(arguments));
   }
   WidgetsFlutterBinding.ensureInitialized();
+  await Glass.prepare();
   final settings = AppSettings.load();
   final bridge = AgentBridge(settings)..start();
   runApp(

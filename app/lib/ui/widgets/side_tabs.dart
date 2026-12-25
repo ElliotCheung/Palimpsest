@@ -1,4 +1,5 @@
 import 'package:fluent_ui/fluent_ui.dart';
+import 'package:paper_clay/glass.dart';
 
 import '../theme.dart';
 import 'kit.dart';
@@ -29,7 +30,7 @@ class SideTabs<T> extends StatelessWidget {
   Widget build(BuildContext context) => Container(
     padding: const EdgeInsets.all(2),
     decoration: BoxDecoration(
-      color: context.sunken,
+      color: context.well,
       borderRadius: BorderRadius.circular(8),
     ),
     child: Row(
@@ -61,7 +62,7 @@ class SideTabs<T> extends StatelessWidget {
             padding: EdgeInsets.symmetric(horizontal: items.length > 5 ? 4 : 6),
             decoration: BoxDecoration(
               color: on
-                  ? context.card
+                  ? context.plate
                   : states.isHovered
                   ? context.subtle
                   : null,

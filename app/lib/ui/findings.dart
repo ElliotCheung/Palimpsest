@@ -151,79 +151,82 @@ class FindingPanel extends StatelessWidget {
   Widget build(BuildContext context) {
     final f = finding;
     final caution = _caution(f);
-    return EvidencePanel(
-      title: f.title,
-      subtitle: findingFacts(f),
-      closeTooltip: 'Close',
-      onClose: () => view.finding = null,
-      actions: [
-        if (f.pictures.isEmpty)
-          Tooltip(
-            message: f.isTable ? 'Copy, to paste into a spreadsheet' : 'Copy',
-            child: IconButton(
-              key: const ValueKey('panel-copy'),
-              icon: const Icon(AppIcons.copy, size: 16),
-              onPressed: () => actions.copyFinding(f),
-            ),
-          ),
-        Tooltip(
-          message: f.isTable
-              ? 'Save as a file for a spreadsheet'
-              : f.isText
-              ? 'Save as a text file'
-              : 'Save the pictures',
-          child: IconButton(
-            key: const ValueKey('panel-save'),
-            icon: const Icon(AppIcons.save, size: 16),
-            onPressed: () => actions.saveFinding(f),
-          ),
-        ),
-      ],
-      child: ColoredBox(
-        color: context.card,
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            if (f.note != null || caution != null)
-              Padding(
-                padding: const EdgeInsets.fromLTRB(16, 10, 16, 2),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  spacing: 6,
-                  children: [
-                    if (f.note != null) Text(f.note!, style: context.caption),
-                    if (caution != null)
-                      Hint(
-                        caution,
-                        icon: AppIcons.warning,
-                        tone: ChipTone.warn,
-                      ),
-                  ],
-                ),
+    return SafeArea(
+      left: false,
+      child: EvidencePanel(
+        title: f.title,
+        subtitle: findingFacts(f),
+        closeTooltip: 'Close',
+        onClose: () => view.finding = null,
+        actions: [
+          if (f.pictures.isEmpty)
+            Tooltip(
+              message: f.isTable ? 'Copy, to paste into a spreadsheet' : 'Copy',
+              child: IconButton(
+                key: const ValueKey('panel-copy'),
+                icon: const Icon(AppIcons.copy, size: 16),
+                onPressed: () => actions.copyFinding(f),
               ),
-            Expanded(
-              child: f.isTable
-                  ? Padding(
-                      padding: const EdgeInsets.fromLTRB(8, 6, 8, 8),
-                      child: FindingTable(
-                        columns: f.columns,
-                        rows: f.rows,
-                        sources: [
-                          for (final s in f.sources)
-                            s == null ? null : 'Page ${s.page + 1}',
-                        ],
-                        doubtful: f.doubtful,
-                        onSource: (i) => _show(f.sources[i]!),
-                      ),
-                    )
-                  : f.isText
-                  ? SingleChildScrollView(
-                      padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
-                      child: SelectableText(f.text, style: context.body),
-                    )
-                  : _Pictures(session: session, finding: f, actions: actions),
             ),
-          ],
+          Tooltip(
+            message: f.isTable
+                ? 'Save as a file for a spreadsheet'
+                : f.isText
+                ? 'Save as a text file'
+                : 'Save the pictures',
+            child: IconButton(
+              key: const ValueKey('panel-save'),
+              icon: const Icon(AppIcons.save, size: 16),
+              onPressed: () => actions.saveFinding(f),
+            ),
+          ),
+        ],
+        child: ColoredBox(
+          color: context.card,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              if (f.note != null || caution != null)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 10, 16, 2),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    spacing: 6,
+                    children: [
+                      if (f.note != null) Text(f.note!, style: context.caption),
+                      if (caution != null)
+                        Hint(
+                          caution,
+                          icon: AppIcons.warning,
+                          tone: ChipTone.warn,
+                        ),
+                    ],
+                  ),
+                ),
+              Expanded(
+                child: f.isTable
+                    ? Padding(
+                        padding: const EdgeInsets.fromLTRB(8, 6, 8, 8),
+                        child: FindingTable(
+                          columns: f.columns,
+                          rows: f.rows,
+                          sources: [
+                            for (final s in f.sources)
+                              s == null ? null : 'Page ${s.page + 1}',
+                          ],
+                          doubtful: f.doubtful,
+                          onSource: (i) => _show(f.sources[i]!),
+                        ),
+                      )
+                    : f.isText
+                    ? SingleChildScrollView(
+                        padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
+                        child: SelectableText(f.text, style: context.body),
+                      )
+                    : _Pictures(session: session, finding: f, actions: actions),
+              ),
+            ],
+          ),
         ),
       ),
     );

@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:fluent_ui/fluent_ui.dart';
 import 'package:palimpsest_core/palimpsest_core.dart' show EngineError;
 import 'package:paper_clay/agent_work.dart';
+import 'package:paper_clay/glass.dart';
 import 'package:paper_clay/tokens.dart';
 
 import '../host.dart';
@@ -161,50 +162,54 @@ class ReviewBar extends StatelessWidget {
       if (all.every((s) => view.putOff.contains(s.id))) {
         return const SizedBox.shrink();
       }
-      return AgentReview(
-        key: const ValueKey('review-start'),
-        title:
-            '${all.first.by} suggests ${all.length == 1 ? 'a change' : plural(all.length, 'change')}',
-        reason: 'Nothing in the file changes before you accept it.',
-        actions: [
-          FilledButton(
-            key: const ValueKey('review-go'),
-            onPressed: () => reviewSuggestion(session, view, all.first),
-            child: Text(all.length == 1 ? 'Look at it' : 'Go through them'),
-          ),
-        ],
-        onClose: () => view.putOffReview(all.map((s) => s.id)),
+      return GlassFoot(
+        child: AgentReview(
+          key: const ValueKey('review-start'),
+          title:
+              '${all.first.by} suggests ${all.length == 1 ? 'a change' : plural(all.length, 'change')}',
+          reason: 'Nothing in the file changes before you accept it.',
+          actions: [
+            FilledButton(
+              key: const ValueKey('review-go'),
+              onPressed: () => reviewSuggestion(session, view, all.first),
+              child: Text(all.length == 1 ? 'Look at it' : 'Go through them'),
+            ),
+          ],
+          onClose: () => view.putOffReview(all.map((s) => s.id)),
+        ),
       );
     }
     final s = all[at];
-    return AgentReview(
-      key: const ValueKey('review'),
-      title: s.summary,
-      at: at + 1,
-      of: all.length,
-      where: 'Page ${s.page + 1}',
-      reason: s.reason,
-      onBack: at > 0 ? () => stepReview(session, view, -1) : null,
-      onNext: at + 1 < all.length ? () => stepReview(session, view, 1) : null,
-      onClose: () => view.putOffReview(all.map((s) => s.id)),
-      actions: [
-        Button(
-          key: const ValueKey('review-dismiss'),
-          onPressed: () =>
-              unawaited(decideReview(context, session, view, accept: false)),
-          child: const Text('Dismiss'),
-        ),
-        Tooltip(
-          message: shortcut('Ctrl Enter'),
-          child: FilledButton(
-            key: const ValueKey('review-accept'),
+    return GlassFoot(
+      child: AgentReview(
+        key: const ValueKey('review'),
+        title: s.summary,
+        at: at + 1,
+        of: all.length,
+        where: 'Page ${s.page + 1}',
+        reason: s.reason,
+        onBack: at > 0 ? () => stepReview(session, view, -1) : null,
+        onNext: at + 1 < all.length ? () => stepReview(session, view, 1) : null,
+        onClose: () => view.putOffReview(all.map((s) => s.id)),
+        actions: [
+          Button(
+            key: const ValueKey('review-dismiss'),
             onPressed: () =>
-                unawaited(decideReview(context, session, view, accept: true)),
-            child: const Text('Accept'),
+                unawaited(decideReview(context, session, view, accept: false)),
+            child: const Text('Dismiss'),
           ),
-        ),
-      ],
-      child: suggestionBody(context, s, lines: 3),
+          Tooltip(
+            message: shortcut('Ctrl Enter'),
+            child: FilledButton(
+              key: const ValueKey('review-accept'),
+              onPressed: () =>
+                  unawaited(decideReview(context, session, view, accept: true)),
+              child: const Text('Accept'),
+            ),
+          ),
+        ],
+        child: suggestionBody(context, s, lines: 3),
+      ),
     );
   }
 }

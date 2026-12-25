@@ -1,5 +1,6 @@
 import Cocoa
 import FlutterMacOS
+import paper_clay
 
 class MainFlutterWindow: NSWindow {
   override func awakeFromNib() {
@@ -13,6 +14,8 @@ class MainFlutterWindow: NSWindow {
     self.minSize = NSSize(width: 720, height: 480)
     self.setContentSize(NSSize(width: 1440, height: 900))
     self.center()
+    // The pages run up under the title bar, and the controls float over them.
+    PaperClayWindow.adopt(self)
     // Paper, not black, behind the first frame.
     self.backgroundColor = NSColor(
       srgbRed: 0xF4 / 255.0, green: 0xF2 / 255.0, blue: 0xEC / 255.0, alpha: 1)
