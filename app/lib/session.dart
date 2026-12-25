@@ -11,8 +11,8 @@ import 'engine.dart';
 import 'findings.dart';
 
 /// What a click on the page does: [read] selects text, follows links and
-/// fills in forms; [edit] puts a caret in the text to type there; [move]
-/// picks a paragraph or a picture up, to drag it to another place.
+/// fills in forms; [edit] puts a caret in the text to type there, and picks
+/// up a paragraph or a picture, to drag it to another place.
 enum Tool { read, edit }
 
 /// The author of a change the person made themselves.
@@ -300,7 +300,7 @@ class PickedText extends Picked {
       page == this.page ? quads : after[page] ?? const [];
 }
 
-/// A comment on a page, picked to be read, answered to or changed.
+/// A comment on a page, picked to be read or changed.
 class PickedComment extends Picked {
   @override
   int get page => comment.page;
@@ -1322,9 +1322,7 @@ class DocSession extends ChangeNotifier {
         for (final place in places)
           {
             'page': place.page,
-            'boxes': [
-              for (final b in place.boxes) [b.left, b.top, b.right, b.bottom],
-            ],
+            'boxes': [for (final b in place.boxes) b.toJson()],
             'revision': ?_models[place.page]?.revision,
           },
       ],
@@ -2348,9 +2346,7 @@ class DocSession extends ChangeNotifier {
   List<Json> get _toMark {
     Json boxed(LinkPlace place) => {
       'page': place.page,
-      'boxes': [
-        for (final b in place.boxes) [b.left, b.top, b.right, b.bottom],
-      ],
+      'boxes': [for (final b in place.boxes) b.toJson()],
     };
     if (_typing != null) return [for (final p in typedPlaces) boxed(p)];
     return switch (_picked) {
@@ -2594,19 +2590,15 @@ class DocSession extends ChangeNotifier {
   /// the last one that leads to a place before it, beside that.
   Future<void> addEntry(String title, int page, double y) async {
     _mayArrange();
-    OutlineItem? before;
-    void look(List<OutlineItem> items) {
-      for (final o in items) {
-        if (o.entry > 0 &&
-            o.page >= 0 &&
-            (o.page < page || (o.page == page && o.y <= y + 1))) {
-          before = o;
-        }
-        look(o.children);
-      }
-    }
-
-    look(await outline());
+    final before = (await outline())
+        .expand((o) => o.all)
+        .where(
+          (o) =>
+              o.entry > 0 &&
+              o.page >= 0 &&
+              (o.page < page || (o.page == page && o.y <= y + 1)),
+        )
+        .lastOrNull;
     await _contentsStep('Added to the contents', {
       'add': {
         'title': title,
@@ -2893,45 +2885,33 @@ class DocSession extends ChangeNotifier {
     bool Function(T result)? made,
     Future<Picked?> Function(T result, Picked? had)? repick,
   }) async {
-    final page = note.page;
-    final basis = page == null ? null : _models[page]?.revision;
+    final page = note.page, was = _models[page];
     await _finish();
-    return _stepNow(note, change, made: made, repick: repick, basis: basis);
+    return _serial(() async {
+      _mayChange();
+      final before = _history.position;
+      final T result;
+      _basis = was == null ? null : (page: was.page, revision: was.revision);
+      try {
+        result = await change();
+      } finally {
+        _basis = null;
+        await _renew(also: page);
+        await _refreshHistory();
+      }
+      if (_history.position > before && (made?.call(result) ?? true)) {
+        _noteStep(note);
+      }
+      if (repick != null) {
+        _picked = await repick(result, _picked);
+      } else {
+        _pickAgain();
+      }
+      if (_query.isNotEmpty) unawaited(search(_query, go: false));
+      _changed();
+      return result;
+    });
   }
-
-  Future<T> _stepNow<T>(
-    StepNote note,
-    Future<T> Function() change, {
-    bool Function(T result)? made,
-    Future<Picked?> Function(T result, Picked? had)? repick,
-    int? basis,
-  }) => _serial(() async {
-    _mayChange();
-    final before = _history.position;
-    final T result;
-    final page = note.page;
-    _basis = page == null || basis == null
-        ? null
-        : (page: page, revision: basis);
-    try {
-      result = await change();
-    } finally {
-      _basis = null;
-      await _renew(also: note.page);
-      await _refreshHistory();
-    }
-    if (_history.position > before && (made?.call(result) ?? true)) {
-      _noteStep(note);
-    }
-    if (repick != null) {
-      _picked = await repick(result, _picked);
-    } else {
-      _pickAgain();
-    }
-    if (_query.isNotEmpty) unawaited(search(_query, go: false));
-    _changed();
-    return result;
-  });
 
   /// What was picked may have moved or gone: it is picked again from the
   /// page as it is now.
@@ -2979,7 +2959,9 @@ class DocSession extends ChangeNotifier {
           final lines = [for (final l in picked.lines) ?_again(m, l)];
           final drawings = [
             for (final was in picked.drawings)
-              ?m.drawings.where((d) => _sameShape(d, was)).firstOrNull,
+              ?m.drawings
+                  .where((d) => _sameBox(d.quad.bounds, was.quad.bounds))
+                  .firstOrNull,
           ];
           if (_picked != null ||
               lines.length != picked.lines.length ||
@@ -3028,19 +3010,12 @@ class DocSession extends ChangeNotifier {
     }
   }
 
-  /// Whether [d] is [was], moved by ([dx], [dy]).
-  static bool _sameShape(
-    PageDrawing d,
-    PageDrawing was, {
-    double dx = 0,
-    double dy = 0,
-  }) {
-    final from = was.quad.bounds, to = d.quad.bounds;
-    return (to.left - from.left - dx).abs() < 1 &&
-        (to.top - from.top - dy).abs() < 1 &&
-        (to.right - from.right - dx).abs() < 1 &&
-        (to.bottom - from.bottom - dy).abs() < 1;
-  }
+  /// Whether [to] is [from], moved by ([dx], [dy]).
+  static bool _sameBox(Box to, Box from, {double dx = 0, double dy = 0}) =>
+      (to.left - from.left - dx).abs() < 1 &&
+      (to.top - from.top - dy).abs() < 1 &&
+      (to.right - from.right - dx).abs() < 1 &&
+      (to.bottom - from.bottom - dy).abs() < 1;
 
   /// Line [was] on the page as it is now, where lines may have other
   /// numbers: the nearest one that reads the same, or the one that stands
@@ -3200,7 +3175,9 @@ class DocSession extends ChangeNotifier {
       final drawings = [
         for (final was in had.drawings)
           ?m.drawings
-              .where((d) => _sameShape(d, was, dx: dx, dy: dy))
+              .where(
+                (d) => _sameBox(d.quad.bounds, was.quad.bounds, dx: dx, dy: dy),
+              )
               .firstOrNull,
       ];
       return lines.length != had.lines.length ||
@@ -3495,7 +3472,28 @@ class DocSession extends ChangeNotifier {
     String protect = 'keep',
     String? password,
   }) => _keepingTyping(
-    () => _saveNow(to: to, protect: protect, password: password),
+    () => _serial(() async {
+      _mayChange();
+      busy.value = 'Saving';
+      try {
+        final r = await engine.call('save', {
+          'doc': doc,
+          'path': ?to,
+          'protect': protect,
+          if (protect == 'password') 'userPassword': password ?? '',
+        });
+        final from = _info.path, had = bookmarks;
+        await _refreshHistory();
+        // Saved under another name: that file has them too.
+        if (had.isNotEmpty && !p.equals(from, _info.path)) {
+          _store.keep(_info.path, _info.id, had);
+        }
+        _changed();
+        return r['path'] as String;
+      } finally {
+        busy.value = null;
+      }
+    }),
   );
 
   /// Runs [work] on the file with all that was typed in it. The typing goes
@@ -3527,51 +3525,24 @@ class DocSession extends ChangeNotifier {
     _changed();
   });
 
-  Future<String> _saveNow({
-    String? to,
-    String protect = 'keep',
-    String? password,
-  }) => _serial(() async {
-    _mayChange();
-    busy.value = 'Saving';
-    try {
-      final r = await engine.call('save', {
-        'doc': doc,
-        'path': ?to,
-        'protect': protect,
-        if (protect == 'password') 'userPassword': password ?? '',
-      });
-      final from = _info.path, had = bookmarks;
-      await _refreshHistory();
-      // Saved under another name: that file has them too.
-      if (had.isNotEmpty && !p.equals(from, _info.path)) {
-        _store.keep(_info.path, _info.id, had);
-      }
-      _changed();
-      return r['path'] as String;
-    } finally {
-      busy.value = null;
-    }
-  });
-
   /// Writes a copy to [to] and leaves this window on the file it has, with
   /// whatever is not saved there yet.
-  Future<String> saveCopy(String to) => _keepingTyping(() => _saveCopyNow(to));
-
-  Future<String> _saveCopyNow(String to) => _serial(() async {
-    _mayChange();
-    busy.value = 'Saving a copy';
-    try {
-      final r = await engine.call('save', {
-        'doc': doc,
-        'path': to,
-        'copy': true,
-      });
-      return r['path'] as String;
-    } finally {
-      busy.value = null;
-    }
-  });
+  Future<String> saveCopy(String to) => _keepingTyping(
+    () => _serial(() async {
+      _mayChange();
+      busy.value = 'Saving a copy';
+      try {
+        final r = await engine.call('save', {
+          'doc': doc,
+          'path': to,
+          'copy': true,
+        });
+        return r['path'] as String;
+      } finally {
+        busy.value = null;
+      }
+    }),
+  );
 
   // -------------------------------------------------------------------
   // What assistants suggest.
@@ -3762,8 +3733,8 @@ class DocSession extends ChangeNotifier {
             await move(
               s.page,
               lines: [line.line],
-              dx: (s.change['dx'] as num).toDouble(),
-              dy: (s.change['dy'] as num).toDouble(),
+              dx: number('dx')!,
+              dy: number('dy')!,
               by: s.by,
             );
           }
@@ -3785,8 +3756,8 @@ class DocSession extends ChangeNotifier {
             await move(
               s.page,
               drawings: [drawing.drawing],
-              dx: (s.change['dx'] as num).toDouble(),
-              dy: (s.change['dy'] as num).toDouble(),
+              dx: number('dx')!,
+              dy: number('dy')!,
               by: s.by,
             );
           } else {
@@ -3871,22 +3842,18 @@ class DocSession extends ChangeNotifier {
               by: s.by,
             );
           } else {
-            final entry = s.change['entry'] as int;
-            OutlineItem? found;
-            void look(List<OutlineItem> items) {
-              for (final o in items) {
-                if (o.entry == entry && o.title == s.before) found = o;
-                look(o.children);
-              }
-            }
-
-            look(await outline());
+            final found = (await outline())
+                .expand((o) => o.all)
+                .where(
+                  (o) => o.entry == s.change['entry'] && o.title == s.before,
+                )
+                .firstOrNull;
             if (found == null) {
               return stale('That entry has changed since.');
             }
             s.change['remove'] == true
-                ? await removeEntry(found!, by: s.by)
-                : await renameEntry(found!, s.after!, by: s.by);
+                ? await removeEntry(found, by: s.by)
+                : await renameEntry(found, s.after!, by: s.by);
           }
         case 'block':
           final lines = _paraFor(m, s);
@@ -4012,15 +3979,6 @@ class DocSession extends ChangeNotifier {
   PageDrawing? _drawingFor(PageModel m, Suggestion s) {
     final where = s.where;
     if (where == null) return null;
-    for (final d in m.drawings) {
-      final box = d.quad.bounds;
-      if ((box.left - where.left).abs() < 1 &&
-          (box.top - where.top).abs() < 1 &&
-          (box.right - where.right).abs() < 1 &&
-          (box.bottom - where.bottom).abs() < 1) {
-        return d;
-      }
-    }
-    return null;
+    return m.drawings.where((d) => _sameBox(d.quad.bounds, where)).firstOrNull;
   }
 }
