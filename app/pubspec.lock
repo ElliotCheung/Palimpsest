@@ -195,8 +195,8 @@ packages:
     dependency: "direct main"
     description:
       path: "."
-      ref: "62a6ee73f4ccf01185e770bc6eeed737530ce835"
-      resolved-ref: "62a6ee73f4ccf01185e770bc6eeed737530ce835"
+      ref: "03ca55291e916036e92da4d1ef207bad931c1460"
+      resolved-ref: "03ca55291e916036e92da4d1ef207bad931c1460"
       url: "https://github.com/ElliotCheung/paper_clay.git"
     source: git
     version: "0.9.0"

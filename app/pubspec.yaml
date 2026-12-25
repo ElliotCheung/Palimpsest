@@ -17,7 +17,7 @@ dependencies:
     git:
       url: https://github.com/ElliotCheung/paper_clay.git
       # 0.9.0 before its tag; v0.9.0 once that is set.
-      ref: 62a6ee73f4ccf01185e770bc6eeed737530ce835
+      ref: 03ca55291e916036e92da4d1ef207bad931c1460
 dev_dependencies:
   flutter_test:
     sdk: flutter
