@@ -37,14 +37,8 @@ abstract final class AppIcons {
   /// caret-right
   static const chevron_right = IconData(0xe13a, fontFamily: _font);
 
-  /// caret-up
-  static const chevron_up = IconData(0xe13c, fontFamily: _font);
-
   /// chat-text
   static const comment = IconData(0xe17a, fontFamily: _font);
-
-  /// check-circle
-  static const completed = IconData(0xe184, fontFamily: _font);
 
   /// copy
   static const copy = IconData(0xe1ca, fontFamily: _font);
@@ -60,9 +54,6 @@ abstract final class AppIcons {
 
   /// pencil-simple
   static const edit = IconData(0xe3b4, fontFamily: _font);
-
-  /// warning-circle
-  static const error_badge = IconData(0xe4e2, fontFamily: _font);
 
   /// corners-out
   static const fit_page = IconData(0xe1d0, fontFamily: _font);
@@ -111,9 +102,6 @@ abstract final class AppIcons {
 
   /// lock
   static const lock = IconData(0xe2fa, fontFamily: _font);
-
-  /// lock-open
-  static const lock_open = IconData(0xe306, fontFamily: _font);
 
   /// dots-three
   static const more = IconData(0xe1fe, fontFamily: _font);

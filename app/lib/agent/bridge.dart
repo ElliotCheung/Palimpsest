@@ -527,8 +527,6 @@ class AgentBridge extends ChangeNotifier {
     _event({'kind': 'connection', 'now': 'connected'});
   }
 
-  int? get peerProcess => _pid;
-
   /// Polls the transport and answers requests (also called by tests).
   void pump() {
     final t = _open;

@@ -204,13 +204,7 @@ class AppSettings extends ChangeNotifier {
     return null;
   }
 
-  /// Sets up a host called [name]; returns its pairing key (shown once).
-  String addHost(String name) {
-    final key = newPairingKey();
-    rememberHost(name, key);
-    return key;
-  }
-
+  /// Sets up a host called [name] that comes with [key].
   void rememberHost(String name, String key) {
     final hash = pairingKeyHash(key);
     _hosts = [

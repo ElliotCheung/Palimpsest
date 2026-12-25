@@ -89,32 +89,6 @@ Future<T?> paperDialog<T>(BuildContext context, WidgetBuilder builder) =>
       barrierColor: dialogScrim,
     );
 
-Future<bool> showConfirm(
-  BuildContext context,
-  String title,
-  String message, {
-  String action = 'Continue',
-}) async =>
-    await paperDialog<bool>(
-      context,
-      (context) => PaperDialog(
-        constraints: const BoxConstraints(maxWidth: 520),
-        title: Text(title),
-        content: SingleChildScrollView(child: Text(message)),
-        actions: [
-          Button(
-            child: const Text('Cancel'),
-            onPressed: () => Navigator.pop(context, false),
-          ),
-          FilledButton(
-            child: Text(action),
-            onPressed: () => Navigator.pop(context, true),
-          ),
-        ],
-      ),
-    ) ??
-    false;
-
 /// What to do with changes that are not saved, before the file is left.
 enum Leave { save, discard, stay }
 

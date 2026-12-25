@@ -66,11 +66,6 @@ class AgentLink {
   Timer? _idle;
   int _busy = 0;
 
-  /// The window this helper is attached to, as the assistant sees it.
-  Map<String, dynamic>? get window =>
-      _window == null ? null : _summary(_window!);
-  bool get open => _open;
-
   void close() {
     _idle?.cancel();
     _idle = null;

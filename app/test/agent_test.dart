@@ -8,6 +8,7 @@ import 'package:palimpsest/agent/bridge.dart';
 import 'package:palimpsest/agent/contract.dart';
 import 'package:palimpsest/agent/doing.dart';
 import 'package:palimpsest/agent/mcp.dart';
+import 'package:palimpsest/app_settings.dart';
 import 'package:palimpsest/session.dart';
 import 'package:palimpsest_core/palimpsest_core.dart';
 import 'package:paper_clay/agent_task.dart';
@@ -74,7 +75,8 @@ void main() {
     });
 
     test('a host that was set up attaches at once', () async {
-      final key = r.settings.addHost('Desk assistant');
+      final key = newPairingKey();
+      r.settings.rememberHost('Desk assistant', key);
       final answer = await r.call(
         'palimpsest_connect',
         {'client': 'whatever it calls itself'},

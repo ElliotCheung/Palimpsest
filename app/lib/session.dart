@@ -679,9 +679,6 @@ class DocSession extends ChangeNotifier {
   int get doc => _info.doc;
   String get path => _info.path;
   String get name => p.basename(path);
-
-  /// The document's own title, or its file name.
-  String get title => _info.title.trim().isEmpty ? name : _info.title.trim();
   bool get locked => _info.locked;
   int get pageCount => _info.pages;
 
@@ -2794,13 +2791,6 @@ class DocSession extends ChangeNotifier {
     _changed();
   }
 
-  void showHit(int index) {
-    if (index < 0 || index >= _hits.length) return;
-    _hitAt = index;
-    _showHit();
-    _changed();
-  }
-
   void _showHit() {
     if (_hitAt < 0 || _hitAt >= _hits.length) return;
     final hit = _hits[_hitAt];
@@ -2838,8 +2828,6 @@ class DocSession extends ChangeNotifier {
 
   // -------------------------------------------------------------------
   // Changes. Each is one step that Undo takes back.
-
-  History get history => _history;
 
   /// Whether there are changes that are not saved yet.
   bool get changed =>
