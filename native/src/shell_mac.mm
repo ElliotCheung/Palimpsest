@@ -1,21 +1,14 @@
 // The file dialogs on macOS: the system's open and save panels, let down from
-// the head of the window they are for. The same request and answer as
-// shell_win.cpp:
-//
-//   palimpsest_pick({"kind":"open"|"openMany"|"save"|"folder", "title":"...",
-//                "filters":[["PDF","*.pdf"],...], "folder":"initial folder",
-//                "name":"suggested file name", "extension":"pdf"})
-//     -> {"ok":true,"paths":[...]}   (empty when cancelled)
+// the head of the window they are for. The request and the answer are those of
+// shell_win.cpp.
 //
 // Blocks until the panel closes; call it off the UI thread (it hands the
 // panel to the main thread and waits, so calling it on the main thread
 // itself would never return).
 #import <AppKit/AppKit.h>
-#include <cstdlib>
-#include <cstring>
-#include <stdexcept>
 #include <string>
-#include <nlohmann/json.hpp>
+
+#include "calls.h"
 
 namespace {
 using json = nlohmann::json;
@@ -61,8 +54,7 @@ NSWindow* ownWindow() {
 // Shows the panel, and gives the answer to [done] once it closes. On the main
 // thread.
 void pick(const json& request, void (^done)(json)) {
-  const auto kind = request.value("kind", std::string("open"));
-  const bool save = kind == "save";
+  const bool save = request.value("kind", "") == "save";
   NSSavePanel* panel = save ? [NSSavePanel savePanel] : [NSOpenPanel openPanel];
   if (request.contains("title")) {
     panel.title = text(request.at("title").get<std::string>());
@@ -75,31 +67,18 @@ void pick(const json& request, void (^done)(json)) {
     if (request.contains("name"))
       panel.nameFieldStringValue = text(request.at("name").get<std::string>());
     panel.canCreateDirectories = YES;
-  } else {
-    NSOpenPanel* open = (NSOpenPanel*)panel;
-    open.canChooseDirectories = kind == "folder";
-    open.canChooseFiles = kind != "folder";
-    open.allowsMultipleSelection = kind == "openMany";
   }
-  if (kind != "folder") {
-    NSArray<NSString*>* allowed = extensions(request);
-    if (allowed == nil && save && request.contains("extension"))
-      allowed = @[ text(request.at("extension").get<std::string>()) ];
+  NSArray<NSString*>* allowed = extensions(request);
+  if (allowed == nil && save && request.contains("extension"))
+    allowed = @[ text(request.at("extension").get<std::string>()) ];
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Wdeprecated-declarations"
-    if (allowed != nil) panel.allowedFileTypes = allowed;
+  if (allowed != nil) panel.allowedFileTypes = allowed;
 #pragma clang diagnostic pop
-  }
   void (^closed)(NSModalResponse) = ^(NSModalResponse how) {
     json paths = json::array();
-    if (how == NSModalResponseOK) {
-      if (save) {
-        if (panel.URL.path != nil) paths.push_back(std::string(panel.URL.path.UTF8String));
-      } else {
-        for (NSURL* url in ((NSOpenPanel*)panel).URLs)
-          if (url.path != nil) paths.push_back(std::string(url.path.UTF8String));
-      }
-    }
+    if (how == NSModalResponseOK && panel.URL.path != nil)
+      paths.push_back(std::string(panel.URL.path.UTF8String));
     done({{"ok", true}, {"paths", paths}});
   };
   [NSApp activateIgnoringOtherApps:YES];
@@ -112,7 +91,7 @@ void pick(const json& request, void (^done)(json)) {
 }
 }  // namespace
 
-extern "C" __attribute__((visibility("default"))) char* palimpsest_pick(const char* request) {
+PALIMPSEST_API char* palimpsest_pick(const char* request) {
   const std::string copy(request);
   __block json response;
   const auto closed = dispatch_semaphore_create(0);
@@ -134,8 +113,5 @@ extern "C" __attribute__((visibility("default"))) char* palimpsest_pick(const ch
   });
   dispatch_semaphore_wait(closed, DISPATCH_TIME_FOREVER);
   dispatch_release(closed);
-  const auto dumped = response.dump(-1, ' ', false, json::error_handler_t::replace);
-  auto* result = static_cast<char*>(std::malloc(dumped.size() + 1));
-  std::memcpy(result, dumped.c_str(), dumped.size() + 1);
-  return result;
+  return palimpsest::reply(response);
 }

@@ -1,11 +1,6 @@
 // The file dialogs on Linux: the desktop's own, asked for through zenity
 // (GNOME and most others) or kdialog (KDE), whichever is installed. The
-// same request and answer as shell_win.cpp:
-//
-//   palimpsest_pick({"kind":"open"|"openMany"|"save"|"folder", "title":"...",
-//                "filters":[["PDF","*.pdf"],...], "folder":"initial folder",
-//                "name":"suggested file name", "extension":"pdf"})
-//     -> {"ok":true,"paths":[...]}   (empty when cancelled)
+// request and the answer are those of shell_win.cpp.
 //
 // Blocks until the dialog closes; call it off the UI thread. The helper is
 // started directly, never through a shell, so no name or title is ever read
@@ -19,7 +14,8 @@
 #include <stdexcept>
 #include <string>
 #include <vector>
-#include <nlohmann/json.hpp>
+
+#include "calls.h"
 
 extern char** environ;
 
@@ -100,44 +96,33 @@ std::string startAt(const json& request, bool withName) {
   return start;
 }
 
-std::vector<std::string> zenity(const json& request, const std::string& kind) {
+std::vector<std::string> zenity(const json& request, bool save) {
   std::vector<std::string> a{"zenity", "--file-selection"};
   if (request.contains("title")) a.push_back("--title=" + request.at("title").get<std::string>());
-  if (kind == "openMany") {
-    a.push_back("--multiple");
-    a.push_back("--separator=\n");
-  }
-  if (kind == "save") {
+  if (save) {
     a.push_back("--save");
     a.push_back("--confirm-overwrite");
   }
-  if (kind == "folder") a.push_back("--directory");
-  const auto start = startAt(request, kind == "save");
+  const auto start = startAt(request, save);
   if (!start.empty()) a.push_back("--filename=" + start);
-  if (request.contains("filters") && kind != "folder")
+  if (request.contains("filters"))
     for (const auto& f : request.at("filters"))
       a.push_back("--file-filter=" + f.at(0).get<std::string>() + " | " +
                   spaced(f.at(1).get<std::string>()));
   return a;
 }
 
-std::vector<std::string> kdialog(const json& request, const std::string& kind) {
+std::vector<std::string> kdialog(const json& request, bool save) {
   std::vector<std::string> a{"kdialog"};
   if (request.contains("title")) {
     a.push_back("--title");
     a.push_back(request.at("title").get<std::string>());
   }
-  if (kind == "openMany") {
-    a.push_back("--multiple");
-    a.push_back("--separate-output");
-  }
-  a.push_back(kind == "save"     ? "--getsavefilename"
-              : kind == "folder" ? "--getexistingdirectory"
-                                 : "--getopenfilename");
-  auto start = startAt(request, kind == "save");
+  a.push_back(save ? "--getsavefilename" : "--getopenfilename");
+  auto start = startAt(request, save);
   if (start.empty()) start = ".";
   a.push_back(start);
-  if (request.contains("filters") && kind != "folder") {
+  if (request.contains("filters")) {
     std::string all;
     for (const auto& f : request.at("filters")) {
       if (!all.empty()) all += "\n";
@@ -149,12 +134,12 @@ std::vector<std::string> kdialog(const json& request, const std::string& kind) {
 }
 
 json pick(const json& request) {
-  const auto kind = request.value("kind", std::string("open"));
+  const bool save = request.value("kind", "") == "save";
   const char* desktop = std::getenv("XDG_CURRENT_DESKTOP");
   const bool kde = desktop != nullptr && std::strstr(desktop, "KDE") != nullptr;
   Ran ran;
   for (const bool useKdialog : {kde, !kde}) {
-    ran = run(useKdialog ? kdialog(request, kind) : zenity(request, kind));
+    ran = run(useKdialog ? kdialog(request, save) : zenity(request, save));
     if (ran.started) break;
   }
   if (!ran.started)
@@ -166,7 +151,7 @@ json pick(const json& request) {
   if (ran.code == 1) return {{"ok", true}, {"paths", paths}};
   if (ran.code != 0) throw std::runtime_error("The file dialog ended with an error");
   for (auto path : lines(ran.out)) {
-    if (kind == "save" && request.contains("extension")) {
+    if (save && request.contains("extension")) {
       const auto slash = path.find_last_of('/');
       const auto dot = path.find_last_of('.');
       if (dot == std::string::npos || (slash != std::string::npos && dot < slash))
@@ -178,17 +163,7 @@ json pick(const json& request) {
 }
 }  // namespace
 
-extern "C" __attribute__((visibility("default"))) char* palimpsest_pick(const char* request) {
-  json response;
-  try {
-    response = pick(json::parse(request));
-  } catch (const std::exception& error) {
-    response = {{"ok", false}, {"error", error.what()}};
-  } catch (...) {
-    response = {{"ok", false}, {"error", "The file dialog could not be shown"}};
-  }
-  const auto dumped = response.dump(-1, ' ', false, json::error_handler_t::replace);
-  auto* result = static_cast<char*>(std::malloc(dumped.size() + 1));
-  std::memcpy(result, dumped.c_str(), dumped.size() + 1);
-  return result;
+PALIMPSEST_API char* palimpsest_pick(const char* request) {
+  return palimpsest::reply(palimpsest::attempt([&] { return pick(json::parse(request)); },
+                                               "The file dialog could not be shown"));
 }

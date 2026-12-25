@@ -250,19 +250,15 @@ void picked(GtkNativeDialog* dialog, gint answer, gpointer data) {
   g_autoptr(FlValue) files = fl_value_new_list();
   if (answer == GTK_RESPONSE_ACCEPT) {
     FlValue* asked = fl_method_call_get_args(call);
-    const char* kind = text_of(asked, "kind");
     const char* extension = text_of(asked, "extension");
-    GSList* names = gtk_file_chooser_get_filenames(GTK_FILE_CHOOSER(dialog));
-    for (GSList* one = names; one != nullptr; one = one->next) {
-      g_autofree gchar* base = g_path_get_basename(static_cast<gchar*>(one->data));
-      const bool bare = extension != nullptr && g_strcmp0(kind, "save") == 0 &&
+    g_autofree gchar* file = gtk_file_chooser_get_filename(GTK_FILE_CHOOSER(dialog));
+    if (file != nullptr) {
+      g_autofree gchar* base = g_path_get_basename(file);
+      const bool bare = extension != nullptr && g_strcmp0(text_of(asked, "kind"), "save") == 0 &&
                         strrchr(base, '.') == nullptr;
-      g_autofree gchar* path = bare ? g_strconcat(static_cast<gchar*>(one->data), ".", extension,
-                                                  nullptr)
-                                    : g_strdup(static_cast<gchar*>(one->data));
+      g_autofree gchar* path = bare ? g_strconcat(file, ".", extension, nullptr) : g_strdup(file);
       fl_value_append_take(files, fl_value_new_string(path));
     }
-    g_slist_free_full(names, g_free);
   }
   fl_method_call_respond_success(call, files, nullptr);
   gtk_native_dialog_destroy(dialog);
@@ -277,28 +273,22 @@ gboolean pick(Desk* self, FlMethodCall* call) {
     if (kdialog != nullptr) return FALSE;
   }
   FlValue* asked = fl_method_call_get_args(call);
-  const char* kind = text_of(asked, "kind");
   const char* title = text_of(asked, "title");
   const char* folder = text_of(asked, "folder");
   const char* name = text_of(asked, "name");
-  const bool save = g_strcmp0(kind, "save") == 0;
-  const bool folders = g_strcmp0(kind, "folder") == 0;
+  const bool save = g_strcmp0(text_of(asked, "kind"), "save") == 0;
   GtkFileChooserNative* dialog = gtk_file_chooser_native_new(
       title, self->window,
-      save      ? GTK_FILE_CHOOSER_ACTION_SAVE
-      : folders ? GTK_FILE_CHOOSER_ACTION_SELECT_FOLDER
-                : GTK_FILE_CHOOSER_ACTION_OPEN,
-      nullptr, nullptr);
+      save ? GTK_FILE_CHOOSER_ACTION_SAVE : GTK_FILE_CHOOSER_ACTION_OPEN, nullptr, nullptr);
   GtkFileChooser* chooser = GTK_FILE_CHOOSER(dialog);
   gtk_native_dialog_set_modal(GTK_NATIVE_DIALOG(dialog), TRUE);
-  gtk_file_chooser_set_select_multiple(chooser, g_strcmp0(kind, "openMany") == 0);
   if (folder != nullptr) gtk_file_chooser_set_current_folder(chooser, folder);
   if (save) {
     gtk_file_chooser_set_do_overwrite_confirmation(chooser, TRUE);
     if (name != nullptr) gtk_file_chooser_set_current_name(chooser, name);
   }
   FlValue* filters = fl_value_lookup_string(asked, "filters");
-  if (!folders && filters != nullptr && fl_value_get_type(filters) == FL_VALUE_TYPE_LIST) {
+  if (filters != nullptr && fl_value_get_type(filters) == FL_VALUE_TYPE_LIST) {
     for (size_t i = 0; i < fl_value_get_length(filters); i++) {
       FlValue* one = fl_value_get_list_value(filters, i);
       GtkFileFilter* filter = gtk_file_filter_new();
