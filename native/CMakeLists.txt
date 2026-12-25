@@ -20,6 +20,7 @@ if(NOT PALIMPSEST_MUPDF_INCLUDE OR NOT PALIMPSEST_MUPDF_LIBRARY)
 endif()
 
 set(SOURCES
+  src/agent.cpp
   src/along.cpp
   src/api.cpp
   src/comments.cpp
@@ -36,7 +37,7 @@ set(SOURCES
   src/para.cpp
   src/tables.cpp
   src/view.cpp)
-# The assistant connection and the file dialogs are each platform's own.
+# How a helper and a window meet, and the file dialogs, are each system's own.
 if(WIN32)
   list(APPEND SOURCES src/agent_pipe.cpp src/shell_win.cpp)
 elseif(APPLE)

@@ -14,8 +14,7 @@ import 'doing.dart';
 import 'strict_json.dart';
 import 'tools.dart';
 
-/// The window's end of the assistant connection (native/src/agent_pipe.cpp,
-/// agent_socket.cpp).
+/// The window's end of the assistant connection (native/src/agent.cpp).
 abstract class AgentTransport {
   void start();
 

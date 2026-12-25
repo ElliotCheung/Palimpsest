@@ -91,9 +91,10 @@ person reads it and publishes it. The commit that gets the tag must not say
 
 What differs between Windows, Linux and macOS is kept in few places:
 
-- Engine: `agent_pipe.cpp` and `shell_win.cpp` (Windows), `agent_socket.cpp`
-  (Linux and macOS), `shell_linux.cpp`, `shell_mac.mm`. The same calls and the
-  same JSON on all three.
+- Engine: how the two ends of the assistant connection meet, `agent_pipe.cpp`
+  (Windows) and `agent_socket.cpp` (Linux and macOS), under the calls in
+  `agent.cpp`; and the file dialogs, `shell_win.cpp`, `shell_linux.cpp` and
+  `shell_mac.mm`. The same calls and the same JSON on all three.
 - App: `app/lib/host.dart` (settings folder, the program an
   assistant host starts, opening a link). Ask it; do not test `Platform` in a
   widget. A key is written `Ctrl S` everywhere; `keyName` makes a Mac's of it,

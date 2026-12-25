@@ -15,8 +15,8 @@ import 'dart:async';
 
 import 'contract.dart';
 
-/// One call into the native transport (native/src/agent_pipe.cpp,
-/// agent_socket.cpp): `windows`, `exchange` or `disconnect`.
+/// One call into the native transport (native/src/agent.cpp): `windows`,
+/// `exchange` or `disconnect`.
 typedef AgentNativeCall =
     Future<Map<String, dynamic>> Function(
       String call,

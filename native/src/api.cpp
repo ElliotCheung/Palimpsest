@@ -93,18 +93,12 @@
 // pixels, four bytes each, rows top to bottom; null on failure. dark
 // {paper [r, g, b], ink [r, g, b]} turns the page's white and black into those
 // two, other colours with their hue, and leaves photographs as they are.
+#include "calls.h"
 #include "engine.h"
 
 #include <cstdlib>
-#include <cstring>
 #include <map>
 #include <mutex>
-
-#ifdef _WIN32
-#define PALIMPSEST_API extern "C" __declspec(dllexport)
-#else
-#define PALIMPSEST_API extern "C" __attribute__((visibility("default")))
-#endif
 
 namespace palimpsest {
 void setFontFolders(const std::vector<std::string>& folders);
@@ -112,13 +106,6 @@ void setFontFolders(const std::vector<std::string>& folders);
 namespace {
 
 std::recursive_mutex g_lock;
-
-char* reply(const json& value) {
-  const std::string text = value.dump(-1, ' ', false, json::error_handler_t::replace);
-  char* out = static_cast<char*>(std::malloc(text.size() + 1));
-  if (out) std::memcpy(out, text.c_str(), text.size() + 1);
-  return out;
-}
 
 json dispatch(const json& request) {
   const std::string op = request.value("op", "");

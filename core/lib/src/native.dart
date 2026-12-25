@@ -204,17 +204,16 @@ class PalimpsestNative {
     try {
       return _json(fn, request);
     } on EngineError catch (e) {
-      // These calls answer with a plain message, as Folio's do.
+      // These calls answer with a plain message.
       throw StateError(e.message);
     }
   }
 
-  /// The local assistant connection (native/src/agent_pipe.cpp on Windows,
-  /// agent_socket.cpp on Linux and macOS). The app calls start, describe,
-  /// poll, reply and stop, and wait
-  /// (which blocks until a request arrives) on an isolate of its own;
-  /// `palimpsest.exe --mcp` calls windows, exchange and disconnect. Throws
-  /// [StateError] with the transport's message.
+  /// The local assistant connection (native/src/agent.cpp). The app calls
+  /// start, describe, poll, reply and stop, and wait (which blocks until a
+  /// request arrives) on an isolate of its own; the helper (`--mcp`) calls
+  /// windows, exchange and disconnect. Throws [StateError] with the
+  /// connection's message.
   Map<String, dynamic> agent(
     String call, [
     Map<String, dynamic> request = const {},
@@ -234,9 +233,9 @@ class PalimpsestNative {
     return _namedCall('palimpsest_agent_$call', request);
   }
 
-  /// The system's file dialog: [kind] open, openMany, save or folder;
-  /// [filters] are (name, pattern) pairs such as ('PDF', '*.pdf'). Blocks
-  /// until it closes, so call it off the UI isolate. Empty when cancelled.
+  /// The system's file dialog: [kind] open or save; [filters] are (name,
+  /// pattern) pairs such as ('PDF', '*.pdf'). Blocks until it closes, so call
+  /// it off the UI isolate. Empty when cancelled.
   List<String> pick(
     String kind, {
     String? title,
