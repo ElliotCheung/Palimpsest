@@ -42,7 +42,12 @@ start() {
     "$work/pointer" window "$pid" >/dev/null 2>&1 && break
     sleep 0.5
   done
-  osascript -e "tell application \"System Events\" to set frontmost of (first process whose unix id is $pid) to true" >/dev/null 2>&1 || true
+  # The window comes back in the size it had, whichever that was.
+  osascript -e "tell application \"System Events\" to tell (first process whose unix id is $pid)
+    set frontmost to true
+    set position of window 1 to {120, 60}
+    set size of window 1 to {1280, 800}
+  end tell" >/dev/null 2>&1 || true
   sleep 3
   read -r _ _ _ wide high < <("$work/pointer" window "$pid")
 }

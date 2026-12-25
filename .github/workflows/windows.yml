@@ -77,6 +77,17 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Dependency resolution changed a lockfile.' }
           git diff --check
           if ($LASTEXITCODE -ne 0) { throw 'Whitespace check failed.' }
+      # What Windows sees of its window, and files dragged onto it.
+      - name: Use its window as a person would
+        timeout-minutes: 10
+        run: ./tool/window_test.ps1 -Pictures "$env:RUNNER_TEMP/pictures"
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: windows-x64-pictures
+          path: ${{ runner.temp }}/pictures/*.png
+          if-no-files-found: warn
+          retention-days: 14
       - name: Build the installer
         run: |
           ./tool/installer.ps1 | Tee-Object -Variable built

@@ -1776,7 +1776,11 @@ class AppShellState extends State<AppShell> {
           onKeyEvent: _plainKey,
           child: desktop == null
               ? window
-              : DropPlace(over: desktop.dropping, child: window),
+              : DropPlace(
+                  over: desktop.dropping,
+                  open: session != null && !session.locked,
+                  child: window,
+                ),
         ),
       ),
     );

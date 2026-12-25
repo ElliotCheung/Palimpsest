@@ -3,12 +3,21 @@ import 'package:flutter/foundation.dart' show ValueListenable;
 
 import 'theme.dart';
 
-/// Says that what is held over the window can be let go there, for as long as
-/// it is.
+/// Says what comes of letting go of what is held over the window, for as long
+/// as it is. What is on the page still shows, because a picture is put where it
+/// is let go.
 class DropPlace extends StatelessWidget {
   final ValueListenable<bool> over;
+
+  /// Whether a file is open, that a picture can be put into.
+  final bool open;
   final Widget child;
-  const DropPlace({super.key, required this.over, required this.child});
+  const DropPlace({
+    super.key,
+    required this.over,
+    required this.open,
+    required this.child,
+  });
 
   @override
   Widget build(BuildContext context) => Stack(
@@ -25,12 +34,15 @@ class DropPlace extends StatelessWidget {
                   margin: const EdgeInsets.all(8),
                   alignment: Alignment.center,
                   decoration: BoxDecoration(
-                    color: context.chrome.withValues(alpha: .72),
+                    color: context.chrome.withValues(alpha: .6),
                     border: Border.all(color: context.accent, width: 2),
                     borderRadius: Metrics.overlayRadius,
                   ),
                   child: Text(
-                    'Let go to put it here',
+                    open
+                        ? 'Let go to open a PDF, or to put a picture here'
+                        : 'Let go to open it',
+                    textAlign: TextAlign.center,
                     style: context.serif(28),
                   ),
                 ),

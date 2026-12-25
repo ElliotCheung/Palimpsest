@@ -31,8 +31,11 @@ underlined words):
   asks for, over what and during a drag;
 - what the window tells the system and hears from it (`app/test/desktop_test.dart`):
   its title, place and full screen, the Mac's menu bar entry by entry, files that
-  are dropped or opened from outside, zooming about the pointer. The runners
-  themselves are only built and started;
+  are dropped or opened from outside, zooming about the pointer;
+- the same in the built app, as the system sees it (`tool/window_test.sh`,
+  `tool/window_test.ps1`): its title, where it comes back, the full screen, files
+  dragged onto it with the mouse; on Windows the taskbar's list and shutting down
+  with changes; on a Mac the menu bar and a file opened as the Finder opens it;
 - the assistant link through `app/test/agent*` (permission, every tool, the MCP
   protocol itself), and on Linux and macOS the socket itself
   (`core/test/agent_socket_test.dart`);
@@ -67,8 +70,8 @@ Not tested yet:
   to be done; the tests send what it would say.
 - The open and save dialogs on Windows and macOS (no test opens one), and fonts
   found there.
-- **A file dropped with a real mouse, a touchpad's two fingers and a mouse's side
-  buttons.** The tests send what the system would say.
+- **A touchpad's two fingers and a mouse's side buttons.** The tests send what the
+  system would say.
 - Files made by Microsoft Word itself (the Word-like sample is from
   LibreOffice), large files, vertical text.
 - Typing with an input method (Chinese input has not been tried anywhere).

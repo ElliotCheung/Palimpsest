@@ -1440,6 +1440,65 @@ class _TypingBarState extends State<_TypingBar> {
   }
 }
 
+/// What is picked, and what can be done with it: words, and buttons after
+/// them. In less than [needs] the buttons get a line of their own, so that the
+/// words are not pressed into a column.
+class _FootRow extends StatelessWidget {
+  final IconData icon;
+  final Widget title, note;
+  final double needs;
+  final List<Widget> buttons;
+  const _FootRow({
+    super.key,
+    required this.icon,
+    required this.title,
+    required this.note,
+    required this.needs,
+    required this.buttons,
+  });
+
+  @override
+  Widget build(BuildContext context) => LayoutBuilder(
+    builder: (context, room) {
+      final words = Row(
+        children: [
+          Icon(icon, size: 18, color: context.text2),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [title, note],
+            ),
+          ),
+          if (room.maxWidth >= needs) ...[
+            const SizedBox(width: 12),
+            for (final (i, button) in buttons.indexed) ...[
+              if (i > 0) const SizedBox(width: 8),
+              button,
+            ],
+          ],
+        ],
+      );
+      if (room.maxWidth >= needs) return words;
+      return Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          words,
+          const SizedBox(height: 10),
+          Wrap(
+            alignment: WrapAlignment.end,
+            spacing: 8,
+            runSpacing: 8,
+            children: buttons,
+          ),
+        ],
+      );
+    },
+  );
+}
+
 /// Several things that are picked together.
 class _SeveralPanel extends StatelessWidget {
   final DocSession session;
@@ -1452,35 +1511,25 @@ class _SeveralPanel extends StatelessWidget {
   });
 
   @override
-  Widget build(BuildContext context) => Row(
+  Widget build(BuildContext context) => _FootRow(
     key: const ValueKey('several-panel'),
-    children: [
-      Icon(AppIcons.move, size: 18, color: context.text2),
-      const SizedBox(width: 10),
-      Expanded(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              '${plural(picked.things, 'thing')} on page ${picked.page + 1}',
-              style: context.bodyStrong,
-            ),
-            Text(
-              'Drag them to move them together, or use the arrow keys  ·  '
-              'Shift and a click picks one more, or lets it go',
-              style: context.caption,
-            ),
-          ],
-        ),
-      ),
-      const SizedBox(width: 12),
+    icon: AppIcons.move,
+    title: Text(
+      '${plural(picked.things, 'thing')} on page ${picked.page + 1}',
+      style: context.bodyStrong,
+    ),
+    note: Text(
+      'Drag them to move them together, or use the arrow keys  ·  '
+      'Shift and a click picks one more, or lets it go',
+      style: context.caption,
+    ),
+    needs: 520,
+    buttons: [
       Button(
         key: const ValueKey('several-remove'),
         onPressed: () => actions.removePicked(picked),
         child: iconLabel(AppIcons.delete, 'Remove'),
       ),
-      const SizedBox(width: 8),
       Button(onPressed: () => session.pick(null), child: const Text('Let go')),
     ],
   );
@@ -1519,45 +1568,36 @@ class _BlockPanel extends StatelessWidget {
       for (final p in {...?para?.pages})
         if (p != picked.page) p + 1,
     ];
-    return Row(
+    return _FootRow(
       key: const ValueKey('block-panel'),
-      children: [
-        Icon(AppIcons.move, size: 18, color: context.text2),
-        const SizedBox(width: 10),
-        Expanded(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                picked.whole
-                    ? 'Paragraph on page ${picked.page + 1}'
-                    : 'Line on page ${picked.page + 1}',
-                style: context.bodyStrong,
-              ),
-              Text(
-                key: const ValueKey('block-note'),
-                [
-                  if (picked.whole) plural(lines, 'line'),
-                  if (!picked.narrowed)
-                    '${box.width.toStringAsFixed(0)} × ${box.height.toStringAsFixed(0)} pt',
-                  if (picked.whole && elsewhere.isNotEmpty)
-                    'The rest of it is on page ${elsewhere.join(', ')}',
-                  if (picked.note case final note?)
-                    note
-                  else ...[
-                    sized
-                        ? 'Drag it to move it, or a handle of its frame to size it'
-                        : 'Drag it to move it, or use the arrow keys',
-                    if (picked.whole) 'Alt and a click picks one line of it',
-                  ],
-                ].join('  ·  '),
-                style: context.caption,
-              ),
-            ],
-          ),
-        ),
-        const SizedBox(width: 12),
+      icon: AppIcons.move,
+      title: Text(
+        picked.whole
+            ? 'Paragraph on page ${picked.page + 1}'
+            : 'Line on page ${picked.page + 1}',
+        style: context.bodyStrong,
+      ),
+      note: Text(
+        key: const ValueKey('block-note'),
+        [
+          if (picked.whole) plural(lines, 'line'),
+          if (!picked.narrowed)
+            '${box.width.toStringAsFixed(0)} × ${box.height.toStringAsFixed(0)} pt',
+          if (picked.whole && elsewhere.isNotEmpty)
+            'The rest of it is on page ${elsewhere.join(', ')}',
+          if (picked.note case final note?)
+            note
+          else ...[
+            sized
+                ? 'Drag it to move it, or a handle of its frame to size it'
+                : 'Drag it to move it, or use the arrow keys',
+            if (picked.whole) 'Alt and a click picks one line of it',
+          ],
+        ].join('  ·  '),
+        style: context.caption,
+      ),
+      needs: 560,
+      buttons: [
         if (picked.narrowed && picked.slot > 0)
           Tooltip(
             message: 'This line and those after it become a paragraph',
@@ -1593,8 +1633,7 @@ class _BlockPanel extends StatelessWidget {
               ],
             ),
           ),
-        const SizedBox(width: 8),
-        if (!picked.narrowed) ...[
+        if (!picked.narrowed)
           Tooltip(
             message:
                 para?.fixed ??
@@ -1607,15 +1646,12 @@ class _BlockPanel extends StatelessWidget {
               items: runOnItems(context, session, picked),
             ),
           ),
-          const SizedBox(width: 8),
-        ],
         _LinkButton(
           session: session,
           picked: picked,
           actions: actions,
           tight: tight,
         ),
-        const SizedBox(width: 8),
         Tooltip(
           message: picked.whole && elsewhere.isNotEmpty
               ? 'Only what stands on this page'
@@ -1626,7 +1662,6 @@ class _BlockPanel extends StatelessWidget {
             child: label(AppIcons.delete, 'Remove'),
           ),
         ),
-        const SizedBox(width: 8),
         Button(
           onPressed: () => session.pick(null),
           child: const Text('Let go'),
@@ -1850,33 +1885,25 @@ class _DrawingPanel extends StatelessWidget {
   Widget build(BuildContext context) {
     final drawing = picked.drawing;
     final box = drawing.quad.bounds;
-    return Row(
-      children: [
-        Icon(AppIcons.image, size: 18, color: context.text2),
-        const SizedBox(width: 10),
-        Expanded(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                drawing.isImage
-                    ? 'Picture on page ${picked.page + 1}'
-                    : 'Drawing on page ${picked.page + 1}',
-                style: context.bodyStrong,
-              ),
-              Text(
-                [
-                  if (drawing.isImage && drawing.width > 0)
-                    '${drawing.width} × ${drawing.height} pixels',
-                  '${box.width.toStringAsFixed(0)} × ${box.height.toStringAsFixed(0)} pt on the page',
-                  'Drag it to move it, or a corner to size it',
-                ].join('  ·  '),
-                style: context.caption,
-              ),
-            ],
-          ),
-        ),
+    return _FootRow(
+      icon: AppIcons.image,
+      title: Text(
+        drawing.isImage
+            ? 'Picture on page ${picked.page + 1}'
+            : 'Drawing on page ${picked.page + 1}',
+        style: context.bodyStrong,
+      ),
+      note: Text(
+        [
+          if (drawing.isImage && drawing.width > 0)
+            '${drawing.width} × ${drawing.height} pixels',
+          '${box.width.toStringAsFixed(0)} × ${box.height.toStringAsFixed(0)} pt on the page',
+          'Drag it to move it, or a corner to size it',
+        ].join('  ·  '),
+        style: context.caption,
+      ),
+      needs: drawing.isImage ? 920 : 620,
+      buttons: [
         if (drawing.isImage) ...[
           Tooltip(
             message: 'Its own pixels, as the file holds them',
@@ -1886,22 +1913,18 @@ class _DrawingPanel extends StatelessWidget {
               child: iconLabel(AppIcons.save_copy, 'Save as…'),
             ),
           ),
-          const SizedBox(width: 8),
           Button(
             key: const ValueKey('drawing-replace'),
             onPressed: () => actions.replacePicture(picked),
             child: iconLabel(AppIcons.swap, 'Replace the picture…'),
           ),
-          const SizedBox(width: 8),
         ],
         _LinkButton(session: session, picked: picked, actions: actions),
-        const SizedBox(width: 8),
         Button(
           key: const ValueKey('drawing-remove'),
           onPressed: () => actions.removePicked(picked),
           child: iconLabel(AppIcons.delete, 'Remove'),
         ),
-        const SizedBox(width: 8),
         Button(
           onPressed: () => session.pick(null),
           child: const Text('Let go'),

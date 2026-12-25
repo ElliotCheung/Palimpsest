@@ -51,6 +51,7 @@ that work.
 # Linux and macOS: engine, all tests, the assistant helper and the app
 tool/build.sh            # --skip-app: engine and binding only; --package: also pack dist/
 tool/smoke.sh            # start the built app and reach it through its helper
+tool/window_test.sh      # what the system sees of its window; files dragged onto it
 # The inner loop, once the engine is built
 export PALIMPSEST_NATIVE=$PWD/build/native/libpalimpsest_native.so
 (cd core && dart analyze --fatal-infos && dart test)

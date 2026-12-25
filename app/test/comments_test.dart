@@ -379,6 +379,48 @@ void main() {
     await closeShell(tester);
   });
 
+  testWidgets('what can be done with a thing fits a narrow window', (
+    tester,
+  ) async {
+    final shell = await openShell(tester, file: copyOf(tmp, 'book.pdf'));
+    final desk = Desk(tester, shell);
+    final s = desk.session;
+    Future<void> fits(String what) async {
+      for (final wide in [1200.0, 900.0, 860.0, 700.0, 560.0]) {
+        tester.view.physicalSize = Size(wide, 700);
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull, reason: '$what in $wide');
+        // Its words are not pressed into a column either.
+        expect(
+          tester.getSize(find.byKey(const ValueKey('picked-panel'))).height,
+          lessThan(200),
+          reason: '$what in $wide',
+        );
+      }
+      tester.view.physicalSize = const Size(1200, 700);
+      await tester.pumpAndSettle();
+    }
+
+    final model = await s.model(0);
+    final words = model.lines.firstWhere((l) => l.text.length > 20);
+    s.pick(PickedText(0, [words.quad], words.text));
+    await tester.pumpAndSettle();
+    await fits('words');
+    s.tool = Tool.edit;
+    await tester.pumpAndSettle();
+    final picture = model.drawings.firstWhere((d) => d.isImage);
+    s.pick(PickedDrawing(0, picture));
+    await tester.pumpAndSettle();
+    await fits('a picture');
+    s.pick(PickedBlock.of(model, words));
+    await tester.pumpAndSettle();
+    await fits('a paragraph');
+    await desk.press(LogicalKeyboardKey.keyA, command: true);
+    expect(s.picked, isA<PickedSeveral>());
+    await fits('all of the page');
+    await closeShell(tester);
+  });
+
   group('bookmarks', () {
     testWidgets('are kept beside the settings and not in the file', (
       tester,

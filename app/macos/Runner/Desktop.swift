@@ -82,6 +82,11 @@ final class Desktop: NSObject {
     let how = NSWorkspace.OpenConfiguration()
     how.createsNewApplicationInstance = true
     how.arguments = [path]
+    // A copy started with settings of its own shares them with the next one.
+    let settings = "PALIMPSEST_SETTINGS"
+    if let own = ProcessInfo.processInfo.environment[settings] {
+      how.environment = [settings: own]
+    }
     NSWorkspace.shared.openApplication(at: Bundle.main.bundleURL, configuration: how)
   }
 
