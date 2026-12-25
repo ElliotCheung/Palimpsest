@@ -9,6 +9,7 @@ import '../agent/doing.dart';
 import '../findings.dart';
 import '../session.dart';
 import '../view_state.dart';
+import '../words.dart';
 import 'comments.dart';
 import 'dialogs.dart';
 import 'findings.dart';
@@ -19,7 +20,6 @@ import 'review.dart';
 import 'theme.dart';
 import 'typing_field.dart' show textSizes;
 import 'viewer.dart';
-import 'widgets/common.dart';
 
 /// What the window can do with the open file, for the bars and panels that
 /// offer it. The shell owns each, so a button and its shortcut do the same.

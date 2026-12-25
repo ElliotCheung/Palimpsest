@@ -177,7 +177,7 @@ extension _Taking on DocTools {
         final tables = await session.tables(page);
         if (n >= tables.length) {
           throw StateError(
-            'Page ${page + 1} has ${tables.isEmpty ? 'no table' : 'only ${tables.length} ${tables.length == 1 ? 'table' : 'tables'}, counted from 0'}. palimpsest_extract lists them.',
+            'Page ${page + 1} has ${tables.isEmpty ? 'no table' : 'only ${plural(tables.length, 'table')}, counted from 0'}. palimpsest_extract lists them.',
           );
         }
         final all = tables[n].rows;
@@ -239,10 +239,10 @@ extension _Taking on DocTools {
     return {
       'finding': finding.id,
       'given': finding.isTable
-          ? _count(rows.length, 'row')
+          ? plural(rows.length, 'row')
           : finding.isText
           ? 'a text'
-          : _count(pictures.length, 'picture'),
+          : plural(pictures.length, 'picture'),
       if (missing.isNotEmpty) ...{
         'notFound': missing,
         'notice':
@@ -252,8 +252,6 @@ extension _Taking on DocTools {
           'The person has it in the window under Extracted. Nothing in the file has changed.',
     };
   }
-
-  static String _count(int n, String one) => '$n ${n == 1 ? one : '${one}s'}';
 
   /// Every comment of the file.
   Future<Json> commentsOf() async {
@@ -322,24 +320,10 @@ extension _Taking on DocTools {
     final at = which is int ? which : 0;
     if (at < 0 || at >= hits.length) {
       throw StateError(
-        '${DocTools._q(find)} is on page ${page + 1} only ${hits.length} ${hits.length == 1 ? 'time' : 'times'}.',
+        '${DocTools._q(find)} is on page ${page + 1} only ${plural(hits.length, 'time')}.',
       );
     }
     return hits[at].quads;
-  }
-
-  static Box _around(List<Quad> quads) {
-    var b = quads.first.bounds;
-    for (final q in quads.skip(1)) {
-      final o = q.bounds;
-      b = Box(
-        math.min(b.left, o.left),
-        math.min(b.top, o.top),
-        math.max(b.right, o.right),
-        math.max(b.bottom, o.bottom),
-      );
-    }
-    return b;
   }
 
   /// A comment, a link, an entry of the contents: what [_suggest] leaves to
@@ -386,7 +370,7 @@ extension _Taking on DocTools {
       change: change,
       before: before,
       after: after,
-      where: where ?? (quads.isEmpty ? null : _around(quads.take(1).toList())),
+      where: where ?? quads.firstOrNull?.bounds,
       boxes: [for (final q in quads) q.bounds],
       reason: reason,
     );
@@ -549,16 +533,10 @@ extension _Taking on DocTools {
     );
     final now = await session.outline();
     if (args['entry'] case final int entry) {
-      OutlineItem? found;
-      void look(List<OutlineItem> items) {
-        for (final o in items) {
-          if (o.entry == entry && entry > 0) found = o;
-          look(o.children);
-        }
-      }
-
-      look(now);
-      final item = found;
+      final item = now
+          .expand((o) => o.all)
+          .where((o) => o.entry == entry && entry > 0)
+          .firstOrNull;
       if (item == null) {
         throw StateError(
           'The contents have no entry $entry. palimpsest_read with outline true lists them.',
@@ -634,7 +612,7 @@ extension _Taking on DocTools {
       }
     }
     final anew = args['replace'] == true && now.isNotEmpty;
-    final n = _count(list.length, 'entry').replaceFirst('entrys', 'entries');
+    final n = plural(list.length, 'entry', 'entries');
     return make(
       (list.first['to'] as Json)['page'] as int,
       now.isEmpty

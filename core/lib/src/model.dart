@@ -193,16 +193,19 @@ class PageLine {
     this.para = -1,
   });
 
+  /// The way the line runs: a step of one point along its foot.
+  (double, double) get _way {
+    final p = quad.points; // upper left, upper right, lower right, lower left
+    final dx = p[4] - p[6], dy = p[5] - p[7];
+    final length = math.sqrt(dx * dx + dy * dy);
+    return length > 0 ? (dx / length, dy / length) : (dx, dy);
+  }
+
   /// Where a caret before character [index] is drawn: its foot and its head
   /// on the page, as (x, y, x, y).
   (double, double, double, double) caret(int index) {
-    final p = quad.points; // upper left, upper right, lower right, lower left
-    var dx = p[4] - p[6], dy = p[5] - p[7];
-    final length = math.sqrt(dx * dx + dy * dy);
-    if (length > 0) {
-      dx /= length;
-      dy /= length;
-    }
+    final p = quad.points;
+    final (dx, dy) = _way;
     final double along;
     if (carets.isEmpty) {
       along = 0;
@@ -224,12 +227,7 @@ class PageLine {
   int caretNear(double x, double y) {
     if (carets.isEmpty) return 0;
     final p = quad.points;
-    var dx = p[4] - p[6], dy = p[5] - p[7];
-    final length = math.sqrt(dx * dx + dy * dy);
-    if (length > 0) {
-      dx /= length;
-      dy /= length;
-    }
+    final (dx, dy) = _way;
     final along = (x - p[6]) * dx + (y - p[7]) * dy;
     var best = 0;
     for (var i = 1; i < carets.length; i++) {
@@ -492,8 +490,6 @@ class PageBlock {
   );
 }
 
-/// What can be edited on one page. [revision] changes whenever the page
-/// does; a change sent with an old one is refused as stale.
 /// A table on a page: its rows from the head down, each with a cell for every
 /// column.
 class PageTable {
@@ -506,6 +502,8 @@ class PageTable {
   ]);
 }
 
+/// What can be edited on one page. [revision] changes whenever the page
+/// does; a change sent with an old one is refused as stale.
 class PageModel {
   final int page, revision;
   final List<PageLine> lines;
@@ -772,6 +770,14 @@ class OutlineItem {
 
   /// How many entries stand under it, with all of theirs.
   int get under => children.fold(0, (n, c) => n + 1 + c.under);
+
+  /// It and all those under it, in the order they are listed.
+  Iterable<OutlineItem> get all sync* {
+    yield this;
+    for (final c in children) {
+      yield* c.all;
+    }
+  }
 }
 
 /// What was answered to a comment, or the comment's own words.

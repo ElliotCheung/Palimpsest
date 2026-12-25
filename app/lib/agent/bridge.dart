@@ -8,12 +8,14 @@ import 'package:paper_clay/agent_task.dart';
 
 import '../app_settings.dart';
 import '../session.dart';
+import '../words.dart';
 import 'contract.dart';
 import 'doing.dart';
 import 'strict_json.dart';
 import 'tools.dart';
 
-/// The window's end of the assistant connection (native/agent_pipe.cpp).
+/// The window's end of the assistant connection (native/src/agent_pipe.cpp,
+/// agent_socket.cpp).
 abstract class AgentTransport {
   void start();
 
@@ -570,7 +572,7 @@ class AgentBridge extends ChangeNotifier {
       );
       response = {'ok': true, 'result': result};
     } catch (e) {
-      response = {'ok': false, 'error': _message(e)};
+      response = {'ok': false, 'error': errorWords(e)};
     }
     response['window'] = {'document': _documentMeta};
     if (!identical(t, _open)) return;
@@ -683,7 +685,7 @@ class AgentBridge extends ChangeNotifier {
           tool == 'palimpsest_give' ||
           tool == 'palimpsest_save' ||
           tool == 'palimpsest_open') {
-        _log('${_title(tool)}: ${_message(e)}', failed: true);
+        _log('${_title(tool)}: ${errorWords(e)}', failed: true);
         notifyListeners();
       }
       rethrow;
@@ -782,8 +784,6 @@ class AgentBridge extends ChangeNotifier {
     _ => tool,
   };
 
-  static String _n(int n, String one) => '$n ${n == 1 ? one : '${one}s'}';
-
   /// Notes suggestions, looks at pages and saved copies in the activity
   /// list (reads are not listed one by one).
   void _record(
@@ -800,7 +800,7 @@ class AgentBridge extends ChangeNotifier {
         final failed = results.where((r) => r.containsKey('error')).toList();
         _log(
           [
-            if (made > 0) 'Suggested ${_n(made, 'change')}$where',
+            if (made > 0) 'Suggested ${plural(made, 'change')}$where',
             if (failed.isNotEmpty)
               '${made > 0 ? 'one' : 'A suggestion'} did not fit: ${failed.first['error']}',
           ].join('; ').replaceFirst(RegExp(r'(?<![.!?])$'), '.'),
@@ -816,7 +816,7 @@ class AgentBridge extends ChangeNotifier {
         final suggestions = back('suggestion'), findings = back('finding');
         if (suggestions + findings > 0) {
           _log(
-            'Took back ${[if (suggestions > 0) _n(suggestions, 'suggestion'), if (findings > 0) _n(findings, 'extract')].join(' and ')}.',
+            'Took back ${[if (suggestions > 0) plural(suggestions, 'suggestion'), if (findings > 0) plural(findings, 'extract')].join(' and ')}.',
             task: AgentTask.arranging,
           );
         }
@@ -826,7 +826,7 @@ class AgentBridge extends ChangeNotifier {
         _log(
           args['what'] == 'text'
               ? 'Took out the text$where.'
-              : 'Found ${_n(n, args['what'] == 'tables' ? 'table' : 'picture')}$where.',
+              : 'Found ${plural(n, args['what'] == 'tables' ? 'table' : 'picture')}$where.',
           task: on.task,
         );
       case 'palimpsest_give':
@@ -848,12 +848,4 @@ class AgentBridge extends ChangeNotifier {
     }
     notifyListeners();
   }
-
-  static String _message(Object error) => switch (error) {
-    FormatException(:final message) => message,
-    StateError(:final message) => message,
-    EngineError(:final message) => message,
-    Refused(:final message) => message,
-    _ => '$error',
-  };
 }

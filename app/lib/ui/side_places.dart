@@ -5,10 +5,10 @@ import 'package:palimpsest_core/palimpsest_core.dart';
 
 import '../bookmarks.dart';
 import '../session.dart';
+import '../words.dart';
 import 'dialogs.dart';
 import 'doc_page.dart' show DocActions, afterMenu;
 import 'theme.dart';
-import 'widgets/common.dart';
 
 /// A row of a list of places: its name, its page, and what can be done with
 /// it from a right click or the button that shows while the pointer is on it.

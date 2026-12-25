@@ -15,8 +15,8 @@ import 'dart:async';
 
 import 'contract.dart';
 
-/// One call into the native transport (native/agent_pipe.cpp):
-/// `windows`, `exchange` or `disconnect`.
+/// One call into the native transport (native/src/agent_pipe.cpp,
+/// agent_socket.cpp): `windows`, `exchange` or `disconnect`.
 typedef AgentNativeCall =
     Future<Map<String, dynamic>> Function(
       String call,
@@ -148,37 +148,32 @@ class AgentLink {
   static String? _folder(Map<String, dynamic> w) =>
       ((w['window'] as Map?)?['document'] as Map?)?['folder'] as String?;
 
-  /// Windows matching [selector]: a window id, or part of a document title or
-  /// folder. Without one, the windows of [exe] (this helper's own build).
-  ({List<Map<String, dynamic>> all, List<Map<String, dynamic>> pool}) _match(
+  /// The windows of [all] that match [selector]: a window id, or part of a
+  /// document title or folder. Without one, those of this helper's own build.
+  List<Map<String, dynamic>> _match(
     List<Map<String, dynamic>> all,
-    String? selector, {
-    Object? exe,
-  }) {
+    String? selector,
+  ) {
     final text = selector?.trim().toLowerCase();
-    if (text != null && text.isNotEmpty) {
-      final id = int.tryParse(text);
-      return (
-        all: all,
-        pool: [
-          for (final w in all)
-            if (id != null
-                ? w['id'] == id
-                : (_title(w)?.toLowerCase().contains(text) ?? false) ||
-                      (_folder(w)?.toLowerCase().contains(text) ?? false))
-              w,
-        ],
-      );
-    }
-    final build = exe ?? _self?['exe'];
-    return (
-      all: all,
-      pool: [
-        for (final w in all)
-          if (_sameExe(w['exe'], build)) w,
-      ],
-    );
+    if (text == null || text.isEmpty) return _ofBuild(all, _self?['exe']);
+    final id = int.tryParse(text);
+    return [
+      for (final w in all)
+        if (id != null
+            ? w['id'] == id
+            : (_title(w)?.toLowerCase().contains(text) ?? false) ||
+                  (_folder(w)?.toLowerCase().contains(text) ?? false))
+          w,
+    ];
   }
+
+  static List<Map<String, dynamic>> _ofBuild(
+    List<Map<String, dynamic>> all,
+    Object? exe,
+  ) => [
+    for (final w in all)
+      if (_sameExe(w['exe'], exe)) w,
+  ];
 
   Map<String, dynamic> _summary(Map<String, dynamic> w) {
     final described = (w['window'] as Map?)?.cast<String, dynamic>() ?? {};
@@ -276,9 +271,9 @@ class AgentLink {
       // Already attached (or attaching): ask the same window again.
       target = all.firstWhere((w) => w['id'] == _window!['id']);
     } else {
-      final m = _match(all, selector);
-      if (m.pool.length != 1) return _choose(m.all, m.pool, selector);
-      target = m.pool.single;
+      final pool = _match(all, selector);
+      if (pool.length != 1) return _choose(all, pool, selector);
+      target = pool.single;
     }
     if (_window != null && _window!['id'] != target['id']) {
       await _letGo();
@@ -301,7 +296,7 @@ class AgentLink {
       if (failed['reason'] == 'gone') return _follow();
       throw StateError(_withNotices(failed['error'] as String));
     }
-    _attached(outcome.response!, again: true);
+    _attached(outcome.response!);
   }
 
   /// The window closed: find the one Palimpsest opened in its place (the same
@@ -313,7 +308,7 @@ class AgentLink {
     while (true) {
       final all = await _windows();
       final fresh = [
-        for (final w in _match(all, null, exe: old['exe']).pool)
+        for (final w in _ofBuild(all, old['exe'] ?? _self?['exe']))
           if (w['id'] != old['id']) w,
       ];
       if (fresh.length > 1) {
@@ -346,10 +341,13 @@ class AgentLink {
     _notices.add(
       'Palimpsest restarted: now connected to window ${_describe(_window!)}.',
     );
-    _attached(outcome.response!, again: true);
+    _attached(outcome.response!);
   }
 
-  void _attached(Map<String, dynamic> response, {required bool again}) {
+  /// What the window answered to the connect that was replayed. The assistant
+  /// is not shown the document by it, so it does not change which document its
+  /// changes are meant for.
+  void _attached(Map<String, dynamic> response) {
     if (response['ok'] != true) {
       throw StateError(_withNotices('${response['error'] ?? 'Refused.'}'));
     }
@@ -359,9 +357,6 @@ class AgentLink {
         'The person has to allow you again in that window; call palimpsest_wait to learn when.',
       );
     }
-    // A replayed connect does not show the assistant the document, so it does
-    // not change which document its changes are meant for.
-    if (!again) _see(response['window']);
   }
 
   String _describe(Map<String, dynamic> w) {

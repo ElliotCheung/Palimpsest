@@ -7,6 +7,7 @@ import 'package:path/path.dart' as p;
 
 import '../findings.dart';
 import '../session.dart';
+import '../words.dart';
 import 'contract.dart';
 
 part 'taking.dart';
@@ -54,7 +55,7 @@ class DocTools {
     if (page is! int) return session.page;
     if (page < 1 || page > session.pageCount) {
       throw StateError(
-        'There is no page $page: the file has ${session.pageCount} ${session.pageCount == 1 ? 'page' : 'pages'}.',
+        'There is no page $page: the file has ${plural(session.pageCount, 'page')}.',
       );
     }
     return page - 1;
@@ -380,15 +381,7 @@ class DocTools {
           'summary': s.summary,
         });
       } catch (e) {
-        results.add({
-          'op': change['op'],
-          'error': switch (e) {
-            FormatException(:final message) => message,
-            StateError(:final message) => message,
-            EngineError(:final message) => message,
-            _ => '$e',
-          },
-        });
+        results.add({'op': change['op'], 'error': errorWords(e)});
         break;
       }
     }
@@ -548,19 +541,8 @@ class DocTools {
       return (lines, para.text);
     }
 
-    Box boxOf(List<PageLine> lines) {
-      var b = lines.first.quad.bounds;
-      for (final l in lines.skip(1)) {
-        final o = l.quad.bounds;
-        b = Box(
-          math.min(b.left, o.left),
-          math.min(b.top, o.top),
-          math.max(b.right, o.right),
-          math.max(b.bottom, o.bottom),
-        );
-      }
-      return b;
-    }
+    Box boxOf(List<PageLine> lines) =>
+        boxAround([for (final l in lines) l.quad.bounds]);
 
     // A place on the page, in points from its top left corner.
     (double, double) placeOf() {
@@ -662,7 +644,7 @@ class DocTools {
         final at = occurrence is int ? occurrence : 0;
         if (at < 0 || at >= places.length) {
           throw StateError(
-            '${_q(find)} is on page ${page + 1} only ${places.length} ${places.length == 1 ? 'time' : 'times'}.',
+            '${_q(find)} is on page ${page + 1} only ${plural(places.length, 'time')}.',
           );
         }
         final (line, start) = places[at];
@@ -977,7 +959,7 @@ class DocTools {
           'A copy, with what the person accepted so far. The original and the open window are as they were.',
       if (session.waiting.isNotEmpty)
         'notice':
-            '${session.waiting.length} ${session.waiting.length == 1 ? 'suggestion still waits' : 'suggestions still wait'} and ${session.waiting.length == 1 ? 'is' : 'are'} not in the copy.',
+            '${plural(session.waiting.length, 'suggestion still waits and is', 'suggestions still wait and are')} not in the copy.',
     };
   }
 }

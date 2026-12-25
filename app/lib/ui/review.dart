@@ -1,16 +1,15 @@
 import 'dart:async';
 
 import 'package:fluent_ui/fluent_ui.dart';
-import 'package:palimpsest_core/palimpsest_core.dart' show EngineError;
 import 'package:paper_clay/assistant.dart';
 
 import '../session.dart';
 import '../view_state.dart';
+import '../words.dart';
 import 'dialogs.dart';
 import 'keys.dart';
 import 'theme.dart';
 import 'widgets/changed_words.dart';
-import 'widgets/common.dart';
 
 /// What a suggestion would change, to be read before it is decided: the words
 /// before and after, what a comment would say, the entries of the contents.
@@ -68,7 +67,7 @@ Future<void> acceptAllSuggestions(
     try {
       await session.accept(s);
     } catch (e) {
-      refused.add('${s.summary}: ${e is EngineError ? e.message : e}');
+      refused.add('${s.summary}: $e');
     }
     if (!context.mounted) return;
     if (s.state == SuggestionState.stale) stale++;

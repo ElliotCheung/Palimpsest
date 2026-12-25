@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 
+import '../words.dart';
 import 'contract.dart';
 import 'strict_json.dart';
 
@@ -181,7 +182,7 @@ class AgentMcp {
           result = {
             'isError': true,
             'content': [
-              {'type': 'text', 'text': _message(error)},
+              {'type': 'text', 'text': errorWords(error)},
             ],
           };
         }
@@ -216,7 +217,7 @@ class AgentMcp {
               ],
             };
           } catch (error) {
-            return failure(-32603, _message(error));
+            return failure(-32603, errorWords(error));
           }
         }
       case 'prompts/list':
@@ -278,12 +279,6 @@ Map<String, dynamic> toolResult(Map<String, dynamic> output) {
     'structuredContent': output,
   };
 }
-
-String _message(Object error) => switch (error) {
-  FormatException(:final message) => message,
-  StateError(:final message) => message,
-  _ => '$error',
-};
 
 /// Bounded UTF-8 lines: an oversized peer cannot fill memory through stdin.
 Stream<String> agentLines(Stream<List<int>> input) async* {

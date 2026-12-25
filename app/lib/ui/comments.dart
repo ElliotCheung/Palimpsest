@@ -5,10 +5,10 @@ import 'package:flutter/services.dart';
 import 'package:palimpsest_core/palimpsest_core.dart';
 
 import '../session.dart';
+import '../words.dart';
 import 'dialogs.dart';
 import 'keys.dart';
 import 'theme.dart';
-import 'widgets/common.dart';
 
 /// What a kind of comment is called, and its icon.
 (String, IconData) commentKind(String kind) => switch (kind) {

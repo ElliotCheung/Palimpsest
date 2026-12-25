@@ -19,6 +19,7 @@ import '../findings.dart';
 import '../host.dart';
 import '../session.dart';
 import '../view_state.dart';
+import '../words.dart';
 import 'assistant.dart';
 import 'dialogs.dart';
 import 'doc_page.dart';
@@ -34,7 +35,6 @@ import 'side_panes.dart';
 import 'signature.dart';
 import 'start_page.dart';
 import 'theme.dart';
-import 'widgets/common.dart';
 
 const _mark = AssetImage('images/mark.png');
 
