@@ -326,7 +326,7 @@ struct Work {
       }
       in++;
       if (on + 1 < went.size() && at > m.lines[static_cast<size_t>(went[on].back())].origin.y + 0.3f * para.leading)
-        throw stuck ? *stuck : Error("no-room", "There is no room left on the page under this paragraph for another line.");
+        throw stuck ? *stuck : Error("no-room", kNoRoom);
       const int li = went[on].front();
       const Para::Part& part = para.parts[static_cast<size_t>(columnOf(li))];
       spots.push_back({reading.page(li), at, part.left - reading.sheet(li).dx - left, static_cast<int>(on)});
@@ -335,7 +335,7 @@ struct Work {
         if (p.home < 0 || p.nth < 0 || p.kind != LineAtom::G || columnOf(p.home) == start + static_cast<int>(on)) continue;
         const Flow::Call call = flow->calls({reading.page(p.home), reading.number(p.home), p.nth});
         if (call == Flow::Call::Known)
-          throw stuck ? *stuck : Error("no-room", "There is no room left on the page under this paragraph for another line.");
+          throw stuck ? *stuck : Error("no-room", kNoRoom);
         strayed = strayed || call == Flow::Call::Unclear;
       }
     }

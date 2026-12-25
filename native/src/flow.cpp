@@ -68,18 +68,14 @@ constexpr float kShort = 2.5f;  // so many lines short may a column between two 
 
 bool like(float a, float b) { return std::fabs(a - b) <= 0.03f * std::max(std::fabs(a), std::fabs(b)); }
 
-[[noreturn]] void noRoom() {
-  throw Error("no-room", "There is no room left on the page under this paragraph for another line.");
-}
+[[noreturn]] void noRoom() { throw Error("no-room", kNoRoom); }
 // Why text that ran on to another page found no way on from there.
 constexpr const char* kFull = ", and that page is full.";
 constexpr const char* kBarred = ", where something stands in its way.";
 constexpr const char* kFar = ", and every page up to there is full.";
 
-bool isLetter(char32_t ch) {
-  return (ch >= U'a' && ch <= U'z') || (ch >= U'A' && ch <= U'Z') || (ch >= 0xC0 && ch < 0x2000 && ch != 0xD7 && ch != 0xF7) ||
-         isCjk(ch);
-}
+// A letter, or a Chinese or a Japanese sign.
+bool isWritten(char32_t ch) { return isLetter(ch) || isCjk(ch); }
 
 // A page's number standing alone: figures or Roman numerals, with a dash or
 // a bracket either side at most.
@@ -350,8 +346,8 @@ std::shared_ptr<Sketch> sketchIn(const PageModel& m, const Frame& frame) {
       size_t said = 0;
       for (int li : row.lines)
         for (char32_t ch : m.lines[static_cast<size_t>(li)].text) {
-          if (isLetter(ch)) said++;
-          if (isLetter(ch) || (large && ch >= U'0' && ch <= U'9')) row.sign += ch;
+          if (isWritten(ch)) said++;
+          if (isWritten(ch) || (large && ch >= U'0' && ch <= U'9')) row.sign += ch;
         }
       const size_t tall = line.para >= 0 ? m.paras[static_cast<size_t>(line.para)].lines.size() : 1;
       row.heading = !row.prose && said >= 2 && tall <= 3 && line.editable &&
@@ -437,7 +433,7 @@ std::vector<Raised> raisedIn(const PageModel& m, int li) {
   auto end = [&] {
     if (isSign(now.sign)) {
       now.line = li;
-      now.power = isFigure(before) || (isLetter(before) && !isLetter(earlier));
+      now.power = isFigure(before) || (isWritten(before) && !isWritten(earlier));
       out.push_back(now);
     }
     now.sign.clear();
@@ -501,7 +497,7 @@ std::u32string signOf(const PageModel& m, const Sketch::Row& row) {
   }
   // "1. ", "1) ", "1 " or right before its first word; not "1.5" or "1,000".
   const char32_t next = i < text.size() ? text[i] : U' ', after = i + 1 < text.size() ? text[i + 1] : U' ';
-  const bool ends = next == U' ' || next == U')' || next == U']' || next == 0x3015 || next == 0x3011 || next == U':' || isLetter(next) ||
+  const bool ends = next == U' ' || next == U')' || next == U']' || next == 0x3015 || next == 0x3011 || next == U':' || isWritten(next) ||
                     (next == U'.' && !isFigure(after));
   const std::u32string sign = text.substr(from, i - from);
   return ends && isSign(sign) ? sign : std::u32string();
@@ -1134,9 +1130,7 @@ class Bodies {
     const Line& line = m.lines[static_cast<size_t>(row.main)];
     const size_t at = line.text.find_first_not_of(U' ');
     const char32_t first = at == std::u32string::npos ? U' ' : line.text[at];
-    if ((first >= U'0' && first <= U'9') || first == U'*' || first == 0x2020 || first == 0x2021 || first == 0xA7 ||
-        (first >= 0x2460 && first <= 0x2473))
-      return true;
+    if (isFigure(first) || isRound(first) || first == U'*' || first == 0x2020 || first == 0x2021 || first == 0xA7) return true;
     for (const char32_t* word : {U"Note", U"Fig", U"Table", U"Source", U"\u6CE8", U"\u56FE", U"\u5716", U"\u8868"})
       if (line.text.compare(at == std::u32string::npos ? 0 : at, std::char_traits<char32_t>::length(word), word) == 0) return true;
     for (const Thing& thing : body.things) {
@@ -1728,7 +1722,7 @@ bool neighbourOf(Doc& doc, int page, int line, bool after, int* otherPage, int* 
 
 json wholeJson(const Reading& reading) {
   const Para& para = reading.get();
-  json out = paraJson(*reading.model, para);
+  json out = paraJson(para);
   json lines = json::array(), pages = json::array();
   for (int li : para.lines) {
     lines.push_back(reading.number(li));
@@ -2007,7 +2001,7 @@ struct Flow::State {
   std::map<std::pair<int, int>, Mark> named;  // marks the caller gave to lines that stay
   std::map<std::pair<int, int>, int> counted;  // of a mark's number and a column: which part stands there
   std::map<int, float> limits;  // how low the person lets a column's text go
-  std::set<int> looked;         // the pages of which it is known whether a paragraph is cut at the foot of a column
+  mutable std::set<int> looked;  // the pages of which it is known whether a paragraph is cut at the foot of a column
   bool filling = false;         // the first column takes rows back though it became no shorter
   std::set<size_t> pulls;       // the columns that rows came back to
   std::set<size_t> halts;       // and those that none come back to, since something stands in the way after them
@@ -2514,8 +2508,6 @@ struct Flow::State {
     }
   }
 
-  // Whether a sign that may be the mark of a note, where the notes are not
-  // clear, went to another column in a new row.
   // The first page that lines went over to by the look of the pages alone:
   // no paragraph near is cut by a page's foot. -1: there is none.
   int onLooks() const {
@@ -2523,11 +2515,13 @@ struct Flow::State {
       if (stands[i].linked || stands[i].page == stands[i + 1].page) continue;
       bool over = false;
       for (const Cell& cell : stands[i + 1].cells) over = over || cell.from <= static_cast<int>(i);
-      if (over && !const_cast<State*>(this)->runsNear(stands[i].page)) return stands[i + 1].page;
+      if (over && !runsNear(stands[i].page)) return stands[i + 1].page;
     }
     return -1;
   }
 
+  // Whether a sign that may be the mark of a note, where the notes are not
+  // clear, went to another column in a new row.
   bool strayed() const {
     for (const Stand& s : stands)
       for (const Cell& cell : s.cells) {
@@ -2586,7 +2580,7 @@ struct Flow::State {
         if (run.em < 0.85f * line.em && liftOf(run, line) > 0.15f * line.em) {
           bool sign = run.glyphs > 0 && run.glyphs <= 4;
           for (const Atom& atom : run.atoms)
-            for (char32_t ch : atom.text) sign = sign && !isLetter(ch);
+            for (char32_t ch : atom.text) sign = sign && !isWritten(ch);
           if (sign) return false;
         }
       }
@@ -2678,7 +2672,7 @@ struct Flow::State {
 
   // Whether text is known to run on from column to column near a page: a
   // paragraph is cut there. Slides, or a page for each entry, show none.
-  bool runsNear(int page) {
+  bool runsNear(int page) const {
     for (int on = std::max(0, page - kNear); on <= page + kNear && on < bodies.count(); on++) {
       bool& runs = bodies.made(on).runs;
       if (!runs && looked.insert(on).second) {
@@ -3211,7 +3205,6 @@ bool Flow::runs() const {
   state.look(before);
   return before.on && before.nextPage == s.page && before.nextColumn == s.column;
 }
-
 
 void Flow::limit(int on, float y) {
   state_->limits[on] = y;

@@ -657,6 +657,7 @@ void w_squote(fz_context* c, pdf_processor* p, char* s, size_t n) {
 void w_dquote(fz_context* c, pdf_processor* p, float aw, float ac, char* s, size_t n) {
   SAFELY(p, showText(c, p, '"', nullptr, s, n, aw, ac));
 }
+
 // ---- the colour text is painted with ----
 
 void fillWith(pdf_processor* p, Paint paint) {
@@ -825,6 +826,7 @@ void w_Do_form(fz_context* c, pdf_processor* p, const char* name, pdf_obj* form)
 void w_BI(fz_context* c, pdf_processor* p, fz_image* image, const char* colorspace) {
   SAFELY(p, drawThing(c, p, 'b', nullptr, image, nullptr, colorspace));
 }
+
 // ---- shapes ---------------------------------------------------------------
 
 void pathStep(pdf_processor* p, char kind, float a = 0, float b = 0, float cc = 0, float d = 0, float e = 0,
@@ -1179,6 +1181,20 @@ void placeRun(Run& run, const fz_matrix& pageCtm) {
 
 bool isSpace(const std::u32string& text) {
   return text.size() == 1 && (text[0] == U' ' || text[0] == 0xA0);
+}
+
+// The white between two words, however the page makes it.
+bool isGlue(const LineAtom& atom) {
+  return atom.kind == LineAtom::Gap || atom.kind == LineAtom::XGap ||
+         (atom.kind == LineAtom::G && atom.text == U" ");
+}
+int gluesIn(const Line& line) {
+  return static_cast<int>(std::count_if(line.atoms.begin(), line.atoms.end(), isGlue));
+}
+
+// From baseline to baseline, down from the first line to the second.
+float pitchOf(const Line& a, const Line& b) {
+  return -dot(fz_make_point(b.origin.x - a.origin.x, b.origin.y - a.origin.y), a.up);
 }
 
 // Kerns this wide (in ems) read as a space between words.
@@ -1734,8 +1750,7 @@ void buildBlocks(PageModel& model) {
       Block& block = model.blocks[b];
       const Line& last = model.lines[block.lines.back()];
       if (dot(last.dir, line.dir) < 0.9995f) continue;
-      const fz_point d = fz_make_point(line.origin.x - last.origin.x, line.origin.y - last.origin.y);
-      const float down = -dot(d, last.up);  // baseline to baseline
+      const float down = pitchOf(last, line);
       const float em = std::max(last.em, line.em);
       const float ratio = last.em > 0 ? line.em / last.em : 1;
       if (down < 0.3f * em) continue;
@@ -1745,8 +1760,7 @@ void buildBlocks(PageModel& model) {
         // and the paragraphs ask for a second pair before they believe it.
         if (down > 3.0f * em) continue;
         if (block.lines.size() >= 2) {
-          const Line& before = model.lines[block.lines[block.lines.size() - 2]];
-          const float pitch = -dot(fz_make_point(last.origin.x - before.origin.x, last.origin.y - before.origin.y), before.up);
+          const float pitch = pitchOf(model.lines[block.lines[block.lines.size() - 2]], last);
           if (std::fabs(pitch - down) > 0.08f * down) continue;
         } else if (down > 2.6f * em) {
           continue;
@@ -1813,10 +1827,6 @@ float firstWord(const Line& line) {
 }
 
 char32_t lower(char32_t ch) { return (ch >= U'A' && ch <= U'Z') ? ch + 32 : ch; }
-bool letter(char32_t ch) {
-  return (ch >= U'a' && ch <= U'z') || (ch >= U'A' && ch <= U'Z') || (ch >= 0xC0 && ch < 0x2000 && ch != 0xD7 && ch != 0xF7);
-}
-bool hyphen(char32_t ch) { return isHyphen(ch); }
 
 // A hyphen a word is written with: the plain one, and the two Unicode has
 // for it (many journal fonts say U+2010).
@@ -1826,10 +1836,6 @@ bool dash(char32_t ch) { return ch == U'-' || ch == 0x2010 || ch == 0x2011; }
 // line break put there.
 void collectWords(PageModel& model) {
   for (const Line& line : model.lines) wordsIn(line.text, model.words);
-}
-
-float pitchOf(const Line& a, const Line& b) {
-  return -dot(fz_make_point(b.origin.x - a.origin.x, b.origin.y - a.origin.y), a.up);
 }
 
 // Paragraphs whose lines name them (see Mark): the person said which lines
@@ -2002,6 +2008,7 @@ bool labelBefore(const PageModel& model, const Line& line) {
   return std::any_of(model.lines.begin(), model.lines.end(),
                      [&](const Line& one) { return rightBefore(one, line) && onlyLabel(one); });
 }
+
 // Whether a line is such a label: it reads on to the text beside it, and not
 // from the line over it or to the one under it.
 bool labelAlone(const PageModel& model, const Line& line) {
@@ -2010,7 +2017,6 @@ bool labelAlone(const PageModel& model, const Line& line) {
          });
 }
 
-// Which lines read on from one to the next.
 // Whether two lines, one over the other, are cells of two rows of a table and
 // not running text: a rule as wide as more than the upper one is drawn between
 // them, or each has figures of its own beside it, on its baseline.
@@ -2036,13 +2042,14 @@ bool rowsOfTable(const PageModel& model, const Line& a, const Line& b, bool flus
     int digits = 0, letters = 0;
     for (char32_t ch : beside->text) {
       digits += ch >= U'0' && ch <= U'9' ? 1 : 0;
-      letters += letter(ch) || isCjk(ch) ? 1 : 0;
+      letters += isLetter(ch) || isCjk(ch) ? 1 : 0;
     }
     return letters <= 2 && (digits > 0 || beside->text.size() <= 2);
   };
   return figures(a) && figures(b);
 }
 
+// Which lines read on from one to the next.
 void buildParas(PageModel& model) {
   collectWords(model);
   std::vector<Para> marked = markedParas(model);
@@ -2150,9 +2157,7 @@ void buildParas(PageModel& model) {
     bool blockJustified = false;
     for (int li : block.lines) blockJustified = blockJustified || model.lines[li].flushRight;
     auto wrappable = [&](const Line& line) {
-      if (!line.editable || line.text.empty()) return false;
-      // An empty line some programs write as a single space.
-      if (line.text.find_first_not_of(U' ') == std::u32string::npos) return false;
+      if (!line.editable || blank(line)) return false;  // (some programs write an empty line as a single space)
       // Signs with no reading (a root, a tall bracket) move with their words;
       // a line of little else is a formula, and stands as it is.
       size_t unread = 0;
@@ -2168,12 +2173,6 @@ void buildParas(PageModel& model) {
         at += atom.w;
       }
       return true;
-    };
-    auto glues = [](const Line& line) {
-      int n = 0;
-      for (const LineAtom& atom : line.atoms)
-        if (isGlue(atom)) n++;
-      return n;
     };
     auto wordy = [&](const Line& line) {
       int words = 0, run = 0;
@@ -2209,8 +2208,7 @@ void buildParas(PageModel& model) {
         const Line& a = model.lines[block.lines[j]];
         const Line& b = model.lines[block.lines[j + 1]];
         if (cut[j + 1] || !wrappable(a) || !wrappable(b)) break;
-        const fz_point d = fz_make_point(b.origin.x - a.origin.x, b.origin.y - a.origin.y);
-        const float pitch = -dot(d, a.up);
+        const float pitch = pitchOf(a, b);
         if (pitch < 0.3f * a.em) break;  // side by side
         // Far apart, they are one paragraph only if the lines around keep
         // the same distance: a heading over its text does not.
@@ -2249,16 +2247,16 @@ void buildParas(PageModel& model) {
         const bool second = hanging[j] && j == k && std::fabs(startOf(b) - places[j]) < 0.4f * b.em;
         const bool centred = !second && std::fabs(startOf(b) - startOf(a)) > 0.5f * a.em &&
                              std::fabs((startOf(a) + 0.5f * a.x1) - (startOf(b) + 0.5f * b.x1)) < 0.3f * a.em;
-        const bool hangs = j == k && glues(a) >= 4 && startOf(b) <= startOf(a) + 4.0f * a.em && !centred;
-        const bool prose = (glues(a) >= 4 || cjkJoin) && a.x1 >= 0.5f * (right - left) &&
+        const bool hangs = j == k && gluesIn(a) >= 4 && startOf(b) <= startOf(a) + 4.0f * a.em && !centred;
+        const bool prose = (gluesIn(a) >= 4 || cjkJoin) && a.x1 >= 0.5f * (right - left) &&
                            (startOf(b) <= startOf(a) + 0.5f * a.em || hangs);
         // A line set to the margin has words, starts where the next does (or
         // is a first line of several words, set out or in), and fills its
         // block: the cells of a column of figures, set to their right edge,
         // do not.
         const bool aligned = startOf(b) <= startOf(a) + 0.5f * a.em ||
-                             (j == k && glues(a) >= 3 && startOf(b) <= startOf(a) + 4.0f * a.em);
-        const bool flush = a.flushRight && (glues(a) >= 1 || isCjk(a.text.back())) && aligned &&
+                             (j == k && gluesIn(a) >= 3 && startOf(b) <= startOf(a) + 4.0f * a.em);
+        const bool flush = a.flushRight && (gluesIn(a) >= 1 || isCjk(a.text.back())) && aligned &&
                            a.x1 >= 0.5f * (right - left);
         const bool full = flush ||
                           (prose && startOf(a) + a.x1 + space + firstWord(b) > right + 0.02f * a.em);
@@ -2299,16 +2297,13 @@ void buildParas(PageModel& model) {
       if (para.lines.size() > 1) {
         const Line& second = model.lines[para.lines[1]];
         para.left = startOf(second);
-        const fz_point d = fz_make_point(second.origin.x - head.origin.x, second.origin.y - head.origin.y);
-        para.leading = -dot(d, head.up);
+        para.leading = pitchOf(head, second);
       } else {
         para.left = std::min(left, startOf(head));
         para.leading = 1.2f * head.em;
         if (block.lines.size() > 1) {
           const size_t other = k > 0 ? k - 1 : k + 1;
-          const Line& o = model.lines[block.lines[other]];
-          const fz_point d = fz_make_point(o.origin.x - head.origin.x, o.origin.y - head.origin.y);
-          const float pitch = std::fabs(dot(d, head.up));
+          const float pitch = std::fabs(pitchOf(head, model.lines[block.lines[other]]));
           if (pitch > 0.6f * head.em && pitch < 3.0f * head.em) para.leading = pitch;
         }
       }
@@ -2436,8 +2431,8 @@ void wordsIn(const std::u32string& text, std::set<std::u32string>& words) {
   std::u32string word;
   for (size_t i = 0; i <= text.size(); i++) {
     const char32_t ch = i < text.size() ? text[i] : U' ';
-    const bool inner = dash(ch) && !word.empty() && i + 1 < text.size() && letter(text[i + 1]);
-    if (letter(ch)) {
+    const bool inner = dash(ch) && !word.empty() && i + 1 < text.size() && isLetter(text[i + 1]);
+    if (isLetter(ch)) {
       word += lower(ch);
     } else if (inner) {
       word += U'-';
@@ -2448,17 +2443,16 @@ void wordsIn(const std::u32string& text, std::set<std::u32string>& words) {
   }
 }
 
+bool isLetter(char32_t ch) {
+  return (ch >= U'a' && ch <= U'z') || (ch >= U'A' && ch <= U'Z') || (ch >= 0xC0 && ch < 0x2000 && ch != 0xD7 && ch != 0xF7);
+}
+
 bool isCjk(char32_t ch) {
   return (ch >= 0x2E80 && ch <= 0x9FFF) || (ch >= 0xAC00 && ch <= 0xD7AF) || (ch >= 0xF900 && ch <= 0xFAFF) ||
          (ch >= 0xFF00 && ch <= 0xFFEF) || (ch >= 0x20000 && ch <= 0x3FFFF);
 }
 
 bool isHyphen(char32_t ch) { return ch == U'-' || ch == 0xAD || ch == 0x2010; }
-
-bool isGlue(const LineAtom& atom) {
-  return atom.kind == LineAtom::Gap || atom.kind == LineAtom::XGap ||
-         (atom.kind == LineAtom::G && atom.text == U" ");
-}
 
 float startOf(const Line& line) { return dot(line.origin, line.dir); }
 bool upright(const Line& line) { return line.dir.x > 0.999f && line.up.y < -0.999f; }
@@ -2484,22 +2478,22 @@ void readThrough(const PageModel& model, Para& para) {
       join = 1;
       if (last == U' ' || first == U' ' || (isCjk(last) && isCjk(first)) || said == 2) {
         join = 3;
-      } else if (said == 1 && hyphen(last) && end.kind == LineAtom::G && end.text.size() == 1) {
+      } else if (said == 1 && isHyphen(last) && end.kind == LineAtom::G && end.text.size() == 1) {
         join = 2;
         shown--;
-      } else if (hyphen(last) && line.text.size() > 2 && letter(line.text[line.text.size() - 2]) &&
-                 !(first >= U'a' && first <= U'z') && letter(first)) {
+      } else if (isHyphen(last) && line.text.size() > 2 && isLetter(line.text[line.text.size() - 2]) &&
+                 !(first >= U'a' && first <= U'z') && isLetter(first)) {
         // "no-" / "U-turn": the hyphen is the word's own.
         join = 3;
-      } else if (hyphen(last) && line.text.size() > 2 && letter(line.text[line.text.size() - 2]) &&
+      } else if (isHyphen(last) && line.text.size() > 2 && isLetter(line.text[line.text.size() - 2]) &&
                  first >= U'a' && first <= U'z' && line.atoms.back().kind == LineAtom::G &&
                  line.atoms.back().text.size() == 1) {
         // "for-" / "mation": one word, unless the page, or one near it,
         // writes it with the hyphen somewhere else.
         std::u32string tail, headWord;
-        for (size_t c = line.text.size() - 1; c-- > 0 && (letter(line.text[c]) || dash(line.text[c]));)
+        for (size_t c = line.text.size() - 1; c-- > 0 && (isLetter(line.text[c]) || dash(line.text[c]));)
           tail.insert(tail.begin(), dash(line.text[c]) ? U'-' : lower(line.text[c]));
-        for (size_t c = 0; c < next.text.size() && (letter(next.text[c]) || dash(next.text[c])); c++)
+        for (size_t c = 0; c < next.text.size() && (isLetter(next.text[c]) || dash(next.text[c])); c++)
           headWord += dash(next.text[c]) ? U'-' : lower(next.text[c]);
         // A word that has a hyphen already is made of several, and so is
         // its last one: "signal-to-" / "noise".
@@ -2512,7 +2506,7 @@ void readThrough(const PageModel& model, Para& para) {
           // not), and a change that brings the two together says so.
           guess = last != 0xAD && !model.words.count(tail + headWord) ? 1 : 0;
         }
-      } else if ((hyphen(last) || last == 0x2011 || last == 0x2013 || last == 0x2014 || last == U'/') &&
+      } else if ((isHyphen(last) || last == 0x2011 || last == 0x2013 || last == 0x2014 || last == U'/') &&
                  last != 0xAD && before != U' ' && !isCjk(before)) {
         // "1990-" / "1995", "COVID-" / "19", "12–" / "15", "and/" / "or":
         // a line ended there because nothing has to stand between.
@@ -2539,8 +2533,7 @@ bool goesOn(const PageModel& ma, const Para& a, const PageModel& mb, const Para&
   for (size_t i = static_cast<size_t>(a.lastPart()); i < a.lines.size(); i++)
     left = std::min(left, startOf(ma.lines[a.lines[i]]));
   const float width = a.edge - left;
-  int words = 0, signs = 0;
-  for (const LineAtom& atom : foot.atoms) words += isGlue(atom) ? 1 : 0;
+  int words = gluesIn(foot), signs = 0;
   for (char32_t ch : foot.text) signs += isCjk(ch) ? 1 : 0;
   words += signs / 2;  // Chinese and Japanese have no spaces to count
   if (words < 3 || width < 8.0f * foot.em || foot.x1 < 0.6f * width) return false;
@@ -2681,14 +2674,16 @@ std::string drawnAgain(const Shape& shape, const fz_matrix& place, const Paint& 
   return out + " Q\n";
 }
 
+// To a hundredth of a point, as the answers have their numbers.
+static double rounded(float v) { return std::round(static_cast<double>(v) * 100.0) / 100.0; }
+
 json quadJson(const fz_quad& q) {
-  auto r = [](float v) { return std::round(static_cast<double>(v) * 100.0) / 100.0; };
-  return json::array({r(q.ul.x), r(q.ul.y), r(q.ur.x), r(q.ur.y), r(q.lr.x), r(q.lr.y), r(q.ll.x), r(q.ll.y)});
+  return json::array({rounded(q.ul.x), rounded(q.ul.y), rounded(q.ur.x), rounded(q.ur.y),
+                      rounded(q.lr.x), rounded(q.lr.y), rounded(q.ll.x), rounded(q.ll.y)});
 }
 
 json rectJson(const fz_rect& b) {
-  auto r = [](float v) { return std::round(static_cast<double>(v) * 100.0) / 100.0; };
-  return json::array({r(b.x0), r(b.y0), r(b.x1), r(b.y1)});
+  return json::array({rounded(b.x0), rounded(b.y0), rounded(b.x1), rounded(b.y1)});
 }
 
 // `depth` and `top` answer how the stream leaves the graphics state: how
@@ -2987,17 +2982,16 @@ static json caretsOf(const Line& line) {
   std::vector<float> start(line.atoms.size() + 1, 0);
   for (size_t i = 0; i < line.atoms.size(); i++) start[i + 1] = start[i] + line.atoms[i].w;
   json out = json::array();
-  auto r = [](float v) { return std::round(static_cast<double>(v) * 100.0) / 100.0; };
   for (size_t ci = 0; ci < line.text.size(); ci++) {
     const int ai = line.charAtom[ci];
     size_t first = ci;
     while (first > 0 && line.charAtom[first - 1] == ai) first--;
     const float x = start[ai] + line.atoms[ai].w * static_cast<float>(ci - first) /
                                     static_cast<float>(line.atoms[ai].text.size());
-    out.push_back(r(x));
-    if (line.text[ci] > 0xFFFF) out.push_back(r(x));
+    out.push_back(rounded(x));
+    if (line.text[ci] > 0xFFFF) out.push_back(rounded(x));
   }
-  out.push_back(r(start.back()));
+  out.push_back(rounded(start.back()));
   return out;
 }
 
@@ -3020,7 +3014,7 @@ static json fontsOf(const PageModel& model, const Line& line) {
         faceOf(*font, nullptr, &bold, &italic);
         out.push_back({{"from", out.empty() ? 0 : at},
                        {"font", font->baseName},
-                       {"size", std::round(static_cast<double>(em) * 100.0) / 100.0},
+                       {"size", rounded(em)},
                        {"bold", bold},
                        {"italic", italic}});
       }
@@ -3030,8 +3024,7 @@ static json fontsOf(const PageModel& model, const Line& line) {
   return out;
 }
 
-json paraJson(const PageModel& model, const Para& para) {
-  (void)model;
+json paraJson(const Para& para) {
   json at = json::array(), len = json::array();
   for (size_t i = 0; i < para.lines.size(); i++) {
     const int from = units16(para.text, para.at[i]);
@@ -3052,8 +3045,7 @@ json paraJson(const PageModel& model, const Para& para) {
   return out;
 }
 
-json describeModel(Doc& doc, const PageModel& model, bool detail, bool carets) {
-  (void)doc;
+json describeModel(const PageModel& model, bool detail, bool carets) {
   json lines = json::array();
   for (size_t i = 0; i < model.lines.size(); i++) {
     const Line& line = model.lines[i];
@@ -3062,7 +3054,7 @@ json describeModel(Doc& doc, const PageModel& model, bool detail, bool carets) {
         {"line", i},
         {"quad", quadJson(line.quad)},
         {"text", utf8(line.text)},
-        {"size", std::round(static_cast<double>(line.em) * 100.0) / 100.0},
+        {"size", rounded(line.em)},
         {"font", first.font ? first.font->baseName : ""},
         {"block", line.block},
         {"editable", line.editable},
@@ -3115,7 +3107,7 @@ json describeModel(Doc& doc, const PageModel& model, bool detail, bool carets) {
               {"blocks", std::move(blocks)}};
   if (carets) {
     json paras = json::array();
-    for (const Para& para : model.paras) paras.push_back(paraJson(model, para));
+    for (const Para& para : model.paras) paras.push_back(paraJson(para));
     out["paras"] = std::move(paras);
   }
   return out;

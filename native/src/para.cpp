@@ -498,8 +498,7 @@ void shiftBelow(const PageModel& m, const Para& para, float by, std::pair<float,
         const fz_rect box = fz_rect_from_quad(m.lines[i].quad);
         if (box.y0 >= textEnd - 1.0f) under = std::min(under, box.y0);
       }
-      if (lowest + 0.6f * para.leading > under)
-        throw Error("no-room", "There is no room left on the page under this paragraph for another line.");
+      if (lowest + 0.6f * para.leading > under) throw Error("no-room", kNoRoom);
     }
   } else {
     // What follows closely comes up with it, as far as the first stretch of
@@ -798,12 +797,9 @@ std::vector<Token> tokensOf(const std::vector<Piece>& seq, int from, float natur
       const bool wasIdeograph = before && !before->text.empty() && isCjk(before->text[0]);
       // So it may after the hyphen of a word made of several
       // ("tens-of-kilometers-long"), between two letters.
-      auto isLetter = [](const std::u32string& t) {
-        return t.size() == 1 && ((t[0] >= U'a' && t[0] <= U'z') || (t[0] >= U'A' && t[0] <= U'Z') ||
-                                 (t[0] >= 0xC0 && t[0] < 0x2000 && t[0] != 0xD7 && t[0] != 0xF7));
-      };
+      auto oneLetter = [](const std::u32string& t) { return t.size() == 1 && isLetter(t[0]); };
       bool afterHyphen = false;
-      if (before && before->text == U"-" && isLetter(p.text)) {
+      if (before && before->text == U"-" && oneLetter(p.text)) {
         const Piece* earlier = nullptr;
         bool seen = false;
         for (auto it = tokens.back().pieces.rbegin(); it != tokens.back().pieces.rend() && !earlier; ++it) {
@@ -811,7 +807,7 @@ std::vector<Token> tokensOf(const std::vector<Piece>& seq, int from, float natur
           if (!seen) seen = true;
           else earlier = &*it;
         }
-        afterHyphen = earlier && isLetter(earlier->text);
+        afterHyphen = earlier && oneLetter(earlier->text);
         // Read again, a hyphen at a line's end is taken for the
         // break's own unless the word before it has one already. So
         // only there: "tens-of-" / "kilometers-long".

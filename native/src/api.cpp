@@ -12,7 +12,9 @@
 //   open {path, password?}        -> the document's facts, or {doc, locked:true}
 //   unlock {doc, password}        -> its facts            (code wrong-password)
 //   info {doc}                    close {doc}
-//   model {doc, page, detail?}    -> lines of text, drawings and blocks to edit
+//   model {doc, page, detail?, carets?}       -> lines of text, drawings and
+//        blocks to edit; with carets also the paragraphs, and of each line
+//        where a caret stands in it and its fonts
 //   text {doc, page}              -> the page as it reads, in blocks and lines
 //   tables {doc, page}            -> tables: box, rows of cells
 //   picture {doc, page, scale?, clip?}        -> {png (base64), width, height}
@@ -66,6 +68,11 @@
 //        {list: [{title, to, level?}], anew?}   -> made: several at once
 //        An entry is named by its number; under 0 is the list itself, after 0
 //        the first place there. What stands under an entry goes with it.
+//   editLinks {doc, parts?: [{page, boxes}], change?: [{page, link}],
+//        drop?: [{page, link}], uri? | to?: {page, y}}    new links, others
+//        that lead elsewhere from now on, or fewer; link is a number of links
+//   runOn {doc, on}               whether words that find no room go on to a
+//        page that only looks like the next one of the text
 //   addComment {doc, kind, parts: [{page, boxes | quads, revision?}] |
 //        page, x, y (kind note), text?, color?: [r, g, b], author?}
 //        -> made: [{page, comment}]
@@ -81,13 +88,13 @@
 //   save {doc, path?, protect?: keep|none|password, userPassword?, ownerPassword?}
 //        copy?: true writes a copy and leaves the document on its own file
 //   fonts {doc, page}             config {fontFolders: [...]}
+//   version {}
 //
 // A protected file that was not opened with its owner password keeps to what
 // its owner allowed: a change, a filled field or a change of protection is
 // refused with the code "restricted". unlock with the owner password lifts
 // that; info says so in restricted, mayChange, mayComment, mayArrange (the
 // contents), mayCopy and mayPrint.
-//   version {}
 //
 // palimpsest_render takes {doc, page, scale, clip?, dark?} and returns RGBA
 // pixels, four bytes each, rows top to bottom; null on failure. dark
@@ -132,14 +139,12 @@ json dispatch(const json& request) {
   };
   if (op == "unlock") return unlockDocument(doc, request);
   if (op == "info") return documentInfo(doc);
-  // Whether words that find no room go on to a page that only looks like the
-  // next one of the text.
   if (op == "runOn") {
     doc.stays = !request.value("on", true);
     return json::object();
   }
   if (doc.locked) throw Error("locked", "This file needs its password first.");
-  if (op == "model") return describeModel(doc, *modelOf(doc, pageOf(doc, request)), request.value("detail", false),
+  if (op == "model") return describeModel(*modelOf(doc, pageOf(doc, request)), request.value("detail", false),
                          request.value("carets", false));
   if (op == "paragraph") return paragraphAt(doc, request);
   if (op == "text") return pageText(doc, request);

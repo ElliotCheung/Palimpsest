@@ -466,7 +466,8 @@ void copyRule(Doc& doc, int from, const PathInfo& path, int to, float dx, float 
 // that is set anew, if one is; `flow`: what becomes of the text after it.
 void carryLinks(Doc& doc, const Changes& changes, const Anew* anew = nullptr, const Flow* flow = nullptr);
 
-// Why text that goes on in another column finds no place there.
+// Why text finds no place under its paragraph, or in another column.
+inline constexpr const char* kNoRoom = "There is no room left on the page under this paragraph for another line.";
 inline constexpr const char* kTooFarOut =
     "This block reaches so far out of its column that its text would leave the page in the next one.";
 // Said when a sign that may call for a note went to another page than that.

@@ -545,9 +545,9 @@ void rewritePage(Doc& doc, int page, const Mods& mods);
 // PathMod are, in colours that go by their names on that page.
 std::string drawnAgain(const Shape& shape, const fz_matrix& place, const Paint& fill, const Paint& stroke);
 std::string numbers(std::initializer_list<float> values);  // as a content stream has them
-json describeModel(Doc& doc, const PageModel& model, bool detail, bool carets = false);
+json describeModel(const PageModel& model, bool detail, bool carets = false);
+bool isLetter(char32_t ch);  // of an alphabet; a Chinese or a Japanese sign is none
 bool isCjk(char32_t ch);
-bool isGlue(const LineAtom& atom);
 bool isHyphen(char32_t ch);
 // The words of a line of text, in small letters, into `words`: a word
 // written with a hyphen inside is one word ("time-dependent").
@@ -556,7 +556,7 @@ void ensureOwnResources(Doc& doc, pdf_page* page);
 // The picture the page's draw number `op` shows, kept for the caller to
 // drop; null when that draw shows none.
 fz_image* imageOfDraw(Doc& doc, int page, int op);
-json paraJson(const PageModel& model, const Para& para);
+json paraJson(const Para& para);
 
 // edit.cpp
 json editLine(Doc& doc, const json& request);

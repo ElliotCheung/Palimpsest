@@ -13,9 +13,10 @@ namespace palimpsest {
 
 namespace {
 
-bool wordly(char32_t ch) {
-  return (ch >= U'a' && ch <= U'z') || (ch >= U'A' && ch <= U'Z') || (ch >= U'0' && ch <= U'9') || ch == U'\'' || ch == 0x2019 ||
-         (ch >= 0xC0 && ch < 0x2000 && ch != 0xD7 && ch != 0xF7);
+// Whether it starts and ends with a letter, a figure or an apostrophe.
+bool ofWord(const std::u32string& text) {
+  auto is = [](char32_t ch) { return isLetter(ch) || (ch >= U'0' && ch <= U'9') || ch == U'\'' || ch == 0x2019; };
+  return !text.empty() && is(text.front()) && is(text.back());
 }
 
 }  // namespace
@@ -40,7 +41,7 @@ void Anew::row(const std::vector<Piece>& pieces, const Place& at, fz_point dir, 
     letter.kern = p.kind == LineAtom::K;
     letter.x1 = letter.ink ? letter.x0 + p.w : x;
     letter.em = p.em;
-    letter.word = letter.ink && !p.text.empty() && wordly(p.text.front()) && wordly(p.text.back());
+    letter.word = letter.ink && ofWord(p.text);
     letters.push_back(letter);
   }
 }
@@ -63,7 +64,7 @@ void Anew::line(int li) {
     letter.ink = atom.kind == LineAtom::G && atom.text != U" ";
     letter.kern = atom.kind == LineAtom::K;
     if (atom.run >= 0) letter.em = m.runs[static_cast<size_t>(atom.run)].em;
-    letter.word = letter.ink && !atom.text.empty() && wordly(atom.text.front()) && wordly(atom.text.back());
+    letter.word = letter.ink && ofWord(atom.text);
     letters.push_back(letter);
   }
 }
@@ -276,6 +277,7 @@ std::vector<Rule> rulesOf(const PageModel& m, int li) {
   std::stable_sort(out.begin(), out.end(), [](const Rule& a, const Rule& b) { return a.x0 < b.x0; });
   return out;
 }
+
 bool carries(const PathInfo& path) { return path.shape && path.shape->loose; }
 
 namespace {

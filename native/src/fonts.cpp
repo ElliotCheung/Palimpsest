@@ -310,6 +310,12 @@ std::string normal(const std::string& name) {
   return out;
 }
 
+// Whether an upright face of the usual weight calls itself so (as `normal`
+// writes it).
+bool plainStyle(const std::string& style) {
+  return style.empty() || style == "regular" || style == "roman" || style == "book" || style == "normal";
+}
+
 uint32_t be32(const unsigned char* p) { return (uint32_t(p[0]) << 24) | (p[1] << 16) | (p[2] << 8) | p[3]; }
 uint16_t be16(const unsigned char* p) { return static_cast<uint16_t>((p[0] << 8) | p[1]); }
 
@@ -470,8 +476,7 @@ struct FontIndex {
       keys.insert(normal(f.full));
       keys.insert(normal(f.family + f.style));
       const std::string style = normal(f.style);
-      if (style.empty() || style == "regular" || style == "roman" || style == "book" || style == "normal")
-        keys.insert(normal(f.family));
+      if (plainStyle(style)) keys.insert(normal(f.family));
       for (const std::string& k : keys)
         if (!k.empty()) byName.emplace(k, i);
     }
@@ -773,11 +778,20 @@ namespace {
 
 bool boldName(const std::string& lower) {
   return contains(lower, "bold") || contains(lower, "black") || contains(lower, "heavy") || contains(lower, "cmbx") ||
-         contains(lower, "semibold") || contains(lower, "demi");
+         contains(lower, "demi");
 }
 bool italicName(const std::string& lower) {
   return contains(lower, "italic") || contains(lower, "oblique") || contains(lower, "cmti") || contains(lower, "cmsl") ||
          contains(lower, "cmmi") || contains(lower, "slant");
+}
+
+// The files of a font; those of Latin Modern for a Computer Modern font that
+// has none.
+std::vector<const FontFile*> filesOf(FontIndex& index, const std::string& name) {
+  std::vector<const FontFile*> out = index.named(name);
+  if (!out.empty()) return out;
+  const std::string modern = latinModernFor(name);
+  return modern.empty() ? out : index.named(modern);
 }
 
 // The faces of a family: every file whose family is `family`.
@@ -805,11 +819,7 @@ bool faceOf(const FontInfo& font, std::string* family, bool* bold, bool* italic)
   const int flags = font.desc ? font.desc->flags : 0;
   if (bold) *bold = boldName(lower) || (flags & (1 << 18)) != 0;
   if (italic) *italic = italicName(lower) || (flags & 64) != 0;
-  std::vector<const FontFile*> named = index.named(font.baseName);
-  if (named.empty()) {
-    const std::string modern = latinModernFor(font.baseName);
-    if (!modern.empty()) named = index.named(modern);
-  }
+  const std::vector<const FontFile*> named = filesOf(index, font.baseName);
   if (named.empty()) return false;
   if (family) *family = named.front()->family;
   return true;
@@ -832,8 +842,7 @@ Donor* donorNamed(Doc& doc, pdf_page* page, const std::string& family, bool bold
     if (b != bold || i != italic) continue;
     int score = 1;
     const std::string only = normal(f->style);
-    if (only.empty() || only == "regular" || only == "roman" || only == "book" || only == "normal" || only == "bold" ||
-        only == "italic" || only == "bolditalic" || only == "oblique" || only == "boldoblique")
+    if (plainStyle(only) || only == "bold" || only == "italic" || only == "bolditalic" || only == "oblique" || only == "boldoblique")
       score = 3;
     else if (!contains(only, "condensed") && !contains(only, "narrow") && !contains(only, "light") &&
              !contains(only, "caps") && !contains(only, "unslanted"))
@@ -896,11 +905,7 @@ json fontReport(Doc& doc, const json& request) {
     if (!run.font || fonts.count(run.font->rawName)) continue;
     const FontInfo& f = *run.font;
     json j = {{"name", f.baseName}, {"embedded", f.embedded}, {"subset", f.rawName != f.baseName}};
-    auto named = index.named(f.baseName);
-    if (named.empty()) {
-      const std::string modern = latinModernFor(f.baseName);
-      if (!modern.empty()) named = index.named(modern);
-    }
+    const std::vector<const FontFile*> named = filesOf(index, f.baseName);
     if (!named.empty()) j["file"] = named.front()->path;
     fonts[f.rawName] = std::move(j);
   }
