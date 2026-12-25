@@ -4,7 +4,7 @@
 PowerShell 7.
 
 ```powershell
-./tool/bootstrap_flutter.ps1   # once: the pinned Flutter SDK (3.47.5)
+./tool/bootstrap_flutter.ps1   # once: the pinned Flutter SDK (3.47.9)
 ./tool/fetch_mupdf.ps1         # once: MuPDF 1.28.7, checked by SHA-256
 ./tool/build.ps1               # engine, tests, and the app
 ```
@@ -28,6 +28,10 @@ that folder packed), or `app/build/macos/Build/Products/Release/Palimpsest.app`
 (`dist/Palimpsest-<version>-macos-arm64.zip`, or `-macos-x64.zip` on an Intel
 Mac). An Intel Mac builds MuPDF from its source first, which takes some minutes,
 once: there is no prebuilt one for it.
+
+The build takes the Flutter it finds, so run `tool/bootstrap_flutter` again when
+the pinned version moves: another version that is there is put aside as
+`flutter-<version>`, and can be deleted.
 
 What differs by system:
 

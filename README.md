@@ -64,13 +64,13 @@ what to do when it does not connect. Nothing listens on the network.
 ## Building
 
 ```powershell
-./tool/bootstrap_flutter.ps1   # Windows, once: the pinned Flutter
+./tool/bootstrap_flutter.ps1   # Windows: the pinned Flutter, once and when its version moves
 ./tool/fetch_mupdf.ps1         # once: MuPDF
 ./tool/build.ps1               # the engine, tests and the app
 ```
 
 ```bash
-export PATH="$(tool/bootstrap_flutter.sh):$PATH"   # Linux and macOS, once: the pinned Flutter
+export PATH="$(tool/bootstrap_flutter.sh):$PATH"   # Linux and macOS: the same
 tool/fetch_mupdf.sh                                # once: MuPDF
 tool/build.sh --package                            # the engine, tests, the app and a package in dist/
 ```
