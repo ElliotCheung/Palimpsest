@@ -11,6 +11,7 @@ import '../session.dart';
 import '../view_state.dart';
 import 'assistant.dart' show AssistantOnPage, AssistantTag;
 import 'doc_page.dart' show DocActions;
+import 'keys.dart';
 import 'page_images.dart';
 import 'page_sheet.dart';
 import 'theme.dart';
@@ -87,16 +88,19 @@ class _DocViewerState extends State<DocViewer> {
     super.initState();
     _vertical.addListener(_scrolled);
     _listen(session);
+    widget.view.go = _go;
   }
 
   void _listen(DocSession session) {
     session.jump.addListener(_jump);
+    session.look.addListener(_look);
     session.addListener(_followCaret);
     session.caretMoves.addListener(_followCaret);
   }
 
   void _unlisten(DocSession session) {
     session.jump.removeListener(_jump);
+    session.look.removeListener(_look);
     session.removeListener(_followCaret);
     session.caretMoves.removeListener(_followCaret);
   }
@@ -113,6 +117,7 @@ class _DocViewerState extends State<DocViewer> {
   @override
   void dispose() {
     _unlisten(session);
+    if (widget.view.go == _go) widget.view.go = null;
     _vertical.dispose();
     _horizontal.dispose();
     super.dispose();
@@ -120,6 +125,9 @@ class _DocViewerState extends State<DocViewer> {
 
   double get _widest =>
       session.info.sizes.fold(1.0, (w, s) => math.max(w, s.$1));
+
+  double get _tallest =>
+      session.info.sizes.fold(1.0, (h, s) => math.max(h, s.$2));
 
   /// Where each page starts, for the zoom in use.
   void _layOut(double zoom) {
@@ -184,6 +192,69 @@ class _DocViewerState extends State<DocViewer> {
     } else {
       WidgetsBinding.instance.addPostFrameCallback((_) => go());
     }
+  }
+
+  /// The page at the head of the window.
+  int get _headPage => _pageAt(_vertical.offset + _covered.top + DocViewer.gap);
+
+  /// One step through the pages, as a key asks for it.
+  void _go(Go go) {
+    if (!_vertical.hasClients || _tops.isEmpty) return;
+    const line = 48.0;
+    final seen = _viewport - _covered.vertical;
+    // A line or two of the last screen stays in view, to read on from.
+    final screen = math.max(line, seen - line);
+    // Beside the page there is nothing to see: the keys turn pages then.
+    final wide =
+        _horizontal.hasClients && _horizontal.position.maxScrollExtent > 0;
+    switch (go) {
+      case Go.up:
+        _by(_vertical, -line);
+      case Go.down:
+        _by(_vertical, line);
+      case Go.left when wide:
+        _by(_horizontal, -line);
+      case Go.right when wide:
+        _by(_horizontal, line);
+      case Go.screenBack:
+        _by(_vertical, -screen);
+      case Go.screenOn:
+        _by(_vertical, screen);
+      case Go.left || Go.pageBack:
+        _toHead(_headPage - 1);
+      case Go.right || Go.pageOn:
+        _toHead(_headPage + 1);
+      case Go.first:
+        _to(_vertical, 0);
+      case Go.last:
+        _to(_vertical, _vertical.position.maxScrollExtent);
+    }
+  }
+
+  static void _by(ScrollController scroll, double by) =>
+      _to(scroll, scroll.offset + by);
+
+  static void _to(ScrollController scroll, double to) =>
+      scroll.jumpTo(to.clamp(0.0, scroll.position.maxScrollExtent));
+
+  /// Puts the head of [page] at the head of the window.
+  void _toHead(int page) =>
+      _to(_vertical, _tops[page.clamp(0, _tops.length - 1)] - 8 - _covered.top);
+
+  /// Brings a box of a page into view, if it is not.
+  void _look() {
+    final at = session.look.value;
+    if (at == null) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || at.page >= _tops.length || !_vertical.hasClients) return;
+      final top = _tops[at.page] - _vertical.offset - _covered.top;
+      _reveal(
+        _vertical,
+        top + at.box.top * _zoom,
+        top + at.box.bottom * _zoom,
+        _covered.vertical,
+      );
+    });
   }
 
   /// Where [caret] is in the part of the window that shows the pages.
@@ -263,7 +334,10 @@ class _DocViewerState extends State<DocViewer> {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted || !_vertical.hasClients || page >= _tops.length) return;
       final half = _covered.top + (_viewport - _covered.vertical) / 2;
-      final target = _tops[page] + within * _zoom - half;
+      // Where all of a page is to be seen, it starts at the head.
+      final target = widget.view.fitPage
+          ? _tops[page] - 8 - _covered.top
+          : _tops[page] + within * _zoom - half;
       _vertical.jumpTo(target.clamp(0.0, _vertical.position.maxScrollExtent));
       if (_horizontal.hasClients) {
         final view = _horizontal.position;
@@ -284,6 +358,16 @@ class _DocViewerState extends State<DocViewer> {
     final view = _horizontal.position;
     return (view.pixels + view.viewportDimension / 2) /
         (view.maxScrollExtent + view.viewportDimension);
+  }
+
+  /// A press on the pages takes the keys from a button that Tab went to, so
+  /// that Space goes on through the pages and not back to that button.
+  void _takeKeys() {
+    final focus = FocusManager.instance.primaryFocus;
+    if (focus == null || session.typing != null || fieldHasKeys) return;
+    if (focus.context?.findAncestorWidgetOfExactType<HoverButton>() != null) {
+      focus.unfocus();
+    }
   }
 
   void _signal(PointerSignalEvent event) {
@@ -307,6 +391,13 @@ class _DocViewerState extends State<DocViewer> {
             constraints.maxWidth - covered.horizontal - 2 * DocViewer.margin;
         final zoom = view.fitWidth
             ? (room / widest).clamp(ViewState.minZoom, ViewState.fitMost)
+            : view.fitPage
+            ? math
+                  .min(
+                    room / widest,
+                    (constraints.maxHeight - covered.vertical - 16) / _tallest,
+                  )
+                  .clamp(ViewState.minZoom, ViewState.maxZoom)
             : view.zoom;
         if (zoom != _zoom ||
             covered.top != _covered.top ||
@@ -371,6 +462,7 @@ class _DocViewerState extends State<DocViewer> {
           groupId: TypingField.group,
           child: Listener(
             onPointerSignal: _signal,
+            onPointerDown: (_) => _takeKeys(),
             child: ColoredBox(
               color: context.chrome,
               child: Stack(
@@ -417,6 +509,7 @@ class _DocViewerState extends State<DocViewer> {
                           onLink: widget.onAddLink,
                           onUndo: widget.onUndo,
                           onRedo: widget.onRedo,
+                          onGo: _go,
                         ),
                       );
                     },

@@ -8,7 +8,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:palimpsest/engine.dart';
 import 'package:palimpsest/session.dart';
 import 'package:palimpsest/ui/dialogs.dart';
-import 'package:paper_clay/look.dart' show AppKeys;
+import 'package:palimpsest/ui/keys.dart';
 
 import 'support.dart';
 
@@ -628,8 +628,8 @@ void main() {
     }
 
     final was = middle();
-    for (final way in ['Larger (Ctrl +)', 'Larger (Ctrl +)']) {
-      await tester.tap(find.byTooltip(AppKeys.name(way)));
+    for (var i = 0; i < 2; i++) {
+      await tester.tap(find.byTooltip('Larger (${keyName('Ctrl +')})'));
       await tester.pumpAndSettle();
       expect(session.page, 2);
       expect(middle(), closeTo(was, 0.01));

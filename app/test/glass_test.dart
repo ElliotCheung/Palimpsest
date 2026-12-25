@@ -10,6 +10,7 @@ import 'package:fluent_ui/fluent_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:palimpsest/session.dart';
+import 'package:palimpsest/ui/keys.dart';
 import 'package:palimpsest/ui/viewer.dart';
 import 'package:paper_clay/window.dart';
 
@@ -85,7 +86,7 @@ void main() {
     }
 
     final before = middle();
-    await tester.tap(find.byTooltip(AppKeys.name('Larger (Ctrl +)')));
+    await tester.tap(find.byTooltip('Larger (${keyName('Ctrl +')})'));
     await tester.pumpAndSettle();
     expect(middle(), moreOrLessEquals(before, epsilon: .01));
     await closeShell(tester);
@@ -129,11 +130,11 @@ void main() {
     await openShell(tester, file: data('book.pdf'), look: macLook);
     final here = AppKeys.mac;
     addTearDown(() => AppKeys.mac = here);
-    await tester.tap(find.byTooltip(AppKeys.name('Larger (Ctrl +)')));
+    await tester.tap(find.byTooltip('Larger (${keyName('Ctrl +')})'));
     AppKeys.mac = true;
     await tester.pumpAndSettle();
-    expect(find.byTooltip('Larger (⌘ +)'), findsOneWidget);
-    expect(find.byTooltip('Find words in the file (⌘ F)'), findsOneWidget);
+    expect(find.byTooltip('Larger (⌘+)'), findsOneWidget);
+    expect(find.byTooltip('Find words in the file (⌘F)'), findsOneWidget);
     await closeShell(tester);
   });
 

@@ -199,7 +199,9 @@ sealed class Placing {
 
 /// New text: a click starts it there, a drag gives it a width to wrap to.
 class PlacingText extends Placing {
-  const PlacingText();
+  /// What it says to begin with: words that were copied and are put in.
+  final String words;
+  const PlacingText([this.words = '']);
 }
 
 /// A picture from [file]. A [signature] is the person's own, drawn or
@@ -289,7 +291,13 @@ class PickedText extends Picked {
   final int page;
   final List<Quad> quads;
   final String text;
-  PickedText(this.page, this.quads, this.text);
+
+  /// What is selected of the pages after it, when all of the file is.
+  final Map<int, List<Quad>> after;
+  PickedText(this.page, this.quads, this.text, {this.after = const {}});
+
+  List<Quad> on(int page) =>
+      page == this.page ? quads : after[page] ?? const [];
 }
 
 /// A comment on a page, picked to be read, answered to or changed.
@@ -355,7 +363,7 @@ class Typing {
   /// What is selected of the text, with the caret at [extent]: places in
   /// [want]. The keys, the pages and the controls under them all go by it;
   /// [DocSession.moveCaret] sets it.
-  int base = 0, extent = 0;
+  int base, extent;
   int get from => math.min(base, extent);
   int get to => math.max(base, extent);
 
@@ -409,16 +417,20 @@ class Typing {
   Set<int> others = const {};
 
   Typing(this.page, this.line, this.start, this._head)
-    : want = start.text,
+    : base = 0,
+      extent = 0,
+      want = start.text,
       shown = start.text,
       good = start.text,
       para = start,
       fresh = null;
 
-  Typing.fresh(this.page, NewText this.fresh)
+  Typing.fresh(this.page, NewText this.fresh, {String words = ''})
     : line = -1,
       start = PagePara.none,
-      want = '',
+      want = words,
+      base = words.length,
+      extent = words.length,
       shown = '',
       good = '',
       para = PagePara.none,
@@ -632,6 +644,7 @@ class DocSession extends ChangeNotifier {
     _disposed = true;
     _letGo();
     jump.dispose();
+    look.dispose();
     place.dispose();
     busy.dispose();
     unplaced.dispose();
@@ -956,14 +969,47 @@ class DocSession extends ChangeNotifier {
   /// Where the viewer is asked to go; it listens.
   final jump = ValueNotifier<Jump?>(null);
 
+  /// What the viewer is asked to have in view. It goes no farther than it has
+  /// to for it.
+  final look = ValueNotifier<({int page, Box box})?>(null);
+
   void goTo(int page, {double? y}) {
     if (page < 0 || page >= pageCount) return;
+    if (_before.lastOrNull != place.value) _before.add(place.value);
+    if (_before.length > 100) _before.removeAt(0);
+    _beyond.clear();
+    _goTo(page, y);
+  }
+
+  void _goTo(int page, double? y) {
     jump.value = Jump(page, y);
     this.page = page;
   }
 
+  // Where the person was before each jump, and where they came back from.
+  final _before = <PlaceInView>[], _beyond = <PlaceInView>[];
+
+  bool get canGoBack => _before.isNotEmpty;
+  bool get canGoForth => _beyond.isNotEmpty;
+
+  /// Goes to where the person was before the last jump: from what a link led
+  /// to back to the link.
+  void goBack() => _return(_before, _beyond);
+  void goForth() => _return(_beyond, _before);
+
+  void _return(List<PlaceInView> from, List<PlaceInView> to) {
+    if (from.isEmpty) return;
+    final at = from.removeLast();
+    to.add(place.value);
+    if (at.page < pageCount) _goTo(at.page, at.top ? null : at.y);
+  }
+
   Picked? _picked;
   Picked? get picked => _picked;
+
+  /// Puts back what the mouse has hold of, as if it had not been taken; set
+  /// while a drag on a page goes on.
+  void Function()? stopDrag;
 
   void pick(Picked? value) {
     if (!identical(value, _picked)) _leave(_picked);
@@ -1098,7 +1144,8 @@ class DocSession extends ChangeNotifier {
     }
     final all = t.from == t.to;
     final from = all ? 0 : t.from, to = all ? t.want.length : t.to;
-    final found = <LineFont>[];
+    // Spaces may be of another size, which nobody sees: the letters say it.
+    final found = <LineFont>[], spaces = <LineFont>[];
     for (var slot = 0; slot < t.para.lines.length; slot++) {
       final line = lineNow(t.para.pages[slot], t.para.lines[slot]);
       if (line == null) continue;
@@ -1109,11 +1156,16 @@ class DocSession extends ChangeNotifier {
         final b = i + 1 < line.fonts.length
             ? start + line.fonts[i + 1].from
             : end;
-        if (a < to && b > from) found.add(f);
+        if (a >= to || b <= from) continue;
+        final letters = t.para.text.substring(
+          a,
+          math.min(b, t.para.text.length),
+        );
+        (letters.trim().isEmpty ? spaces : found).add(f);
       }
     }
     T? same<T>(T Function(LineFont f) of) {
-      final values = {for (final f in found) of(f)};
+      final values = {for (final f in found.isEmpty ? spaces : found) of(f)};
       return values.length == 1 ? values.single : null;
     }
 
@@ -1382,8 +1434,14 @@ class DocSession extends ChangeNotifier {
 
   /// Starts new text on [page] with its top left corner at ([x], [y]); with
   /// a [width] its words are set to it. Nothing is on the page until
-  /// something is typed.
-  Future<Typing?> putText(int page, double x, double y, {double? width}) async {
+  /// something is typed, or it has [words] to begin with.
+  Future<Typing?> putText(
+    int page,
+    double x,
+    double y, {
+    double? width,
+    String words = '',
+  }) async {
     await _finish();
     _mayType();
     final m = await model(page);
@@ -1400,9 +1458,14 @@ class DocSession extends ChangeNotifier {
     _letGo();
     _picked = null;
     _tool = Tool.edit;
-    _typing = Typing.fresh(page, NewText(x, y, width: width, size: size));
+    final typing = _typing = Typing.fresh(
+      page,
+      NewText(x, y, width: width, size: size),
+      words: words,
+    );
     _changed();
-    return _typing;
+    if (words.isNotEmpty) unawaited(_follow().catchError((_) {}));
+    return typing;
   }
 
   /// The paragraph now reads [text]: the page follows, a moment later.
@@ -2134,6 +2197,81 @@ class DocSession extends ChangeNotifier {
     _changed();
   }
 
+  /// Selects all the text of the file, page after page. False where there is
+  /// none. Something else that is picked meanwhile ends it.
+  Future<bool> selectAll() async {
+    final all = <int, List<Quad>>{}, words = <String>[];
+    final was = _picked;
+    for (var page = 0; page < pageCount; page++) {
+      final r = await _serial(() {
+        final (width, height) = info.sizes[page];
+        return engine.call('select', {
+          'doc': doc,
+          'page': page,
+          'a': [-1, -1],
+          'b': [width + 1, height + 1],
+          'unit': 'chars',
+        });
+      });
+      if (_disposed || _tool != Tool.read || !identical(_picked, was)) {
+        return true;
+      }
+      final quads = [for (final q in r['quads'] as List) Quad.fromJson(q)];
+      if (quads.isEmpty) continue;
+      all[page] = quads;
+      words.add(r['text'] as String? ?? '');
+    }
+    if (all.isEmpty) return false;
+    final first = all.keys.first;
+    pick(PickedText(first, all.remove(first)!, words.join('\n'), after: all));
+    return true;
+  }
+
+  /// Picks every block and picture of the page in view.
+  Future<void> pickAll() async {
+    final m = await model(_page);
+    if (_disposed) return;
+    pick(
+      PickedSeveral.of(m.page, m.lines, [
+        for (final d in m.drawings)
+          if (d.isImage) d,
+      ], m),
+    );
+  }
+
+  /// The words of what is picked, to be copied: each block's as its paragraph
+  /// reads, without the breaks between its lines. Empty for a picture.
+  Future<String> wordsOf(Picked picked) async {
+    if (picked is PickedText) return picked.text;
+    final lines = switch (picked) {
+      PickedLine(:final line) => [line],
+      PickedBlock(:final lines) || PickedSeveral(:final lines) => lines,
+      _ => const <PageLine>[],
+    };
+    if (lines.isEmpty) return '';
+    final m = await model(picked.page);
+    final said = <String>[], done = <int>{};
+    for (final line in lines) {
+      if (!done.add(line.line)) continue;
+      final para = m.paraOf(line);
+      final slot = para?.lines.indexOf(line.line) ?? -1;
+      if (para == null || slot < 0) {
+        said.add(line.text);
+        continue;
+      }
+      // As many of the lines after it as are picked too.
+      var last = slot;
+      while (last + 1 < para.lines.length &&
+          lines.any((l) => l.line == para.lines[last + 1])) {
+        done.add(para.lines[++last]);
+      }
+      said.add(
+        para.text.substring(para.at[slot], para.at[last] + para.len[last]),
+      );
+    }
+    return said.join('\n');
+  }
+
   // -------------------------------------------------------------------
   // Comments: what the person, or anybody else, put over the pages.
 
@@ -2219,11 +2357,15 @@ class DocSession extends ChangeNotifier {
     };
     if (_typing != null) return [for (final p in typedPlaces) boxed(p)];
     return switch (_picked) {
-      PickedText(:final page, :final quads) => [
-        {
-          'page': page,
-          'quads': [for (final q in quads) q.points],
-        },
+      PickedText(:final page, :final quads, :final after) => [
+        for (final (page, quads) in [
+          (page, quads),
+          for (final e in after.entries) (e.key, e.value),
+        ])
+          {
+            'page': page,
+            'quads': [for (final q in quads) q.points],
+          },
       ],
       final PickedBlock b => [for (final p in placesOf(b)) boxed(p)],
       final PickedLine l => [for (final p in placesOf(l)) boxed(p)],
@@ -3281,6 +3423,35 @@ class DocSession extends ChangeNotifier {
       'on': ?on,
     }),
   );
+
+  /// Goes from field [at] to the next one of the form, or [back] to the one
+  /// before, over all pages and round the ends. With [value], what was typed
+  /// is filled in first.
+  Future<void> nextField(
+    PickedField at, {
+    bool back = false,
+    String? value,
+  }) async {
+    if (value != null && value != at.field.value) {
+      await setField(at.page, at.field.widget, value: value);
+    }
+    for (var turn = 0; turn <= pageCount; turn++) {
+      final page = (at.page + (back ? -turn : turn)) % pageCount;
+      await extras(page);
+      if (_disposed) return;
+      var fields = fieldsNow(page).where((f) => f.fillable).toList();
+      if (back) fields = fields.reversed.toList();
+      if (turn == 0) {
+        final here = fields.indexWhere((f) => f.widget == at.field.widget);
+        fields = fields.sublist(here + 1);
+      }
+      if (fields.firstOrNull case final next?) {
+        pick(PickedField(page, next));
+        look.value = (page: page, box: next.box);
+        return;
+      }
+    }
+  }
 
   Future<StepNote?> undo() => _undoRedo('undo');
   Future<StepNote?> redo() => _undoRedo('redo');

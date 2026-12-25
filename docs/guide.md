@@ -2,6 +2,13 @@
 
 - **View**: any PDF MuPDF reads, damaged ones repaired on the way; pages,
   contents, links, search, zoom, text selection and copy.
+- **Keys and pointers of your system**: the keys that programs on Windows, Linux
+  or a Mac have, and a mouse pointer that says what a click or a drag would do
+  before you press. F1 lists the keys; [keys and pointers](keys-and-pointers.md)
+  has all of them, for each system. Below, Ctrl stands for ⌘ on a Mac.
+- **Getting about**: Space and Page Down go a window on, the arrow keys a little,
+  Home and End to both ends of the file. Alt Left (⌘[ on a Mac) goes back to where
+  you clicked a link. Ctrl+9 shows all of a page, Ctrl+0 the width of it.
 - **Dark pages**: in the dark theme pages turn dark too, with light words on
   dark paper. Other colours keep their hue, scans and charts go dark with the
   page, and photographs and maps keep their colours. Only the window shows it:
@@ -51,12 +58,17 @@
 - **Fonts**: while you type, the bar under the page sets what is selected (or
   the whole paragraph) in another font family of your computer, another size,
   bold or italic.
+- **Copy and paste**: Ctrl+A selects all the text of the file, or while you edit
+  everything on the page. What is picked is copied as its paragraphs read, without
+  the breaks between lines; Ctrl+X takes it off the page too, and Ctrl+V puts words
+  down where you click next. Pictures are saved to a file, not copied.
 - **Add**: new text where you click (drag to give it a width), a picture, or
   your signature, drawn with the mouse or a pen or taken from a picture of it.
   A signature goes on the page as a picture; it is not a digital certificate.
 - **Blocks**: a frame shows the paragraph under the pointer. Its edge, and the
   grip beside it, hold it as a whole: a click there picks it, a drag takes it
-  elsewhere, and it lines up with what else is on the page. A drag over empty
+  elsewhere, and it lines up with what else is on the page. Shift keeps it level
+  or straight below, and Escape puts it back while you drag. A drag over empty
   paper picks everything it goes round, Shift and a click one more. The arrow
   keys move what is picked a point at a time, with Alt they size it, and a
   picture is sized by its corners.
@@ -71,7 +83,7 @@
   at. The same key changes a link or takes it off, and while you edit, Ctrl
   and a click follows one.
 - **Edit the rest**: remove a line or a paragraph; replace or remove a
-  picture; fill a form. Undo and redo for all of it.
+  picture; fill a form, with Tab from one field to the next. Undo and redo for all of it.
 - **Save a picture**: a right click on a picture of a page, in any tool,
   saves it to a file as the PDF holds it: its own pixels, whatever size the
   page shows it at. A JPEG is written byte for byte, anything else as a PNG.

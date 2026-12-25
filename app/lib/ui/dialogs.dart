@@ -2,6 +2,7 @@ import 'package:fluent_ui/fluent_ui.dart';
 import 'package:palimpsest_core/palimpsest_core.dart';
 
 import '../session.dart';
+import 'keys.dart';
 import 'theme.dart';
 
 /// A short message at the bottom of the window. A warning or an error says
@@ -486,99 +487,172 @@ class _ProtectionDialogState extends State<_ProtectionDialog> {
   }
 }
 
-/// Every key the window answers to, on one sheet (F1, or Search).
+/// The keys and what they do, as the system the app runs on has them.
 class ShortcutsSheet extends StatelessWidget {
   const ShortcutsSheet({super.key});
 
-  static const _keys = [
-    (
-      'Anywhere',
-      [
-        ('Ctrl O', 'Open a PDF'),
-        ('Ctrl K', 'Search pages, contents and actions'),
-        ('Ctrl B', 'Show or hide the sidebar'),
-        ('Ctrl ,', 'Settings'),
-        ('F1', 'This list'),
-      ],
-    ),
-    (
-      'In a file',
-      [
-        ('Ctrl F', 'Find words in the file'),
-        ('F3', 'Next place they were found (Shift F3: the one before)'),
-        ('Ctrl S', 'Save'),
-        ('Ctrl Shift S', 'Save a copy'),
-        ('Ctrl Z', 'Undo the last change'),
-        ('Ctrl Y', 'Put it back (also Ctrl Shift Z)'),
-        ('Ctrl +', 'Larger'),
-        ('Ctrl −', 'Smaller'),
-        ('Ctrl 0', 'Fit the page to the window’s width'),
-        ('Ctrl wheel', 'Larger or smaller'),
-        ('Alt Down', 'The next suggestion of an assistant (Alt Up: before)'),
-        ('Ctrl Enter', 'Accept the suggestion that is shown'),
-        ('Ctrl Shift L', 'In the dark theme: pages dark, or in their colours'),
-        ('F2', 'Switch between reading and editing'),
-        ('Ctrl D', 'Bookmark the page, or take its bookmark off'),
-      ],
-    ),
-    (
-      'Reading',
-      [
-        ('Drag', 'Select text; double-click selects a word'),
-        ('Ctrl C', 'Copy what is selected'),
-      ],
-    ),
-    (
-      'Comments and contents',
-      [
-        ('Ctrl Shift H', 'Highlight what is selected, or what you drag over'),
-        ('Ctrl Shift U', 'Underline it'),
-        ('Ctrl Shift X', 'Strike it out'),
-        ('Ctrl Shift M', 'Comment on what is selected, or put a note'),
-        ('Click', 'On a highlight or a note: read it and write in it'),
-        ('Drag', 'Move a note'),
-        ('Right click', 'Bookmark a place, or add it to the contents'),
-        ('Ctrl Enter', 'Done with the comment; Esc takes back what you wrote'),
-      ],
-    ),
-    (
-      'Editing',
-      [
-        ('Click', 'Put the cursor in the text and type; or pick a picture'),
-        ('Drag', 'Select text; Shift click selects up to there'),
-        ('Double click', 'Select a word; a third click all of the paragraph'),
-        ('Enter', 'Split the paragraph; at its end, start another one'),
-        ('Ctrl K', 'Link what is selected, or change the link there'),
-        ('Ctrl click', 'Follow a link'),
-        ('Right click', 'Let a block continue in another one'),
-        ('Ctrl B  Ctrl I', 'Bold, italic: what is selected, or all of it'),
-        ('Up Down', 'Also from one paragraph to the next'),
-        ('Ctrl Enter', 'Keep what was typed'),
-        ('Backspace', 'At a paragraph\'s start: join it with the one before'),
-        (
-          'Delete',
-          'At its end: join it with the one after; or remove what is picked',
-        ),
-        ('Esc', 'Take back what was typed; let go of what is picked'),
-      ],
-    ),
-    (
-      'Moving and sizing, while editing',
-      [
-        ('Click', 'On the edge or the grip of a paragraph: pick all of it'),
-        ('Drag', 'The edge or the grip moves it; the handles size it'),
-        ('Shift click', 'Pick one more, or let it go'),
-        ('Drag', 'Over empty paper: pick everything it goes round'),
-        ('Alt click', 'Pick one line; Alt drag moves it'),
-        ('Ctrl drag', 'Move without lining up with the rest'),
-        ('Arrow keys', 'Move what is picked a point (with Shift: ten)'),
-        ('Alt arrows', 'Make it wider, narrower, longer or shorter'),
-        ('Shift drag', 'Size a picture without keeping its shape'),
-        ('Enter', 'Type in the paragraph that is picked'),
-        ('Delete', 'Remove what is picked'),
-      ],
-    ),
-  ];
+  /// Given as on Windows; [keyName] makes a Mac's of them.
+  static List<(String, List<(String, String)>)> _keys() {
+    final mac = AppKeys.mac;
+    return [
+      (
+        'Everywhere',
+        [
+          ('Ctrl O', 'Open a PDF'),
+          ('Ctrl K', 'Search files, pages and actions'),
+          (
+            mac
+                ? 'Ctrl B  Control Ctrl S'
+                : linuxKeys
+                ? 'Ctrl B  F9'
+                : 'Ctrl B',
+            'Show or hide the sidebar',
+          ),
+          ('Ctrl W', 'Close the file; with none open, the window'),
+          ('Ctrl Q', 'Quit'),
+          ('Ctrl ,', 'Settings'),
+          ('F1  Ctrl ?', 'This list'),
+        ],
+      ),
+      (
+        'Going through a file',
+        [
+          ('Space', 'A window on; with Shift, back'),
+          ('Page Down  Page Up', 'The same, also while you type'),
+          ('Up Down', 'A few lines'),
+          ('Left Right', 'The page before or after, or across a wide one'),
+          (
+            mac ? 'Alt Down  Alt Up' : 'Ctrl Page Down',
+            mac
+                ? 'The next page, or the one before'
+                : 'The next page (Ctrl Page Up: the one before)',
+          ),
+          (
+            mac ? 'Ctrl Up  Ctrl Down' : 'Home  End',
+            'The start or the end of the file',
+          ),
+          (goToPageKeys, 'Go to a page by its number'),
+          (backKeys, 'Back to where you were before a link or a jump'),
+          (forthKeys, 'Forward again'),
+          ('Ctrl F', 'Find words in the file'),
+          (nextKeys, 'The next place they were found; with Shift, the last'),
+          if (mac) ('Ctrl E', 'Find the words that are selected'),
+          ('Ctrl +  Ctrl −', 'Larger or smaller (also Ctrl and the wheel)'),
+          ('Ctrl 0', 'Fit the page to the window’s width'),
+          ('Ctrl 1', 'The size it has on paper'),
+          ('Ctrl 9', 'All of the page'),
+          (
+            'Ctrl Shift L',
+            'In the dark theme: pages dark, or in their colours',
+          ),
+          ('Ctrl D', 'Bookmark the page, or take its bookmark off'),
+          (factsKeys, 'What is known about the file'),
+        ],
+      ),
+      (
+        'Changing a file',
+        [
+          ('F2', 'Switch between reading and editing'),
+          ('Ctrl S', 'Save'),
+          ('Ctrl Shift S', 'Save a copy'),
+          ('Ctrl Z', 'Undo the last change'),
+          (redoKeys, 'Put it back'),
+          ('Alt Down', 'The next suggestion of an assistant (Alt Up: before)'),
+          ('Ctrl Enter', 'Accept the suggestion that is shown'),
+          (
+            'Tab',
+            'In a form: fill in what was typed, and go to the next field',
+          ),
+        ],
+      ),
+      (
+        'Reading',
+        [
+          ('Drag', 'Select text; double-click selects a word'),
+          ('Ctrl A', 'Select all the text of the file'),
+          ('Ctrl C', 'Copy what is selected'),
+          ('Esc', 'Let go of it; then close the find bar'),
+        ],
+      ),
+      (
+        'Comments and contents',
+        [
+          ('Ctrl Shift H', 'Highlight what is selected, or what you drag over'),
+          ('Ctrl Shift U', 'Underline it'),
+          ('Ctrl Shift X', 'Strike it out'),
+          ('Ctrl Shift M', 'Comment on what is selected, or put a note'),
+          ('Click', 'On a highlight or a note: read it and write in it'),
+          ('Drag', 'Move a note'),
+          ('Right click', 'Bookmark a place, or add it to the contents'),
+          (
+            'Ctrl Enter',
+            'Done with the comment; Esc takes back what you wrote',
+          ),
+        ],
+      ),
+      (
+        'Editing',
+        [
+          ('Click', 'Put the cursor in the text and type; or pick a picture'),
+          ('Drag', 'Select text; Shift click selects up to there'),
+          ('Double click', 'Select a word; a third click all of the paragraph'),
+          ('Enter', 'Split the paragraph; at its end, start another one'),
+          ('Ctrl K', 'Link what is selected, or change the link there'),
+          ('Ctrl click', 'Follow a link'),
+          ('Right click', 'Let a block continue in another one'),
+          ('Ctrl B  Ctrl I', 'Bold, italic: what is selected, or all of it'),
+          ('Ctrl Shift >', 'The next larger size (Ctrl Shift <: smaller)'),
+          ('Up Down', 'Also from one paragraph to the next'),
+          (
+            mac ? 'Alt Up  Alt Down' : 'Ctrl Up  Ctrl Down',
+            'By whole paragraphs',
+          ),
+          (
+            mac ? 'Ctrl Left  Ctrl Right' : 'Home  End',
+            'The start or the end of the line',
+          ),
+          ('Ctrl Enter', 'Keep what was typed'),
+          ('Backspace', 'At a paragraph\'s start: join it with the one before'),
+          ('Delete', 'At its end: join it with the one after'),
+          ('Esc', 'Take back what was typed'),
+        ],
+      ),
+      (
+        'Moving and sizing, while editing',
+        [
+          ('Click', 'On the edge or the grip of a paragraph: pick all of it'),
+          ('Drag', 'The edge or the grip moves it; the handles size it'),
+          ('Shift click', 'Pick one more, or let it go'),
+          ('Drag', 'Over empty paper: pick everything it goes round'),
+          ('Ctrl A', 'Pick everything on the page'),
+          ('Alt click', 'Pick one line; Alt drag moves it'),
+          ('Shift drag', 'Move it level or straight down'),
+          ('Ctrl drag', 'Move without lining up with the rest'),
+          ('Arrow keys', 'Move what is picked a point (with Shift: ten)'),
+          ('Alt arrows', 'Make it wider, narrower, longer or shorter'),
+          ('Shift drag', 'Size a picture without keeping its shape'),
+          ('Enter', 'Type in the paragraph that is picked'),
+          (
+            'Ctrl C  Ctrl X',
+            'Copy or cut its words; Ctrl V puts words where you click',
+          ),
+          (
+            mac ? 'Backspace' : 'Delete',
+            mac
+                ? 'Remove what is picked'
+                : 'Remove what is picked (also Backspace)',
+          ),
+          ('Esc', 'Put back what you drag; let go of what is picked'),
+        ],
+      ),
+    ];
+  }
+
+  /// The keys that are named in [words], as the system has them.
+  static String _said(String words) => words.replaceAllMapped(
+    RegExp(r'(Ctrl|Alt)( Shift)?( (Page Up|Up|[VK<]))?(?![a-z])'),
+    (m) => keyName(m[0]!),
+  );
 
   @override
   Widget build(BuildContext context) => PaperDialog(
@@ -588,7 +662,7 @@ class ShortcutsSheet extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          for (final (group, keys) in _keys) ...[
+          for (final (group, keys) in _keys()) ...[
             Padding(
               padding: const EdgeInsets.only(top: 12, bottom: 4),
               child: Text(group, style: context.bodyStrong),
@@ -602,12 +676,10 @@ class ShortcutsSheet extends StatelessWidget {
                       width: 130,
                       child: Align(
                         alignment: Alignment.centerLeft,
-                        child: Kbd(key),
+                        child: Kbd(keyName(key)),
                       ),
                     ),
-                    Expanded(
-                      child: Text(AppKeys.name(what), style: context.body),
-                    ),
+                    Expanded(child: Text(_said(what), style: context.body)),
                   ],
                 ),
               ),

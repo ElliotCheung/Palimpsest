@@ -7,6 +7,7 @@ import 'package:paper_clay/assistant.dart';
 import '../session.dart';
 import '../view_state.dart';
 import 'dialogs.dart';
+import 'keys.dart';
 import 'theme.dart';
 import 'widgets/changed_words.dart';
 import 'widgets/common.dart';
@@ -197,7 +198,7 @@ class ReviewBar extends StatelessWidget {
             child: const Text('Dismiss'),
           ),
           Tooltip(
-            message: AppKeys.name('Ctrl Enter'),
+            message: keyName('Ctrl Enter'),
             child: FilledButton(
               key: const ValueKey('review-accept'),
               onPressed: () =>

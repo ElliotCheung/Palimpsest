@@ -12,7 +12,9 @@ import '../session.dart';
 import 'comments.dart';
 import 'dialogs.dart';
 import 'doc_page.dart' show DocActions, afterMenu;
+import 'keys.dart';
 import 'page_images.dart';
+import 'pointers.dart';
 import 'theme.dart';
 import 'typing_field.dart';
 
@@ -39,6 +41,10 @@ import 'typing_field.dart';
 ///
 /// Whatever waits to be put on a page ([DocSession.placing]) goes where the
 /// next click is.
+///
+/// The mouse pointer says before the press what a click or a drag would do
+/// there ([_PageSheetState._pointerFor], in the order of [_tap] and
+/// [_dragStart]), and goes on saying it while the drag goes on.
 class PageSheet extends StatefulWidget {
   final DocSession session;
   final PageImages images;
@@ -94,17 +100,17 @@ class PageSheet extends StatefulWidget {
 
 /// Where the frame of a paragraph's block is taken hold of.
 enum _Grip {
-  leftEdge(SystemMouseCursors.resizeLeftRight, left: true),
-  rightEdge(SystemMouseCursors.resizeLeftRight, right: true),
-  lowerEdge(SystemMouseCursors.resizeUpDown, foot: true),
-  lowerLeft(SystemMouseCursors.resizeUpRightDownLeft, left: true, foot: true),
-  lowerRight(SystemMouseCursors.resizeUpLeftDownRight, right: true, foot: true);
+  leftEdge(FrameEdge.left, left: true),
+  rightEdge(FrameEdge.right, right: true),
+  lowerEdge(FrameEdge.bottom, foot: true),
+  lowerLeft(FrameEdge.bottomLeft, left: true, foot: true),
+  lowerRight(FrameEdge.bottomRight, right: true, foot: true);
 
   /// The edges that go with the hand.
   final bool left, right, foot;
-  final MouseCursor cursor;
+  final FrameEdge edge;
   const _Grip(
-    this.cursor, {
+    this.edge, {
     this.left = false,
     this.right = false,
     this.foot = false,
@@ -143,12 +149,13 @@ class _PageSheetState extends State<PageSheet> {
   Timer? _sharpen;
   Object? _hover; // the PageLine or PageDrawing under the pointer
 
-  // The block the pointer is over, and whether it is where it is taken hold
-  // of.
+  // The block the pointer is over, and how the pointer looks there.
   PickedBlock? _overBlock;
-  bool _overEdge = false;
-  bool _overAction = false;
-  bool _overText = false;
+  MouseCursor _pointer = Pointers.arrow;
+
+  // Where the mouse is on the screen, while it is over this page.
+  Offset? _hoverAt;
+  Timer? _resting;
 
   // A drag: text being selected, the picked thing being moved, a picture
   // being sized by one of its corners, or the width of new text drawn out.
@@ -157,8 +164,6 @@ class _PageSheetState extends State<PageSheet> {
   int? _corner; // 0 upper left, 1 upper right, 2 lower right, 3 lower left
   Box? _sized;
   bool _drawingWidth = false;
-  bool _overPicked = false;
-  int? _overCorner;
 
   // A drag over empty paper: what it goes round is picked.
   bool _circling = false;
@@ -169,7 +174,7 @@ class _PageSheetState extends State<PageSheet> {
 
   // A paragraph's block being sized: what of its frame is held, and the
   // block as it was.
-  _Grip? _grip, _overGrip;
+  _Grip? _grip;
   Box? _gripped;
 
   // The last click, to tell a double click and a triple one.
@@ -184,6 +189,9 @@ class _PageSheetState extends State<PageSheet> {
   bool _selecting = false;
   int? _anchor;
   bool _ending = false;
+
+  // Escape has put back what was dragged: the rest of the drag does nothing.
+  bool _dropped = false;
 
   @override
   void initState() {
@@ -206,6 +214,18 @@ class _PageSheetState extends State<PageSheet> {
     images.watch(page).removeListener(_redraw);
   }
 
+  // The pages pass under a mouse that rests.
+  ScrollPosition? _scrolls;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final scrolls = Scrollable.maybeOf(context)?.position;
+    if (identical(scrolls, _scrolls)) return;
+    _scrolls?.removeListener(_rehover);
+    _scrolls = scrolls?..addListener(_rehover);
+  }
+
   @override
   void didUpdateWidget(PageSheet old) {
     super.didUpdateWidget(old);
@@ -223,6 +243,9 @@ class _PageSheetState extends State<PageSheet> {
     _sharpen?.cancel();
     _blink?.cancel();
     _nudging?.cancel();
+    _resting?.cancel();
+    _scrolls?.removeListener(_rehover);
+    if (session.stopDrag == _stopDrag) session.stopDrag = null;
     _scroller?.stopAutoScroll();
     _settleNudge();
     HardwareKeyboard.instance.removeHandler(_pickedKey);
@@ -241,6 +264,7 @@ class _PageSheetState extends State<PageSheet> {
     setState(() {
       if (_hasCaret != (_blink?.isActive ?? false)) _blinkCaret();
     });
+    _rehover();
   }
 
   // -----------------------------------------------------------------
@@ -501,22 +525,39 @@ class _PageSheetState extends State<PageSheet> {
   /// time (ten with Shift), with Alt they size it, and Enter goes on to type
   /// in it.
   bool _pickedKey(KeyEvent event) {
-    if (!mounted || event is KeyUpEvent || session.tool != Tool.edit) {
+    if (!mounted) return false;
+    if (_modifiers.contains(event.logicalKey)) {
+      // With Ctrl or Alt a click or a drag there means something else.
+      _rehover();
+      if (_moving || _carried != null || _corner != null) setState(() {});
       return false;
     }
+    if (event is KeyUpEvent) return false;
+    if (event.logicalKey == LogicalKeyboardKey.contextMenu ||
+        (!AppKeys.mac &&
+            event.logicalKey == LogicalKeyboardKey.f10 &&
+            HardwareKeyboard.instance.isShiftPressed)) {
+      return event is KeyDownEvent && _menuOfPicked();
+    }
+    if (session.tool != Tool.edit) return false;
     final picked = _held;
     if (picked == null || !session.info.mayChange) return false;
     // Not while the keys belong to a text field or a dialog.
-    final focus = FocusManager.instance.primaryFocus?.context;
-    if (focus != null &&
-        (focus.widget is EditableText ||
-            focus.findAncestorWidgetOfExactType<EditableText>() != null)) {
-      return false;
-    }
+    if (fieldHasKeys) return false;
     if (!(ModalRoute.of(context)?.isCurrent ?? true)) return false;
     final key = event.logicalKey;
-    if (key == LogicalKeyboardKey.enter && picked is PickedBlock) {
-      if (event is KeyRepeatEvent || !picked.at.editable) return false;
+    final keys = HardwareKeyboard.instance;
+    // A Mac's ⌘↑ goes to the start of the file.
+    if (AppKeys.mac && keys.isMetaPressed) return false;
+    if ((key == LogicalKeyboardKey.enter ||
+            key == LogicalKeyboardKey.numpadEnter) &&
+        picked is PickedBlock) {
+      if (event is KeyRepeatEvent ||
+          commandPressed ||
+          keys.isAltPressed ||
+          !picked.at.editable) {
+        return false;
+      }
       final box = picked.at.quad.bounds;
       unawaited(_startTyping(picked.at, box.right, (box.top + box.bottom) / 2));
       return true;
@@ -529,13 +570,48 @@ class _PageSheetState extends State<PageSheet> {
       _ => (0.0, 0.0),
     };
     if (dx == 0 && dy == 0) return false;
-    final keys = HardwareKeyboard.instance;
     final by = keys.isShiftPressed ? 10.0 : 1.0;
     if (keys.isAltPressed) {
       _sizeBy(picked, dx * by, dy * by);
     } else {
       _nudge(picked, dx * by, dy * by);
     }
+    return true;
+  }
+
+  static final _modifiers = {
+    LogicalKeyboardKey.controlLeft,
+    LogicalKeyboardKey.controlRight,
+    LogicalKeyboardKey.metaLeft,
+    LogicalKeyboardKey.metaRight,
+    LogicalKeyboardKey.altLeft,
+    LogicalKeyboardKey.altRight,
+    LogicalKeyboardKey.shiftLeft,
+    LogicalKeyboardKey.shiftRight,
+  };
+
+  /// The key for a menu: that of what is picked on this page, over it.
+  bool _menuOfPicked() {
+    final box = switch (session.picked) {
+      final Picked p when _held != null => switch (p) {
+        PickedBlock(:final at) => at.quad.bounds,
+        _ => _boxOf(p),
+      },
+      PickedText(page: final on, :final quads) when on == page =>
+        quads.first.bounds,
+      PickedComment(:final comment) when comment.page == page =>
+        comment.boxes.first,
+      _ => null,
+    };
+    final sheet = context.findRenderObject() as RenderBox?;
+    if (box == null || sheet == null || !sheet.attached || fieldHasKeys) {
+      return false;
+    }
+    if (!(ModalRoute.of(context)?.isCurrent ?? true)) return false;
+    final at =
+        Offset((box.left + box.right) / 2, (box.top + box.bottom) / 2) *
+        widget.zoom;
+    unawaited(_menuAt(at, sheet.localToGlobal(at)));
     return true;
   }
 
@@ -783,10 +859,12 @@ class _PageSheetState extends State<PageSheet> {
   // Lining up with what else stands on the page.
 
   /// How far off what is moved by [by] still lines up with something, and
-  /// where: lines to draw, in points. Ctrl held lets it go anywhere.
+  /// where: lines to draw, in points. Ctrl held lets it go anywhere, Shift
+  /// keeps it level or straight below.
   (Offset, List<(Offset, Offset)>) _alignedBy(Picked picked, Offset by) {
     final from = _boxOf(picked);
-    by = _kept(from, by);
+    final (level, upright) = (_isLevel(by), _isUpright(by));
+    by = _kept(from, _straight(by));
     final model = session.modelNow(page);
     if (model == null || commandPressed) return (by, const []);
     final own = switch (picked) {
@@ -810,6 +888,7 @@ class _PageSheetState extends State<PageSheet> {
     // Across: the left edges, the right ones, the middles; the page's own.
     (double, double, Box?)? across, down;
     void tryAt(double now, double to, Box? with_, {required bool x}) {
+      if (x ? upright : level) return;
       final off = to - now;
       if (off.abs() > near) return;
       if (x) {
@@ -855,6 +934,19 @@ class _PageSheetState extends State<PageSheet> {
       ],
     );
   }
+
+  /// Whether Shift keeps a drag that went this far on one line, across the
+  /// page or down it: the way it went farther.
+  static bool _isLevel(Offset by) =>
+      HardwareKeyboard.instance.isShiftPressed && by.dx.abs() >= by.dy.abs();
+  static bool _isUpright(Offset by) =>
+      HardwareKeyboard.instance.isShiftPressed && by.dx.abs() < by.dy.abs();
+
+  static Offset _straight(Offset by) => _isLevel(by)
+      ? Offset(by.dx, 0)
+      : _isUpright(by)
+      ? Offset(0, by.dy)
+      : by;
 
   /// Asks for what this page needs and has not got: its links and fields,
   /// and its lines when they can be picked or an assistant points at them.
@@ -1161,7 +1253,10 @@ class _PageSheetState extends State<PageSheet> {
     // What waits to be put on a page goes where the click is.
     final placing = session.placing;
     if (placing is PlacingText) {
-      await attempt(context, () => session.putText(page, x, y));
+      await attempt(
+        context,
+        () => session.putText(page, x, y, words: placing.words),
+      );
       return;
     }
     if (placing is PlacingBlock) {
@@ -1311,7 +1406,7 @@ class _PageSheetState extends State<PageSheet> {
       }
     }
     // A caret in the text under the click, or else the picture.
-    final line = model.lineAt(x, y);
+    final line = _lineAt(model, x, y);
     if (line != null && line.editable) {
       await _startTyping(line, x, y, word: again);
       return;
@@ -1324,7 +1419,7 @@ class _PageSheetState extends State<PageSheet> {
   /// Where a note is while it is dragged.
   Box _carriedBox(Box b) {
     final by = switch ((_dragFrom, _dragTo)) {
-      (final from?, final to?) => (to - from) / widget.zoom,
+      (final from?, final to?) => _straight((to - from) / widget.zoom),
       _ => Offset.zero,
     };
     return Box(
@@ -1435,10 +1530,30 @@ class _PageSheetState extends State<PageSheet> {
   /// How wide a signature is when it is first put on a page, in points.
   static const _signatureWidth = 150.0;
 
+  /// The line at a point. Between two lines of a block it is the nearer one,
+  /// unless a picture stands there.
+  PageLine? _lineAt(PageModel model, double x, double y) {
+    if (model.lineAt(x, y) case final line?) return line;
+    if (model.drawings.any((d) => d.isImage && d.quad.contains(x, y))) {
+      return null;
+    }
+    PageLine? best;
+    var away = double.infinity;
+    for (final block in _allBlocks()) {
+      if (!block.box.contains(x, y)) continue;
+      for (final line in block.lines) {
+        final (across, down) = _outside(line.quad.bounds, x, y);
+        final far = down * 1000 + across;
+        if (far < away) (best, away) = (line, far);
+      }
+    }
+    return best;
+  }
+
   /// What stands at a point: the block of the line there, or else the
   /// picture.
   Picked? _thingAt(PageModel model, double x, double y) {
-    final line = model.lineAt(x, y);
+    final line = _lineAt(model, x, y);
     if (line != null) return PickedBlock.of(model, line);
     final drawing = model.drawingAt(x, y);
     return drawing == null ? null : PickedDrawing(page, drawing);
@@ -1507,6 +1622,60 @@ class _PageSheetState extends State<PageSheet> {
     );
   }
 
+  /// A drag begins: the pointer shows what it does until the hand lets go.
+  void _dragBegins(Offset local) {
+    _dropped = false;
+    _dragStart(local);
+    final hold = PointerHold.of(context);
+    if (_corner case final corner?) {
+      hold?.take(Pointers.resize(_corners[corner]));
+    } else if (_grip case final grip?) {
+      hold?.take(Pointers.resize(grip.edge));
+    } else if (_moving || _carried != null) {
+      hold?.take(Pointers.moving);
+    } else if (_drawingWidth) {
+      hold?.take(Pointers.place);
+    } else if (_selecting ||
+        session.placing is PlacingMark ||
+        (session.placing == null && session.tool == Tool.read)) {
+      hold?.take(Pointers.words);
+      return;
+    } else {
+      hold?.take(Pointers.arrow);
+    }
+    session.stopDrag = _stopDrag;
+  }
+
+  static const _corners = [
+    FrameEdge.topLeft,
+    FrameEdge.topRight,
+    FrameEdge.bottomRight,
+    FrameEdge.bottomLeft,
+  ];
+
+  /// Escape while something is dragged: it goes back to where it was, and the
+  /// hand holds nothing until it is let go.
+  void _stopDrag() {
+    session.stopDrag = null;
+    _dropped = true;
+    _scroller?.stopAutoScroll();
+    final sizing = _grip != null;
+    setState(_forgetDrag);
+    if (sizing) {
+      unawaited(session.endShaping(keep: false).catchError((_) => null));
+    }
+  }
+
+  void _forgetDrag() {
+    _dragFrom = _dragTo = _handAt = null;
+    _corner = null;
+    _sized = null;
+    _grip = null;
+    _gripped = null;
+    _carried = null;
+    _moving = _circling = _drawingWidth = _selecting = false;
+  }
+
   void _dragStart(Offset local) {
     final (x, y) = _points(local);
     _dragFrom = local;
@@ -1562,7 +1731,7 @@ class _PageSheetState extends State<PageSheet> {
       return;
     }
     final model = session.modelNow(page);
-    final under = model?.lineAt(x, y);
+    final under = model == null ? null : _lineAt(model, x, y);
     final typing = session.typing;
     final inTyped = typing != null && _inTyped(typing, x, y);
     if (!keys.isAltPressed && (inTyped || (under != null && under.editable))) {
@@ -1605,6 +1774,7 @@ class _PageSheetState extends State<PageSheet> {
   Offset? _handAt;
 
   void _dragOver(Offset local) {
+    if (_dropped) return;
     final box = context.findRenderObject() as RenderBox?;
     final scrollable = Scrollable.maybeOf(context);
     if (box == null || scrollable == null) return _dragUpdate(local);
@@ -1685,7 +1855,16 @@ class _PageSheetState extends State<PageSheet> {
   Future<void> _dragEnd() async {
     _scroller?.stopAutoScroll();
     _scroller = null;
+    // On the next page or beside it the mouse is no longer over this one.
+    if (_hoverAt != null && _handAt != null) _hoverAt = _handAt;
     _handAt = null;
+    if (session.stopDrag == _stopDrag) session.stopDrag = null;
+    _rehover();
+    if (_dropped) {
+      _dropped = false;
+      setState(_forgetDrag);
+      return;
+    }
     if (_selecting) {
       _selecting = false;
       _dragFrom = _dragTo = null;
@@ -1704,7 +1883,7 @@ class _PageSheetState extends State<PageSheet> {
     if (_carried case final note?) {
       final by = from == null || to == null
           ? Offset.zero
-          : (to - from) / widget.zoom;
+          : _straight((to - from) / widget.zoom);
       setState(() {
         _carried = null;
         _dragFrom = _dragTo = null;
@@ -1767,6 +1946,10 @@ class _PageSheetState extends State<PageSheet> {
         );
         return;
       }
+      final words = switch (session.placing) {
+        PlacingText(:final words) => words,
+        _ => '',
+      };
       await attempt(
         context,
         () => session.putText(
@@ -1775,6 +1958,7 @@ class _PageSheetState extends State<PageSheet> {
           ay < by ? ay : by,
           // A short drag is a click with a shaky hand: one line.
           width: width < 24 ? null : width,
+          words: words,
         ),
       );
       return;
@@ -1794,60 +1978,168 @@ class _PageSheetState extends State<PageSheet> {
     await _moveBy(picked, by.dx, by.dy);
   }
 
+  // -----------------------------------------------------------------
+  // The mouse pointer.
+
+  void _hovers(PointerEvent event) {
+    _hoverAt = event.position;
+    _pointerAt(event.localPosition);
+    if (session.tool != Tool.read ||
+        session.placing != null ||
+        session.modelNow(page) != null) {
+      return;
+    }
+    // Where words stand on the page is read once the mouse stays on it.
+    _resting ??= Timer(const Duration(milliseconds: 120), () {
+      _resting = null;
+      if (!mounted || _hoverAt == null || session.disposed) return;
+      if (session.modelNow(page) != null) return;
+      unawaited(session.model(page).then((_) => _rehover(), onError: (_) {}));
+    });
+  }
+
+  bool _rehovers = false;
+
+  /// Looks again at what is under a mouse that has not moved: the page did, or
+  /// what stands on it, or a key is held now.
+  void _rehover() {
+    if (_hoverAt == null || _rehovers || !mounted) return;
+    _rehovers = true;
+    WidgetsBinding.instance
+      ..addPostFrameCallback((_) {
+        _rehovers = false;
+        final at = _hoverAt;
+        final box = mounted ? context.findRenderObject() as RenderBox? : null;
+        if (at == null || box == null || !box.attached || !box.hasSize) return;
+        _pointerAt(box.globalToLocal(at));
+      })
+      ..scheduleFrame();
+  }
+
+  /// The pointer for a point of this sheet: what a click or a drag that
+  /// starts there does.
+  MouseCursor _pointerFor(Offset local) {
+    final (x, y) = _points(local);
+    final model = session.modelNow(page);
+    switch (session.placing) {
+      case null:
+        break;
+      case PlacingMark():
+        return _wordsNear(x, y) ? Pointers.words : Pointers.arrow;
+      case PlacingBlock(:final from):
+        // The text of a block runs on ahead, and not too far.
+        return page < from.page || page > from.page + _farthestOn
+            ? Pointers.no
+            : Pointers.place;
+      default:
+        return Pointers.place;
+    }
+    if (_cornerAt(local) case final corner?) {
+      return Pointers.resize(_corners[corner]);
+    }
+    if (_gripAt(local) case final grip?) return Pointers.resize(grip.edge);
+    final info = session.info;
+    final comment = _commentUnder(x, y);
+    if (comment != null &&
+        comment.kind == 'note' &&
+        comment.mayChange &&
+        info.mayComment) {
+      return Pointers.movable;
+    }
+    final editing = session.tool == Tool.edit;
+    if (editing && _edgeAt(local) != null) return Pointers.movable;
+    if (_suggestionAt(x, y) != null && widget.onSuggestion != null) {
+      return Pointers.arrow;
+    }
+    if (_fieldAt(x, y) case final field?) {
+      return field.type == 'text' && info.mayFill
+          ? Pointers.words
+          : Pointers.arrow;
+    }
+    final link = _linkAt(x, y);
+    if (comment != null && !(comment.marks && link != null)) {
+      return Pointers.arrow;
+    }
+    if (!editing) {
+      return link != null
+          ? Pointers.link
+          : _wordsNear(x, y)
+          ? Pointers.words
+          : Pointers.arrow;
+    }
+    if (link != null && commandPressed) return Pointers.link;
+    if (!info.mayChange) return Pointers.arrow;
+    final alt = HardwareKeyboard.instance.isAltPressed;
+    if (!alt && _held != null && _onPicked(x, y)) return Pointers.movable;
+    if (session.typing case final t? when !alt && _inTyped(t, x, y)) {
+      return Pointers.words;
+    }
+    final line = model == null ? null : _lineAt(model, x, y);
+    if (line != null) {
+      return line.editable && !alt ? Pointers.words : Pointers.movable;
+    }
+    return model?.drawingAt(x, y) == null ? Pointers.arrow : Pointers.movable;
+  }
+
+  /// How many pages on the text of a block may run on at most (the engine
+  /// looks no farther).
+  static const _farthestOn = 6;
+
+  /// Whether a drag from a point selects words: on a block of text or close
+  /// to it, or on a drawing, which may have words in it. Before the page is
+  /// read it may be anywhere.
+  bool _wordsNear(double x, double y) {
+    final model = session.modelNow(page);
+    if (model == null) return true;
+    const near = 5.0;
+    return _allBlocks().any((b) {
+          final (across, down) = _outside(b.box, x, y);
+          return across <= near && down <= near;
+        }) ||
+        model.drawings.any((d) => !d.isImage && d.quad.contains(x, y));
+  }
+
   void _pointerAt(Offset local) {
     final (x, y) = _points(local);
+    final pointer = _pointerFor(local);
     Object? hover;
-    var action =
-        _fieldAt(x, y) != null ||
-        (session.tool == Tool.read && _linkAt(x, y) != null) ||
-        _suggestionAt(x, y) != null;
-    var text = false;
-    final corner = _cornerAt(local), grip = _gripAt(local);
-    final overPicked =
-        session.tool != Tool.read && _held != null && _onPicked(x, y);
-    final block = _blockNear(local);
-    final edge = grip == null && _edgeAt(local) != null;
-    if (session.placing != null) {
-      action = false;
-    } else if (session.tool == Tool.edit) {
+    if (session.placing == null && session.tool == Tool.edit) {
       final model = session.modelNow(page);
       final line = model?.lineAt(x, y);
       final typing = session.typing;
-      // Text that can be typed in shows the text cursor and no frame.
-      text =
+      // Text that can be typed in shows the text pointer and no frame.
+      final text =
           (line != null && line.editable) ||
           (typing != null && _inTyped(typing, x, y));
       hover = text ? null : (line ?? model?.drawingAt(x, y));
-      action = action || hover != null;
     }
+    final block = _blockNear(local);
     final comment = session.placing == null && _dragFrom == null
         ? _commentAt(x, y)
         : null;
-    if (session.placing == null && _commentUnder(x, y) != null) {
-      action = true;
-      text = false;
-    }
     if (!identical(hover, _hover) ||
         !identical(comment, _overComment) ||
-        action != _overAction ||
-        text != _overText ||
-        corner != _overCorner ||
-        grip != _overGrip ||
-        edge != _overEdge ||
-        !identical(block?.lines.firstOrNull, _overBlock?.lines.firstOrNull) ||
-        overPicked != _overPicked) {
+        pointer != _pointer ||
+        !identical(block?.lines.firstOrNull, _overBlock?.lines.firstOrNull)) {
       setState(() {
         _hover = hover;
         _overComment = comment;
-        _overAction = action;
-        _overText = text;
-        _overCorner = corner;
-        _overGrip = grip;
+        _pointer = pointer;
         _overBlock = block;
-        _overEdge = edge;
-        _overPicked = overPicked;
       });
     }
+  }
+
+  void _hoverEnds() {
+    _hoverAt = null;
+    _resting?.cancel();
+    _resting = null;
+    if (_hover == null && _overComment == null && _overBlock == null) return;
+    setState(() {
+      _hover = null;
+      _overComment = null;
+      _overBlock = null;
+    });
   }
 
   @override
@@ -2012,49 +2304,17 @@ class _PageSheetState extends State<PageSheet> {
             ],
           ),
           child: MouseRegion(
-            cursor: session.placing != null
-                ? SystemMouseCursors.precise
-                : _overCorner != null
-                ? (_overCorner!.isEven
-                      ? SystemMouseCursors.resizeUpLeftDownRight
-                      : SystemMouseCursors.resizeUpRightDownLeft)
-                : _overGrip != null
-                ? _overGrip!.cursor
-                : _moving || _overEdge || (_overPicked && !_overText)
-                ? SystemMouseCursors.move
-                : _overAction
-                ? SystemMouseCursors.click
-                : session.tool == Tool.read || _overText
-                ? SystemMouseCursors.text
-                : SystemMouseCursors.basic,
-            onHover: (e) => _pointerAt(e.localPosition),
-            onExit: (_) {
-              if (_hover != null ||
-                  _overComment != null ||
-                  _overAction ||
-                  _overPicked ||
-                  _overBlock != null ||
-                  _overGrip != null ||
-                  _overCorner != null) {
-                setState(() {
-                  _hover = null;
-                  _overComment = null;
-                  _overAction = false;
-                  _overPicked = false;
-                  _overBlock = null;
-                  _overEdge = false;
-                  _overGrip = null;
-                  _overCorner = null;
-                });
-              }
-            },
+            cursor: _pointer,
+            onEnter: _hovers,
+            onHover: _hovers,
+            onExit: (_) => _hoverEnds(),
             child: GestureDetector(
               behavior: HitTestBehavior.opaque,
               dragStartBehavior: DragStartBehavior.down,
               onTapUp: (d) => _tap(d.localPosition),
               onSecondaryTapUp: (d) =>
                   _menuAt(d.localPosition, d.globalPosition),
-              onPanStart: (d) => _dragStart(d.localPosition),
+              onPanStart: (d) => _dragBegins(d.localPosition),
               onPanUpdate: (d) => _dragOver(d.localPosition),
               onPanEnd: (_) => _dragEnd(),
               onPanCancel: () => _dragEnd(),
@@ -2079,8 +2339,8 @@ class _PageSheetState extends State<PageSheet> {
                         for (final (i, hit) in session.hits.indexed)
                           if (hit.page == page) (hit, i == session.hitAt),
                       ],
-                      selection: picked is PickedText && picked.page == page
-                          ? picked.quads
+                      selection: picked is PickedText
+                          ? picked.on(page)
                           : const [],
                       // While its block is sized, the frame says enough.
                       picked: shaping == null ? pickedQuads : const [],

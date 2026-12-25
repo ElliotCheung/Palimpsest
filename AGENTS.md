@@ -95,8 +95,12 @@ What differs between Windows, Linux and macOS is kept in few places:
   same JSON on all three.
 - App: `app/lib/host.dart` (settings folder, the program an
   assistant host starts, opening a link). Ask it; do not test `Platform` in a
-  widget. A key is written `Ctrl S` everywhere; paper_clay's `AppKeys` makes a
-  Mac's of it.
+  widget. A key is written `Ctrl S` everywhere; `keyName` makes a Mac's of it,
+  and where a system has another key, `app/lib/ui/keys.dart` says which.
+- A widget names no mouse pointer: it takes one from `Pointers`
+  (`app/lib/ui/pointers.dart`). Flutter shows the plain arrow on a Mac for some
+  that it has elsewhere. The hand is for links only. New keys and pointers go
+  into docs/keys-and-pointers.md, the F1 list and the tests of both.
 - The assistant helper is the app itself on Windows (`--mcp`) and
   `app/bin/palimpsest_mcp.dart`, compiled beside the app, elsewhere.
 - On macOS the sidebar, the bar and the panels float over the pages on glass

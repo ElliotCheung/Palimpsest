@@ -8,6 +8,7 @@ import 'package:palimpsest/agent/bridge.dart';
 import 'package:palimpsest/app_settings.dart';
 import 'package:palimpsest/engine.dart';
 import 'package:palimpsest/session.dart';
+import 'package:palimpsest/ui/keys.dart';
 import 'package:palimpsest/ui/shell.dart';
 import 'package:palimpsest/ui/theme.dart';
 import 'package:palimpsest_core/palimpsest_core.dart';
@@ -64,7 +65,7 @@ const macLook = GlassLook(GlassMaterial.frosted, bar: 52, lights: 76);
 
 Widget host(Widget child, {bool dark = false, GlassLook? look}) {
   // A test is set to another platform than the computer it runs on.
-  AppKeys.mac = Platform.isMacOS;
+  AppKeys.mac = asMac ?? Platform.isMacOS;
   return PaperApp(
     title: 'Palimpsest',
     look: look ?? testLook,
@@ -73,11 +74,13 @@ Widget host(Widget child, {bool dark = false, GlassLook? look}) {
   );
 }
 
-/// The key that goes with a letter for a command on the computer the test runs
-/// on: Control, or a Mac's Command.
-LogicalKeyboardKey get commandKey => Platform.isMacOS
-    ? LogicalKeyboardKey.metaLeft
-    : LogicalKeyboardKey.controlLeft;
+/// Whether the window has a Mac's keys and pointers; null for those of the
+/// computer the test runs on.
+bool? asMac;
+
+/// The key that goes with a letter for a command: Control, or a Mac's Command.
+LogicalKeyboardKey get commandKey =>
+    AppKeys.mac ? LogicalKeyboardKey.metaLeft : LogicalKeyboardKey.controlLeft;
 
 /// A transport nothing arrives on, for a bridge that is driven by
 /// [AgentBridge.handle].
@@ -294,7 +297,7 @@ Future<Desk> openDesk(
   final shell = await openShell(tester, file: path, engine: engine);
   final desk = Desk(tester, shell);
   for (var i = 0; i < 4; i++) {
-    await tester.tap(find.byTooltip(AppKeys.name('Smaller (Ctrl −)')));
+    await tester.tap(find.byTooltip('Smaller (${keyName('Ctrl −')})'));
     await tester.pumpAndSettle();
   }
   await desk.use(tool);
@@ -303,4 +306,72 @@ Future<Desk> openDesk(
     await tester.pumpAndSettle();
   }
   return desk;
+}
+
+/// A test of the window with the keys and the pointers of [system], on
+/// whichever computer it runs.
+void testOn(
+  TargetPlatform system,
+  String what,
+  Future<void> Function(WidgetTester tester) test,
+) => testWidgets('$what, on ${system.name}', (tester) async {
+  asMac = system == TargetPlatform.macOS;
+  addTearDown(() => asMac = null);
+  await test(tester);
+}, variant: TargetPlatformVariant.only(system));
+
+/// Each system Palimpsest runs on.
+const systems = [
+  TargetPlatform.windows,
+  TargetPlatform.linux,
+  TargetPlatform.macOS,
+];
+
+/// The system's clipboard while a test runs.
+class Clip {
+  String? copied;
+
+  Clip(WidgetTester tester) {
+    final messenger = tester.binding.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+      switch (call.method) {
+        case 'Clipboard.setData':
+          copied = (call.arguments as Map)['text'] as String?;
+        case 'Clipboard.getData':
+          return copied == null ? null : {'text': copied};
+        case 'Clipboard.hasStrings':
+          return {'value': copied != null};
+      }
+      return null;
+    });
+    addTearDown(
+      () => messenger.setMockMethodCallHandler(SystemChannels.platform, null),
+    );
+  }
+}
+
+/// Presses [key] with what is held beside it. [command] is Ctrl, or a Mac's
+/// Command.
+Future<void> pressKey(
+  WidgetTester tester,
+  LogicalKeyboardKey key, {
+  bool command = false,
+  bool control = false,
+  bool shift = false,
+  bool alt = false,
+}) async {
+  final held = [
+    if (command) commandKey,
+    if (control) LogicalKeyboardKey.controlLeft,
+    if (alt) LogicalKeyboardKey.altLeft,
+    if (shift) LogicalKeyboardKey.shiftLeft,
+  ];
+  for (final one in held) {
+    await tester.sendKeyDownEvent(one);
+  }
+  await tester.sendKeyEvent(key);
+  for (final one in held.reversed) {
+    await tester.sendKeyUpEvent(one);
+  }
+  await tester.pumpAndSettle();
 }

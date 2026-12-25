@@ -114,9 +114,10 @@ stands there (`split` says how many of its lines stand in the first of that
 page's columns); `paragraph` tells all of it, each line with its page. Moving
 and Remove take one part at a time.
 
-**Words and blocks with one tool.** There is no tool for moving. On words the
-pointer is a text cursor; the edge of the frame round their block, and the
-grip beside it, hold the block. What is picked as a block moves with a drag
+**Words and blocks with one tool.** There is no tool for moving. The pointer says
+which of the two a press would take: on words it is a text cursor; the edge of
+the frame round their block, and the grip beside it, hold the block
+([keys-and-pointers.md](keys-and-pointers.md)). What is picked as a block moves with a drag
 anywhere on it, and its words are drawn where they would go, taken from the
 page's own picture. It lines up with the edges and middles of the other
 blocks and pictures within five pixels (not with Ctrl held), and stays on the

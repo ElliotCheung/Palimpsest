@@ -82,6 +82,7 @@ tool/build.sh --package                            # the engine, tests, the app 
 | | |
 |---|---|
 | [docs/guide.md](docs/guide.md) | Everything Palimpsest does |
+| [docs/keys-and-pointers.md](docs/keys-and-pointers.md) | The keys and the mouse pointers, for each system |
 | [docs/assistants.md](docs/assistants.md) | Connecting an assistant, and what it may do |
 | [docs/testing.md](docs/testing.md) | What is tested, and what nobody has tried yet |
 | [docs/design.md](docs/design.md) | How it is made, and why |

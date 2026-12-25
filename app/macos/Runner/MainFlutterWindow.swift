@@ -21,7 +21,30 @@ class MainFlutterWindow: NSWindow {
       srgbRed: 0xF4 / 255.0, green: 0xF2 / 255.0, blue: 0xEC / 255.0, alpha: 1)
 
     RegisterGeneratedPlugins(registry: flutterViewController)
+    showFramePointers(flutterViewController)
 
     super.awakeFromNib()
+  }
+
+  /// The pointers for the edges and the corners of a frame, which Flutter has
+  /// none for on a Mac (lib/ui/pointers.dart asks). False where the system has
+  /// none either, before macOS 15: Flutter's nearest one stays then.
+  private func showFramePointers(_ controller: FlutterViewController) {
+    let channel = FlutterMethodChannel(
+      name: "palimpsest/pointer", binaryMessenger: controller.engine.binaryMessenger)
+    channel.setMethodCallHandler { call, result in
+      guard call.method == "frame", let edge = call.arguments as? String else {
+        return result(FlutterMethodNotImplemented)
+      }
+      guard #available(macOS 15.0, *) else { return result(false) }
+      let positions: [String: NSCursor.FrameResizePosition] = [
+        "left": .left, "right": .right, "bottom": .bottom,
+        "topLeft": .topLeft, "topRight": .topRight,
+        "bottomLeft": .bottomLeft, "bottomRight": .bottomRight,
+      ]
+      guard let position = positions[edge] else { return result(false) }
+      NSCursor.frameResize(position: position, directions: .all).set()
+      result(true)
+    }
   }
 }

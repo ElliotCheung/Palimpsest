@@ -6,7 +6,13 @@ import 'package:flutter/services.dart';
 import '../host.dart';
 import '../session.dart';
 import 'dialogs.dart';
+import 'keys.dart';
 import 'theme.dart';
+
+/// The sizes offered for text, in points.
+const textSizes = <double>[
+  6, 7, 8, 9, 10, 10.5, 11, 12, 14, 16, 18, 20, 24, 28, 36, 48, 72, //
+];
 
 /// Takes the keys for the paragraph that is typed in ([DocSession.typing]),
 /// on whichever pages its words stand. Nothing of it is seen: it holds the
@@ -16,6 +22,11 @@ import 'theme.dart';
 /// Enter splits the paragraph; Backspace at its start and Delete at its end
 /// join it with the one there. Ctrl Enter keeps what was typed and is done,
 /// Escape puts it back.
+///
+/// The field is one long line, and the page breaks it into many: what goes by
+/// lines (the start and the end of one, the one above) is answered here, by the
+/// lines as they are drawn. All else a text field does itself, with the keys of
+/// the system.
 class TypingField extends StatefulWidget {
   final DocSession session;
 
@@ -33,6 +44,9 @@ class TypingField extends StatefulWidget {
   /// Ctrl K: what is selected is to be linked, or the link there changed.
   final VoidCallback? onLink;
 
+  /// A key goes through the pages, and leaves the caret where it is.
+  final ValueChanged<Go>? onGo;
+
   /// Whether the pages are drawn on dark paper.
   final bool dark;
 
@@ -44,6 +58,7 @@ class TypingField extends StatefulWidget {
     this.onUndo,
     this.onRedo,
     this.onLink,
+    this.onGo,
     this.dark = false,
   });
 
@@ -286,6 +301,8 @@ class _TypingFieldState extends State<TypingField> {
     LogicalKeyboardKey.delete,
     LogicalKeyboardKey.home,
     LogicalKeyboardKey.end,
+    LogicalKeyboardKey.pageUp,
+    LogicalKeyboardKey.pageDown,
     LogicalKeyboardKey.arrowUp,
     LogicalKeyboardKey.arrowDown,
     LogicalKeyboardKey.arrowLeft,
@@ -334,6 +351,19 @@ class _TypingFieldState extends State<TypingField> {
       if (!repeated) widget.onLink!();
       return KeyEventResult.handled;
     }
+    if (commandPressed && keys.isShiftPressed && !keys.isAltPressed) {
+      // Ctrl > and Ctrl <: the key is the same, but some systems name it by
+      // what it writes with Shift.
+      final by = switch (key) {
+        LogicalKeyboardKey.period || LogicalKeyboardKey.greater => 1,
+        LogicalKeyboardKey.comma || LogicalKeyboardKey.less => -1,
+        _ => 0,
+      };
+      if (by != 0) {
+        _size(by);
+        return KeyEventResult.handled;
+      }
+    }
     if (commandPressed && !keys.isShiftPressed && !keys.isAltPressed) {
       final bold = key == LogicalKeyboardKey.keyB;
       if (bold || key == LogicalKeyboardKey.keyI) {
@@ -375,21 +405,38 @@ class _TypingFieldState extends State<TypingField> {
     }
     final up = key == LogicalKeyboardKey.arrowUp;
     if (up || key == LogicalKeyboardKey.arrowDown) {
-      final to = _lineAway(t, up ? -1 : 1);
-      if (to == null && !keys.isShiftPressed) {
-        unawaited(_goBeyond(t, down: !up, across: _column));
+      final extend = keys.isShiftPressed;
+      // Ctrl, or Option on a Mac: a paragraph at a time.
+      final byParagraph = AppKeys.mac
+          ? keys.isAltPressed
+          : keys.isControlPressed;
+      if (byParagraph) {
+        _byParagraph(t, down: !up, extend: extend);
+      } else if (AppKeys.mac && keys.isMetaPressed) {
+        _moveTo(up ? 0 : _text.text.length, extend: extend);
       } else {
-        _moveTo(
-          to ?? (up ? 0 : _text.text.length),
-          extend: keys.isShiftPressed,
-        );
-        _columnAt = _text.selection.extentOffset;
+        _byLine(t, down: !up, extend: extend);
+      }
+      return KeyEventResult.handled;
+    }
+    final pageUp = key == LogicalKeyboardKey.pageUp;
+    if (pageUp || key == LogicalKeyboardKey.pageDown) {
+      if (keys.isShiftPressed) {
+        _moveTo(pageUp ? 0 : _text.text.length, extend: true);
+      } else {
+        widget.onGo?.call(switch ((pageUp, commandPressed)) {
+          (true, true) => Go.pageBack,
+          (true, false) => Go.screenBack,
+          (false, true) => Go.pageOn,
+          (false, false) => Go.screenOn,
+        });
       }
       return KeyEventResult.handled;
     }
     final left = key == LogicalKeyboardKey.arrowLeft;
     if ((left || key == LogicalKeyboardKey.arrowRight) &&
         !keys.isShiftPressed &&
+        !(AppKeys.mac && keys.isMetaPressed) &&
         caret.isValid &&
         caret.isCollapsed &&
         caret.extentOffset == (left ? 0 : _text.text.length)) {
@@ -397,31 +444,108 @@ class _TypingFieldState extends State<TypingField> {
       return KeyEventResult.handled;
     }
     final home = key == LogicalKeyboardKey.home;
-    if ((home || key == LogicalKeyboardKey.end) && !keys.isControlPressed) {
-      if (t.para.lines.isNotEmpty) {
-        final (slot, _) = t.para.placeOf(t.extent);
-        _moveTo(
-          t.para.offsetOf(slot, home ? 0 : t.para.len[slot]),
-          extend: keys.isShiftPressed,
-        );
+    if (AppKeys.mac && (home || key == LogicalKeyboardKey.end)) {
+      // A Mac's Home and End show the start and the end of the file, and the
+      // caret stays.
+      if (keys.isShiftPressed) {
+        _moveTo(home ? 0 : _text.text.length, extend: true);
+      } else {
+        widget.onGo?.call(home ? Go.first : Go.last);
       }
       return KeyEventResult.handled;
     }
     return KeyEventResult.ignored;
   }
 
+  /// A line up or down, also into the next paragraph.
+  void _byLine(Typing t, {required bool down, required bool extend}) {
+    final to = _lineAway(t, down ? 1 : -1);
+    if (to == null && !extend) {
+      unawaited(_goBeyond(t, down: down, across: _column));
+      return;
+    }
+    _moveTo(to ?? (down ? _text.text.length : 0), extend: extend);
+    _columnAt = _text.selection.extentOffset;
+  }
+
+  /// To the start of the paragraph, and from there to that of the one before;
+  /// down to the start of the next one, or on a Mac to the end of this one
+  /// first.
+  void _byParagraph(Typing t, {required bool down, required bool extend}) {
+    final at = _text.selection.extentOffset, end = _text.text.length;
+    if (extend || (down ? AppKeys.mac && at < end : at > 0)) {
+      _moveTo(down ? end : 0, extend: extend);
+      return;
+    }
+    unawaited(
+      _goBeyond(t, down: down, toEnd: down && AppKeys.mac, whole: true),
+    );
+  }
+
+  /// Where the line on the page that the caret is in starts, or ends.
+  int _lineEdge(Typing t, {required bool forward}) {
+    if (t.para.lines.isEmpty) return forward ? _text.text.length : 0;
+    final (slot, _) = t.para.placeOf(t.extent);
+    return t.para.offsetOf(slot, forward ? t.para.len[slot] : 0);
+  }
+
+  void _toLineEdge({required bool forward, required bool extend}) {
+    final t = _typing;
+    if (t == null || t.busy) return;
+    _moveTo(_lineEdge(t, forward: forward), extend: extend);
+  }
+
+  void _deleteToLineEdge({required bool forward}) {
+    final t = _typing;
+    if (t == null || t.busy) return;
+    final selection = _text.selection, text = _text.text;
+    var from = selection.start, to = selection.end;
+    if (selection.isCollapsed) {
+      final edge = _lineEdge(t, forward: forward);
+      forward ? to = edge : from = edge;
+    }
+    if (from >= to) return;
+    _text.value = TextEditingValue(
+      text: text.replaceRange(from, to, ''),
+      selection: TextSelection.collapsed(offset: from),
+    );
+  }
+
+  /// The next size of letters up or down, for what is selected or all of it.
+  void _size(int by) {
+    final now = session.typedStyle.size;
+    if (now == null) return;
+    final to = by > 0
+        ? textSizes.where((s) => s > now + 0.05).firstOrNull
+        : textSizes.where((s) => s < now - 0.05).lastOrNull;
+    if (to != null) {
+      unawaited(attempt(context, () => session.restyle(size: to)));
+    }
+  }
+
   /// The caret leaves the paragraph for the one after it ([down]) or before
-  /// it: to the place [across] the page, or to its near end.
-  Future<void> _goBeyond(Typing t, {required bool down, double? across}) async {
+  /// it: to the place [across] the page, or to its near end. Where all of a
+  /// paragraph is a step ([whole]), to its start, or its end ([toEnd]).
+  Future<void> _goBeyond(
+    Typing t, {
+    required bool down,
+    double? across,
+    bool whole = false,
+    bool toEnd = false,
+  }) async {
     if (t.fresh != null || t.busy) return;
     final next = await session.lineBeyond(down: down).catchError((_) => null);
-    if (next == null || !mounted || !identical(session.typing, t)) return;
+    if (!mounted || !identical(session.typing, t)) return;
+    if (next == null) {
+      if (whole && down) _moveTo(_text.text.length, extend: false);
+      return;
+    }
     final (page, line) = next;
     final typed = await attempt(context, () => session.startTyping(page, line));
     if (typed == null || !identical(session.typing, typed)) return;
     final para = typed.para;
     if (para.lines.isEmpty) return;
-    var to = down ? 0 : typed.want.length;
+    var to = (whole ? !toEnd : down) ? 0 : typed.want.length;
     if (across != null) {
       final slot = down ? 0 : para.lines.length - 1;
       final on = session.lineNow(para.pages[slot], para.lines[slot]);
@@ -568,6 +692,44 @@ class _TypingFieldState extends State<TypingField> {
           },
         ),
         CopySelectionTextIntent: _CopyAction(this),
+        // Home and End, Command and an arrow on a Mac, and what else the
+        // system has for a line.
+        ExtendSelectionToLineBreakIntent:
+            CallbackAction<ExtendSelectionToLineBreakIntent>(
+              onInvoke: (intent) {
+                _toLineEdge(
+                  forward: intent.forward,
+                  extend: !intent.collapseSelection,
+                );
+                return null;
+              },
+            ),
+        ExpandSelectionToLineBreakIntent:
+            CallbackAction<ExpandSelectionToLineBreakIntent>(
+              onInvoke: (intent) {
+                _toLineEdge(forward: intent.forward, extend: true);
+                return null;
+              },
+            ),
+        DeleteToLineBreakIntent: CallbackAction<DeleteToLineBreakIntent>(
+          onInvoke: (intent) {
+            _deleteToLineEdge(forward: intent.forward);
+            return null;
+          },
+        ),
+        ExtendSelectionVerticallyToAdjacentLineIntent:
+            CallbackAction<ExtendSelectionVerticallyToAdjacentLineIntent>(
+              onInvoke: (intent) {
+                if (_typing case final t? when !t.busy) {
+                  _byLine(
+                    t,
+                    down: intent.forward,
+                    extend: !intent.collapseSelection,
+                  );
+                }
+                return null;
+              },
+            ),
         RedoTextIntent: CallbackAction<RedoTextIntent>(
           onInvoke: (_) {
             _redo();
@@ -575,7 +737,7 @@ class _TypingFieldState extends State<TypingField> {
           },
         ),
       },
-      child: DefaultTextEditingShortcuts(
+      child: FieldKeys(
         child: Focus(
           canRequestFocus: false,
           skipTraversal: true,

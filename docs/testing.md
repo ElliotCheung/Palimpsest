@@ -26,6 +26,9 @@ underlined words):
   them, a note that is dragged, bookmarks, entries of the contents, fill a
   form, save, close with
   changes, accept and dismiss an assistant's suggestions);
+- the keys and the mouse pointers of all three systems, on each of them
+  (`app/test/keys_test.dart`, `app/test/pointers_test.dart`): which pointer the app
+  asks for, over what and during a drag;
 - the assistant link through `app/test/agent*` (permission, every tool, the MCP
   protocol itself), and on Linux and macOS the socket itself
   (`core/test/agent_socket_test.dart`);
@@ -48,6 +51,11 @@ Not tested yet:
   were looked at (macOS 26, light and dark), and nobody has worked in it. GitHub's
   Intel Macs have an Intel processor but virtual graphics: no Intel Mac on a
   desk has run it.
+- **How a pointer looks.** The tests know which one Palimpsest asks the system for,
+  not what is seen. On a Mac those for the edges of a frame are asked for by
+  code of our own, which nobody has seen at work.
+- **A real Mac keyboard.** A Mac's own text system turns keys such as ⌘← into what is
+  to be done; the tests send what it would say.
 - The open and save dialogs, on every system (no test opens one), and fonts
   found on Windows and macOS.
 - Files made by Microsoft Word itself (the Word-like sample is from

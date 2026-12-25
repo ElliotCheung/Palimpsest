@@ -5,6 +5,7 @@ import 'package:fluent_ui/fluent_ui.dart';
 import 'package:path/path.dart' as p;
 
 import 'dialogs.dart';
+import 'pointers.dart';
 import 'theme.dart';
 
 /// A signature to put on a page: the file it is in, and whether that file
@@ -91,7 +92,7 @@ class _SignatureDialogState extends State<_SignatureDialog> {
             border: Border.all(color: context.stroke),
           ),
           child: MouseRegion(
-            cursor: SystemMouseCursors.precise,
+            cursor: Pointers.place,
             child: Listener(
               behavior: HitTestBehavior.opaque,
               onPointerDown: (e) => _down(e.localPosition),

@@ -12,10 +12,12 @@ import '../view_state.dart';
 import 'comments.dart';
 import 'dialogs.dart';
 import 'findings.dart';
+import 'keys.dart';
 import 'page_images.dart';
 import 'page_sheet.dart' show runOnItems;
 import 'review.dart';
 import 'theme.dart';
+import 'typing_field.dart' show textSizes;
 import 'viewer.dart';
 import 'widgets/common.dart';
 
@@ -218,7 +220,7 @@ void afterMenu(Future<void> Function() action) =>
     unawaited(Future<void>.delayed(Duration.zero, action));
 
 /// What a button does, with its key as this computer writes it.
-String _hint(String words, String key) => '$words (${AppKeys.name(key)})';
+String _hint(String words, String key) => '$words (${keyName(key)})';
 
 /// The bar over the pages: the tool in hand, undo and redo, how large the
 /// pages are, and what to do with the file.
@@ -450,7 +452,7 @@ class _Bar extends StatelessWidget {
     return Tooltip(
       message: next == null
           ? 'Nothing to put back'
-          : _hint('Put back: ${next.words}', 'Ctrl Y'),
+          : _hint('Put back: ${next.words}', redoKeys),
       child: IconButton(
         key: const ValueKey('bar-redo'),
         icon: const Icon(AppIcons.redo, size: 16),
@@ -638,6 +640,7 @@ class _FindBarState extends State<_FindBar> {
   final _focus = FocusNode();
   Timer? _typing;
   int _asked = -1;
+  late String _query = widget.session.query;
 
   @override
   void dispose() {
@@ -658,9 +661,33 @@ class _FindBarState extends State<_FindBar> {
     widget.view.findOpen = false;
   }
 
+  /// Enter goes to the next place, or with Shift to the one before; what was
+  /// typed since is looked for first.
+  void _enter() {
+    final session = widget.session;
+    final back = HardwareKeyboard.instance.isShiftPressed;
+    _typing?.cancel();
+    if (_text.text.trim() == session.query && session.hits.isNotEmpty) {
+      session.nextHit(back ? -1 : 1);
+    } else {
+      _search();
+    }
+    _focus.requestFocus();
+  }
+
   @override
   Widget build(BuildContext context) {
     final session = widget.session;
+    if (_query != session.query) {
+      // Words that are not typed here: a Mac's ⌘E looks for what is selected.
+      _query = session.query;
+      if (_query != _text.text.trim() && !(_typing?.isActive ?? false)) {
+        final words = _query;
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) _text.text = words;
+        });
+      }
+    }
     if (_asked != widget.view.findAsked) {
       _asked = widget.view.findAsked;
       WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -702,15 +729,7 @@ class _FindBarState extends State<_FindBar> {
                     _typing?.cancel();
                     _typing = Timer(const Duration(milliseconds: 250), _search);
                   },
-                  onSubmitted: (_) {
-                    _typing?.cancel();
-                    if (_text.text.trim() == session.query && hits > 0) {
-                      session.nextHit();
-                    } else {
-                      _search();
-                    }
-                    _focus.requestFocus();
-                  },
+                  onSubmitted: (_) => _enter(),
                 ),
               ),
             ),
@@ -726,14 +745,14 @@ class _FindBarState extends State<_FindBar> {
             ),
             const SizedBox(width: 8),
             Tooltip(
-              message: 'The one before (Shift F3)',
+              message: _hint('The one before', 'Shift $nextKeys'),
               child: IconButton(
                 icon: const Icon(AppIcons.up, size: 14),
                 onPressed: hits == 0 ? null : () => session.nextHit(-1),
               ),
             ),
             Tooltip(
-              message: 'The next one (F3)',
+              message: _hint('The next one', nextKeys),
               child: IconButton(
                 icon: const Icon(AppIcons.down, size: 14),
                 onPressed: hits == 0 ? null : session.nextHit,
@@ -772,11 +791,20 @@ class _Locked extends StatefulWidget {
 
 class _LockedState extends State<_Locked> {
   final _password = TextEditingController();
+  final _keys = FocusNode();
   String? _problem;
   bool _working = false;
 
   @override
+  void initState() {
+    super.initState();
+    giveKeys(_keys);
+  }
+
+  @override
   void dispose() {
+    // The password box ends the focus it is given, by itself (fluent_ui
+    // 4.17).
     _password.dispose();
     super.dispose();
   }
@@ -828,7 +856,7 @@ class _LockedState extends State<_Locked> {
             PasswordBox(
               key: const ValueKey('locked-password'),
               controller: _password,
-              autofocus: true,
+              focusNode: _keys,
               placeholder: 'Password',
               onSubmitted: (_) => _open(),
               onChanged: (_) => setState(() {}),
@@ -961,6 +989,11 @@ class _PlacingBar extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final (icon, title, how) = switch (placing) {
+      PlacingText(:final words) when words.isNotEmpty => (
+        AppIcons.text,
+        'What was copied',
+        'Click on a page where it should start. Drag across instead to give it a width: its words then stay inside it.',
+      ),
       PlacingText() => (
         AppIcons.text,
         'New text',
@@ -1068,11 +1101,6 @@ class _LinkButton extends StatelessWidget {
     );
   }
 }
-
-/// The sizes offered for text, in points.
-const _sizes = <double>[
-  6, 7, 8, 9, 10, 10.5, 11, 12, 14, 16, 18, 20, 24, 28, 36, 48, 72, //
-];
 
 String _points(double size) =>
     size.toStringAsFixed(size == size.roundToDouble() ? 0 : 1);
@@ -1257,14 +1285,14 @@ class _TypingBarState extends State<_TypingBar> {
                   child: ComboBox<double>(
                     key: const ValueKey('typing-size'),
                     isExpanded: true,
-                    value: _sizes.contains(size) ? size : null,
+                    value: textSizes.contains(size) ? size : null,
                     placeholder: Text(
                       size > 0 ? '${_points(size)} pt' : 'Several',
                       maxLines: 1,
                       softWrap: false,
                     ),
                     items: [
-                      for (final s in _sizes)
+                      for (final s in textSizes)
                         ComboBoxItem(value: s, child: Text('${_points(s)} pt')),
                     ],
                     onChanged: can
@@ -1647,11 +1675,19 @@ class _LineEditor extends StatefulWidget {
 
 class _LineEditorState extends State<_LineEditor> {
   late final _text = TextEditingController(text: widget.picked.line.text);
+  final _keys = FocusNode();
   var _fit = 'auto';
   bool _working = false;
 
   @override
+  void initState() {
+    super.initState();
+    giveKeys(_keys);
+  }
+
+  @override
   void dispose() {
+    _keys.dispose();
     _text.dispose();
     super.dispose();
   }
@@ -1717,7 +1753,7 @@ class _LineEditorState extends State<_LineEditor> {
     }
     return CallbackShortcuts(
       bindings: {
-        const SingleActivator(LogicalKeyboardKey.enter, control: true): _apply,
+        AppKeys.command(LogicalKeyboardKey.enter): _apply,
         const SingleActivator(LogicalKeyboardKey.escape): () =>
             widget.session.pick(null),
       },
@@ -1745,7 +1781,7 @@ class _LineEditorState extends State<_LineEditor> {
           TextBox(
             key: const ValueKey('line-text'),
             controller: _text,
-            autofocus: true,
+            focusNode: _keys,
             decoration: fieldBox(context),
             foregroundDecoration: fieldEdge,
             style: context.bodyLarge,
@@ -1886,9 +1922,18 @@ class _FieldEditor extends StatefulWidget {
 
 class _FieldEditorState extends State<_FieldEditor> {
   late final _text = TextEditingController(text: widget.picked.field.value);
+  final _keys = FocusNode();
+
+  @override
+  void initState() {
+    super.initState();
+    giveKeys(_keys);
+  }
 
   @override
   void dispose() {
+    // A password box has done it (see _LockedState).
+    if (!widget.picked.field.secret) _keys.dispose();
     _text.dispose();
     super.dispose();
   }
@@ -1902,15 +1947,43 @@ class _FieldEditorState extends State<_FieldEditor> {
     ),
   );
 
+  /// Tab: what was typed is filled in, and the next field has the keys.
+  void _next({bool back = false}) => unawaited(
+    attempt(
+      context,
+      () => widget.session.nextField(
+        widget.picked,
+        back: back,
+        value: widget.picked.field.typed || widget.picked.field.type == 'text'
+            ? _text.text
+            : null,
+      ),
+    ),
+  );
+
   @override
   Widget build(BuildContext context) {
     final field = widget.picked.field;
     final name = field.label.isNotEmpty ? field.label : field.name;
-    final listed = field.options.isNotEmpty && !field.typed;
+    final ticked = field.type == 'checkbox' || field.type == 'radio';
+    final listed = field.options.isNotEmpty && !field.typed && !ticked;
+    void tick(bool? on) => unawaited(
+      attempt(
+        context,
+        () => widget.session.setField(
+          widget.picked.page,
+          field.widget,
+          on: field.type == 'radio' || (on ?? false),
+        ),
+      ),
+    );
     return CallbackShortcuts(
       bindings: {
         const SingleActivator(LogicalKeyboardKey.escape): () =>
             widget.session.pick(null),
+        const SingleActivator(LogicalKeyboardKey.tab): _next,
+        const SingleActivator(LogicalKeyboardKey.tab, shift: true): () =>
+            _next(back: true),
       },
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.end,
@@ -1918,9 +1991,29 @@ class _FieldEditorState extends State<_FieldEditor> {
           Expanded(
             child: InfoLabel(
               label: name.isEmpty ? 'Field' : name,
-              child: listed
+              child: ticked
+                  ? field.type == 'radio'
+                        ? RadioGroup<bool>(
+                            groupValue: field.on ? true : null,
+                            onChanged: tick,
+                            child: RadioButton<bool>(
+                              key: const ValueKey('field-tick'),
+                              value: true,
+                              focusNode: _keys,
+                              content: const Text('Choose this one'),
+                            ),
+                          )
+                        : Checkbox(
+                            key: const ValueKey('field-tick'),
+                            focusNode: _keys,
+                            checked: field.on,
+                            onChanged: tick,
+                            content: Text(field.on ? 'Ticked' : 'Not ticked'),
+                          )
+                  : listed
                   ? ComboBox<String>(
                       key: const ValueKey('field-choice'),
+                      focusNode: _keys,
                       isExpanded: true,
                       value: field.options.contains(field.value)
                           ? field.value
@@ -1938,13 +2031,13 @@ class _FieldEditorState extends State<_FieldEditor> {
                   ? PasswordBox(
                       key: const ValueKey('field-text'),
                       controller: _text,
-                      autofocus: true,
+                      focusNode: _keys,
                       onSubmitted: _fill,
                     )
                   : TextBox(
                       key: const ValueKey('field-text'),
                       controller: _text,
-                      autofocus: true,
+                      focusNode: _keys,
                       maxLines: field.multiline ? 4 : 1,
                       minLines: 1,
                       maxLength: field.max > 0 ? field.max : null,
@@ -1959,7 +2052,7 @@ class _FieldEditorState extends State<_FieldEditor> {
             onPressed: () => widget.session.pick(null),
             child: const Text('Leave it'),
           ),
-          if (!listed) ...[
+          if (!listed && !ticked) ...[
             const SizedBox(width: 8),
             FilledButton(
               key: const ValueKey('field-apply'),
@@ -1986,6 +2079,7 @@ class _SelectionBar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final pages = picked.after.length + 1;
     final words = picked.text
         .split(RegExp(r'\s+'))
         .where((w) => w.isNotEmpty)
@@ -1994,7 +2088,9 @@ class _SelectionBar extends StatelessWidget {
       children: [
         Expanded(
           child: Text(
-            '${plural(words, 'word')} selected on page ${picked.page + 1}',
+            pages > 1
+                ? '${plural(words, 'word')} selected on $pages pages'
+                : '${plural(words, 'word')} selected on page ${picked.page + 1}',
             style: context.caption,
           ),
         ),

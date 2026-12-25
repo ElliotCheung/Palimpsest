@@ -1,6 +1,8 @@
 import 'package:flutter/foundation.dart';
 import 'package:paper_clay/window.dart' show SidebarState;
 
+import 'ui/keys.dart' show Go;
+
 /// What the sidebar lists of the open file.
 enum SideView { pages, contents, bookmarks, comments, changes, extracted }
 
@@ -24,11 +26,14 @@ class ViewState extends ChangeNotifier {
     notifyListeners();
   }
 
-  bool _fitWidth = true;
+  bool _fitWidth = true, _fitPage = false;
   double _zoom = 1;
 
   /// Whether a page is as wide as the window lets it be, up to [fitMost].
   bool get fitWidth => _fitWidth;
+
+  /// Whether a page is as large as lets all of it be seen.
+  bool get fitPage => _fitPage;
 
   /// Logical pixels to a point, when the pages do not follow the window.
   double get zoom => _zoom;
@@ -42,13 +47,21 @@ class ViewState extends ChangeNotifier {
   void fit() {
     if (_fitWidth) return;
     _fitWidth = true;
+    _fitPage = false;
+    notifyListeners();
+  }
+
+  void fitAll() {
+    if (_fitPage) return;
+    _fitPage = true;
+    _fitWidth = false;
     notifyListeners();
   }
 
   void zoomTo(double value) {
     final zoom = value.clamp(minZoom, maxZoom);
-    if (!_fitWidth && zoom == _zoom) return;
-    _fitWidth = false;
+    if (!_fitWidth && !_fitPage && zoom == _zoom) return;
+    _fitWidth = _fitPage = false;
     _zoom = zoom;
     notifyListeners();
   }
@@ -56,6 +69,10 @@ class ViewState extends ChangeNotifier {
   /// The zoom the pages are drawn at now, whichever way it was set. The
   /// viewer says it, the tool bar shows it.
   final shownZoom = ValueNotifier<double>(1);
+
+  /// Takes the pages a step on, or back, as a key asks. The viewer sets it
+  /// while it shows.
+  void Function(Go go)? go;
 
   bool _findOpen = false;
   bool get findOpen => _findOpen;
