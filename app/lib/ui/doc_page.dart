@@ -1444,15 +1444,16 @@ class _TypingBarState extends State<_TypingBar> {
 /// them. In less than [needs] the buttons get a line of their own, so that the
 /// words are not pressed into a column.
 class _FootRow extends StatelessWidget {
-  final IconData icon;
-  final Widget title, note;
+  final IconData? icon;
+  final Widget title;
+  final Widget? note;
   final double needs;
   final List<Widget> buttons;
   const _FootRow({
     super.key,
-    required this.icon,
+    this.icon,
     required this.title,
-    required this.note,
+    this.note,
     required this.needs,
     required this.buttons,
   });
@@ -1462,13 +1463,15 @@ class _FootRow extends StatelessWidget {
     builder: (context, room) {
       final words = Row(
         children: [
-          Icon(icon, size: 18, color: context.text2),
-          const SizedBox(width: 10),
+          if (icon != null) ...[
+            Icon(icon, size: 18, color: context.text2),
+            const SizedBox(width: 10),
+          ],
           Expanded(
             child: Column(
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.start,
-              children: [title, note],
+              children: [title, ?note],
             ),
           ),
           if (room.maxWidth >= needs) ...[
@@ -2108,43 +2111,44 @@ class _SelectionBar extends StatelessWidget {
         .split(RegExp(r'\s+'))
         .where((w) => w.isNotEmpty)
         .length;
-    return Row(
-      children: [
-        Expanded(
-          child: Text(
-            pages > 1
-                ? '${plural(words, 'word')} selected on $pages pages'
-                : '${plural(words, 'word')} selected on page ${picked.page + 1}',
-            style: context.caption,
-          ),
-        ),
+    return _FootRow(
+      title: Text(
+        pages > 1
+            ? '${plural(words, 'word')} selected on $pages pages'
+            : '${plural(words, 'word')} selected on page ${picked.page + 1}',
+        style: context.caption,
+      ),
+      needs: session.info.mayComment ? 620 : 420,
+      buttons: [
         if (session.info.mayComment) ...[
-          for (final (kind, name, icon) in const [
-            ('highlight', 'Highlight', AppIcons.highlight),
-            ('underline', 'Underline', AppIcons.underline),
-            ('strike', 'Strike out', AppIcons.strike),
-          ])
-            Tooltip(
-              message: name,
-              child: IconButton(
-                key: ValueKey('selection-$kind'),
-                icon: Icon(icon, size: 16),
-                onPressed: () => unawaited(actions.mark(kind)),
-              ),
-            ),
-          const SizedBox(width: 4),
+          Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              for (final (kind, name, icon) in const [
+                ('highlight', 'Highlight', AppIcons.highlight),
+                ('underline', 'Underline', AppIcons.underline),
+                ('strike', 'Strike out', AppIcons.strike),
+              ])
+                Tooltip(
+                  message: name,
+                  child: IconButton(
+                    key: ValueKey('selection-$kind'),
+                    icon: Icon(icon, size: 16),
+                    onPressed: () => unawaited(actions.mark(kind)),
+                  ),
+                ),
+            ],
+          ),
           Button(
             key: const ValueKey('selection-comment'),
             onPressed: () => unawaited(actions.mark('highlight', write: true)),
             child: iconLabel(AppIcons.comment, 'Comment'),
           ),
-          const SizedBox(width: 8),
         ],
         Button(
           onPressed: () => session.pick(null),
           child: const Text('Let go'),
         ),
-        const SizedBox(width: 8),
         FilledButton(
           key: const ValueKey('selection-copy'),
           onPressed: actions.copy,

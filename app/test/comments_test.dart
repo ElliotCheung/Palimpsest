@@ -385,15 +385,24 @@ void main() {
     final shell = await openShell(tester, file: copyOf(tmp, 'book.pdf'));
     final desk = Desk(tester, shell);
     final s = desk.session;
+    // On glass the sidebar stays beside the pages, and a Mac's window goes no
+    // further down than 720.
+    final mac = testLook.floats;
     Future<void> fits(String what) async {
-      for (final wide in [1200.0, 900.0, 860.0, 700.0, 560.0]) {
+      for (final wide in [
+        1200.0,
+        900.0,
+        860.0,
+        if (mac) 720.0 else 700.0,
+        if (!mac) 560.0,
+      ]) {
         tester.view.physicalSize = Size(wide, 700);
         await tester.pumpAndSettle();
         expect(tester.takeException(), isNull, reason: '$what in $wide');
         // Its words are not pressed into a column either.
         expect(
           tester.getSize(find.byKey(const ValueKey('picked-panel'))).height,
-          lessThan(200),
+          lessThan(mac ? 250 : 200),
           reason: '$what in $wide',
         );
       }
