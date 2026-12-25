@@ -122,6 +122,8 @@ class _DocViewerState extends State<DocViewer> {
     if (widget.view.go == _go) widget.view.go = null;
     if (widget.view.pageAt == _placeAt) widget.view.pageAt = null;
     _settles?.cancel();
+    // The pictures outlive the viewer, as when all files are shown meanwhile.
+    widget.images.held = false;
     _vertical.dispose();
     _horizontal.dispose();
     super.dispose();
