@@ -7,6 +7,8 @@
 
 #include <algorithm>
 #include <functional>
+#include <mutex>
+#include <thread>
 #include <utility>
 
 #include "utils.h"
@@ -217,6 +219,50 @@ void SetJumpList(const std::vector<std::wstring>& files) {
   list->CommitList();
 }
 
+// What the shell is still to be told of the files that were open.
+struct Recent {
+  std::mutex lock;
+  bool telling = false, more = false;
+  std::vector<std::wstring> opened, files;
+};
+// Never taken down: the thread may still be at it when the app ends.
+Recent& TheRecent() {
+  static auto* const recent = new Recent;
+  return *recent;
+}
+
+// Tells the shell which files are the last ones. It looks at each of them and
+// can take its time, as with a file on a network, so it is asked on a thread of
+// its own and the window does not wait. One after another: the newest stays.
+void TellRecent(std::wstring opened, std::vector<std::wstring> files) {
+  Recent& recent = TheRecent();
+  const std::lock_guard<std::mutex> hold(recent.lock);
+  if (!opened.empty()) recent.opened.push_back(std::move(opened));
+  recent.files = std::move(files);
+  recent.more = true;
+  if (recent.telling) return;
+  recent.telling = true;
+  std::thread([] {
+    const bool ready = SUCCEEDED(::CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED));
+    Recent& recent = TheRecent();
+    for (;;) {
+      std::vector<std::wstring> opened, files;
+      {
+        const std::lock_guard<std::mutex> hold(recent.lock);
+        recent.telling = recent.more;
+        if (!recent.more) break;
+        recent.more = false;
+        opened.swap(recent.opened);
+        files = recent.files;
+      }
+      if (!ready) continue;
+      for (const auto& file : opened) ::SHAddToRecentDocs(SHARD_PATHW, file.c_str());
+      SetJumpList(files);
+    }
+    if (ready) ::CoUninitialize();
+  }).detach();
+}
+
 // Whether another window stands exactly at |place|.
 bool Taken(HWND window, const RECT& place) {
   struct Search {
@@ -246,8 +292,11 @@ Desktop::Desktop(HWND window, HWND view, WindowChannel* channel, int show)
       show == SW_SHOWMINNOACTIVE)
     show_ = show;
   FitScreen();
+}
+
+void Desktop::TakeDrops() {
   drop_.Attach(new FileDrop(
-      view, [this](bool over) { Say("dropping", EncodableValue(over)); },
+      view_, [this](bool over) { Say("dropping", EncodableValue(over)); },
       [this](EncodableList files, POINT at) {
         const double scale = ScaleOf(window_);
         Say("drop", EncodableValue(EncodableMap{
@@ -309,6 +358,10 @@ std::optional<LRESULT> Desktop::Message(UINT message, WPARAM wparam, LPARAM lpar
     case WM_SIZE:
       // Maximized, or back: that is one step, and not a move by hand.
       if (!held_ && (wparam == SIZE_MAXIMIZED || wparam == SIZE_RESTORED)) SayPlace();
+      break;
+    // By the keys, as to another screen.
+    case WM_MOVE:
+      if (!held_) SayPlace();
       break;
     // Windows shuts down, or the person signs out, and there are changes that
     // are not saved. Windows shows why it waits, and the person decides.
@@ -409,9 +462,7 @@ void Desktop::SetFullScreen(bool full) {
 }
 
 void Desktop::SetRecent(const EncodableMap& said) {
-  const std::wstring opened = Text(said, "opened");
-  if (!opened.empty()) ::SHAddToRecentDocs(SHARD_PATHW, opened.c_str());
-  SetJumpList(Texts(said, "files"));
+  TellRecent(Text(said, "opened"), Texts(said, "files"));
 }
 
 void Desktop::Reveal(const std::wstring& file) {

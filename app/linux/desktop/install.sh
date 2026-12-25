@@ -26,11 +26,14 @@ refresh() {
   fi
 }
 
+# Whether it is the link that an install made.
+ours() { [ -L "$1" ] && [ "$(readlink "$1")" = "$program/palimpsest" ]; }
+
 # Only what an install put there: a folder that is not Palimpsest's own stays.
 remove() {
   rm -f "$share/applications/$id.desktop" "$share/metainfo/$id.metainfo.xml"
   for icon in "$share"/icons/hicolor/*/apps/"$id.png"; do rm -f "$icon"; done
-  if [ -L "$command" ]; then rm -f "$command"; fi
+  if ours "$command"; then rm -f "$command"; fi
   if [ -x "$program/palimpsest" ] && [ -f "$program/install.sh" ]; then rm -rf "$program"; fi
 }
 
@@ -64,7 +67,11 @@ rm -rf "$program.new"
 cp -R "$here" "$program.new"
 remove
 mv "$program.new" "$program"
-ln -sf "$program/palimpsest" "$command"
+if [ -e "$command" ] || [ -L "$command" ]; then
+  echo "$command is there already and is not this one's. It stays as it is."
+else
+  ln -s "$program/palimpsest" "$command"
+fi
 # The menu has no use for a program that is only on the PATH of a terminal.
 sed "s|^Exec=palimpsest |Exec=\"$program/palimpsest\" |" "$here/share/applications/$id.desktop" \
   >"$share/applications/$id.desktop"

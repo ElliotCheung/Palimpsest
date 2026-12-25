@@ -28,10 +28,20 @@ end() {
   for one in ${started[@]+"${started[@]}"} $(copies); do kill "$one" 2>/dev/null || true; done
 }
 trap end EXIT
+# What is not so is said, and the rest is tried all the same.
+wrong=0
 fail() {
-  echo "$1" >&2
-  shot failed
-  exit 1
+  echo "NOT RIGHT: $1" >&2
+  wrong=$((wrong + 1))
+  shot "failed-$wrong"
+}
+finish() {
+  if [ "$wrong" -gt 0 ]; then
+    echo "$wrong of these are not right." >&2
+    exit 1
+  fi
+  echo "$1"
+  exit 0
 }
 # wait_for <seconds> <what> <command…>: until it is so.
 wait_for() {
@@ -41,7 +51,7 @@ wait_for() {
     if "$@" >/dev/null 2>&1; then return 0; fi
     sleep 0.2
   done
-  fail "Not so: $what. The window says: $(title 2>&1 || true)"
+  fail "$what. The window says: $(title 2>&1 || true)"
 }
 is() { [ "$("$1")" = "$2" ]; }
 
@@ -102,8 +112,7 @@ if [ "$system" = Linux ]; then
   drag "$work/red.png"
   wait_for 10 'a picture dropped on a page is a change' is title '*pictures.pdf — Palimpsest'
   shot dropped
-  echo 'Title, size, full screen and dropped files are right.'
-  exit 0
+  finish 'Title, size, full screen and dropped files are right.'
 fi
 
 app="$root/app/build/macos/Build/Products/Release/Palimpsest.app"
@@ -173,6 +182,15 @@ wait_for 10 'a PDF dropped on it is open' is title pictures.pdf
 wait_for 10 'a picture dropped on a page is a change, and the close button says so' edited
 shot dropped
 
+if [ -n "$pictures" ]; then
+  # An open menu holds the one who opened it.
+  ask 'click menu bar item "File" of menu bar 1' >/dev/null 2>&1 &
+  sleep 2
+  shot menu-open
+  osascript -e 'tell application "System Events" to key code 53' >/dev/null || true
+  wait $! || true
+fi
+
 choose View 'Enter Full Screen'
 wait_for 15 'View fills the screen' full
-echo 'Menu bar, Finder, place, dropped files and full screen are right.'
+finish 'Menu bar, Finder, place, dropped files and full screen are right.'

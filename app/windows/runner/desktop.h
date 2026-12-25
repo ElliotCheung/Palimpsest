@@ -26,6 +26,11 @@ class Desktop {
   Desktop(const Desktop&) = delete;
   Desktop& operator=(const Desktop&) = delete;
 
+  // Has the window take files that are dropped on it. OLE lets waiting messages
+  // through while it sets this up, and with them the first calls from the app:
+  // it comes last, when those can be answered.
+  void TakeDrops();
+
   // Answers a call from the app. False for one that is not about these.
   bool Handle(const std::string& method, const flutter::EncodableValue* said);
 

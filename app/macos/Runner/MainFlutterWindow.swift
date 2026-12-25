@@ -33,9 +33,11 @@ class MainFlutterWindow: NSWindow, NSDraggingDestination {
   private func takePlace() {
     let name = "palimpsest"
     setFrameUsingName(name)
-    let running = NSRunningApplication.runningApplications(
-      withBundleIdentifier: Bundle.main.bundleIdentifier ?? "")
-    if running.count > 1 {
+    // This copy is not among them yet when it is only starting.
+    let others = NSRunningApplication.runningApplications(
+      withBundleIdentifier: Bundle.main.bundleIdentifier ?? ""
+    ).filter { $0.processIdentifier != ProcessInfo.processInfo.processIdentifier }
+    if !others.isEmpty {
       setFrameTopLeftPoint(NSPoint(x: frame.minX + 28, y: frame.maxY - 28))
     }
     setFrameAutosaveName(name)

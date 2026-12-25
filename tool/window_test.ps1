@@ -133,6 +133,8 @@ try {
     Write-Output "It first stands at $(Place) on a screen of $screen."
 
     # It comes back where it was.
+    [Hand]::Put($window, 60, 20, 840, 600)
+    Start-Sleep -Milliseconds 500
     [Hand]::Put($window, 120, 70, 840, 600)
     Start-Sleep -Milliseconds 500
     $kept = Place

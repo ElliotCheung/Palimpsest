@@ -31,6 +31,9 @@ bool FlutterWindow::OnCreate() {
       std::make_unique<flutter::MethodChannel<flutter::EncodableValue>>(
           flutter_controller_->engine()->messenger(), "palimpsest/window",
           &flutter::StandardMethodCodec::GetInstance());
+  desktop_ = std::make_unique<Desktop>(
+      GetHandle(), flutter_controller_->view()->GetNativeWindow(),
+      window_channel_.get(), show_);
   window_channel_->SetMethodCallHandler(
       [this](const flutter::MethodCall<flutter::EncodableValue>& call,
              std::unique_ptr<flutter::MethodResult<flutter::EncodableValue>>
@@ -51,9 +54,7 @@ bool FlutterWindow::OnCreate() {
         }
       });
   SetChildContent(flutter_controller_->view()->GetNativeWindow());
-  desktop_ = std::make_unique<Desktop>(
-      GetHandle(), flutter_controller_->view()->GetNativeWindow(),
-      window_channel_.get(), show_);
+  desktop_->TakeDrops();
 
   flutter_controller_->engine()->SetNextFrameCallback([&]() {
     this->Show(desktop_->Show());
