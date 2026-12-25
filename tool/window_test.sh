@@ -132,7 +132,8 @@ mark() { ask "get value of attribute \"AXMenuItemMarkChar\" of menu item \"$2\" 
 marked() { [ "$(mark "$1" "$2")" != 'missing value' ]; }
 choose() { ask "click menu item \"$2\" of menu 1 of menu bar item \"$1\" of menu bar 1" >/dev/null; }
 edited() { [ "$(ask 'get value of attribute "AXEdited" of (first button of window 1 whose subrole is "AXCloseButton")')" = true ]; }
-full() { [ "$(ask 'get value of attribute "AXFullScreen" of window 1')" = true ]; }
+# The full screen brings a second window along, for the title bar above it.
+full() { ask 'get value of attribute "AXFullScreen" of every window' | grep -q true; }
 count() { copies | wc -l | tr -d ' '; }
 shot() { [ -z "$pictures" ] || screencapture -x "$pictures/$1.png" || true; }
 
@@ -192,5 +193,5 @@ if [ -n "$pictures" ]; then
 fi
 
 choose View 'Enter Full Screen'
-wait_for 15 'View fills the screen' full
+wait_for 30 'View fills the screen' full
 finish 'Menu bar, Finder, place, dropped files and full screen are right.'

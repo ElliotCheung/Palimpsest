@@ -8,12 +8,16 @@ let words = CommandLine.arguments
 guard words.count == 4, let x = Double(words[2]), let y = Double(words[3]) else { exit(2) }
 let file = URL(fileURLWithPath: words[1])
 
+/// Whether the file is in the hand: a slow Mac can miss the first press.
+var held = false
+
 final class Handle: NSView, NSDraggingSource {
   override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
   override func mouseDown(with event: NSEvent) {
     let item = NSDraggingItem(pasteboardWriter: file as NSURL)
     item.setDraggingFrame(bounds, contents: NSWorkspace.shared.icon(forFile: file.path))
     beginDraggingSession(with: [item], event: event, source: self)
+    held = true
   }
   func draggingSession(
     _ session: NSDraggingSession, sourceOperationMaskFor context: NSDraggingContext
@@ -44,9 +48,14 @@ DispatchQueue.global().async {
       .post(tap: .cghidEventTap)
     usleep(30_000)
   }
-  sleep(1)
-  mouse(.mouseMoved, from)
-  mouse(.leftMouseDown, from)
+  for _ in 1...10 {
+    sleep(1)
+    mouse(.mouseMoved, from)
+    mouse(.leftMouseDown, from)
+    usleep(400_000)
+    if DispatchQueue.main.sync(execute: { held }) { break }
+    mouse(.leftMouseUp, from)
+  }
   for step in 1...30 {
     let way = Double(step) / 30
     mouse(
