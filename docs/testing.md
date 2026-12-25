@@ -41,8 +41,9 @@ underlined words):
   (`core/test/agent_socket_test.dart`);
 - the built app: it is started with a sample PDF and asked, through its
   assistant helper, which windows are open (`tool/smoke.sh`,
-  `tool/smoke.ps1`); both Mac downloads also on macOS 15, because most Intel
-  Macs cannot have macOS 26;
+  `tool/smoke.ps1`);
+- both Mac downloads also on macOS 15, started and used as above, because most
+  Intel Macs cannot have macOS 26;
 - on Windows, the installer: installed, started, installed over while a helper
   runs, uninstalled, nothing left behind;
 - on Linux, `install.sh` of the package in a folder of its own: installed, the
@@ -63,6 +64,9 @@ Not tested yet:
   were looked at (macOS 26, light and dark), and nobody has worked in it. GitHub's
   Intel Macs have an Intel processor but virtual graphics: no Intel Mac on a
   desk has run it.
+- **The full screen on an Intel Mac with macOS 26.** On GitHub's, the Dock hangs
+  once an app with an icon of its own has started, and it is the Dock that fills
+  the screen. On the Intel Mac with macOS 15 the same app fills it.
 - **How a pointer looks.** The tests know which one Palimpsest asks the system for,
   not what is seen. On a Mac those for the edges of a frame are asked for by
   code of our own, which nobody has seen at work.

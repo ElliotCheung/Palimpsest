@@ -4,7 +4,7 @@
 # place it comes back to, the full screen, a file that is dragged onto it with
 # the mouse, and on a Mac the menu bar and a file opened as the Finder opens it.
 # It takes the mouse and the screen for a minute. Run tool/build.sh first.
-#   tool/window_test.sh [folder for pictures]
+#   tool/window_test.sh [folder for pictures] [Palimpsest.app]
 # Linux needs xdotool, xprop, openbox and Xvfb, and brings its own screen. A Mac
 # needs the leave to control the computer that System Settings gives a terminal.
 # Windows: tool/window_test.ps1.
@@ -118,7 +118,7 @@ if [ "$system" = Linux ]; then
   finish 'Title, size, full screen and dropped files are right.'
 fi
 
-app="$root/app/build/macos/Build/Products/Release/Palimpsest.app"
+app="${2:-$root/app/build/macos/Build/Products/Release/Palimpsest.app}"
 swiftc -O -o "$work/drag_file" "$root/tool/drag_file.swift"
 copies() { pgrep -f "$app/Contents/MacOS/Palimpsest( |\$)" || true; }
 newest() { pgrep -n -f "$app/Contents/MacOS/Palimpsest( |\$)"; }
@@ -210,13 +210,31 @@ front() {
     ask 'get value of attribute "AXMain" of window 1' | grep -q true
 }
 wait_for 30 'it comes to the front' front
-# Last, because the window has another size then. On a slow Mac it can take a
-# minute until it begins.
+# The Dock is what makes a window fill the screen. On GitHub's Intel Mac with
+# macOS 26 it hangs: it waits for the system's icon service, which does not
+# answer there once an app with an icon of its own has started. Nothing can fill
+# the screen then. The Intel Mac with macOS 15 has no such trouble, and the
+# packed app goes through all of this there.
+dock() {
+  osascript -e 'tell application "System Events" to tell process "Dock" to get name of every UI element of list 1' |
+    grep -q Palimpsest
+}
+dock_hangs() {
+  local until=$((SECONDS + 60))
+  while [ "$SECONDS" -le "$until" ]; do
+    if dock 2>/dev/null; then return 1; fi
+    sleep 1
+  done
+}
+if [ "$(uname -m) $(sw_vers -productVersion | cut -d. -f1)" = 'x86_64 26' ] && dock_hangs; then
+  finish "Menu bar, Finder, place and dropped files are right. The full screen was NOT TRIED: this Mac's Dock hangs."
+fi
+# Last, because the window has another size then.
 asked=$SECONDS
 choose View 'Enter Full Screen'
-wait_for 60 'View fills the screen' full
+wait_for 30 'View fills the screen' full
 echo "the full screen came after $((SECONDS - asked)) s"
 osascript -e 'tell application "System Events" to keystroke "f" using {control down, command down}'
-wait_for 60 'and its key leaves it again' not_full
+wait_for 30 'and its key leaves it again' not_full
 
 finish 'Menu bar, Finder, place, dropped files and full screen are right.'

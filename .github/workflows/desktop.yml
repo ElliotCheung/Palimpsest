@@ -148,6 +148,16 @@ jobs:
         run: |
           ditto -x -k dist/Palimpsest-*.zip "$RUNNER_TEMP/app"
           tool/smoke.sh "$RUNNER_TEMP/app/Palimpsest.app"
+      - name: Use its window as a person would
+        timeout-minutes: 10
+        run: tool/window_test.sh "$RUNNER_TEMP/pictures" "$RUNNER_TEMP/app/Palimpsest.app"
+      - uses: actions/upload-artifact@v7
+        if: failure()
+        with:
+          name: ${{ matrix.name }}-macos-15-pictures
+          path: ${{ runner.temp }}/pictures/*.png
+          if-no-files-found: warn
+          retention-days: 14
 
   # A v* tag's build, or a run started by hand with a tag named, puts its packages on that tag's release, which stays a
   # draft until someone publishes it. Only this job may write to the repo.

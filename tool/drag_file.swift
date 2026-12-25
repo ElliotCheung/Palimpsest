@@ -42,8 +42,10 @@ final class Handle: NSView, NSDraggingSource {
 
 let app = NSApplication.shared
 app.setActivationPolicy(.accessory)
+// At the head of the screen: at its foot the Dock can lie over it.
+let high = Double(CGDisplayBounds(CGMainDisplayID()).height)
 let window = NSWindow(
-  contentRect: NSRect(x: 8, y: 8, width: 64, height: 64), styleMask: .borderless,
+  contentRect: NSRect(x: 8, y: high - 110, width: 64, height: 64), styleMask: .borderless,
   backing: .buffered, defer: false)
 window.level = .floating
 window.backgroundColor = .systemTeal
@@ -51,8 +53,7 @@ window.contentView = Handle(frame: NSRect(x: 0, y: 0, width: 64, height: 64))
 window.orderFrontRegardless()
 
 DispatchQueue.global().async {
-  let high = Double(CGDisplayBounds(CGMainDisplayID()).height)
-  let from = CGPoint(x: 40, y: high - 40)
+  let from = CGPoint(x: 40, y: 78)
   func mouse(_ kind: CGEventType, _ at: CGPoint) {
     CGEvent(mouseEventSource: nil, mouseType: kind, mouseCursorPosition: at, mouseButton: .left)?
       .post(tap: .cghidEventTap)
