@@ -294,7 +294,7 @@ Future<Desk> openDesk(
   final shell = await openShell(tester, file: path, engine: engine);
   final desk = Desk(tester, shell);
   for (var i = 0; i < 4; i++) {
-    await tester.tap(find.byTooltip('Smaller (Ctrl −)'));
+    await tester.tap(find.byTooltip(AppKeys.name('Smaller (Ctrl −)')));
     await tester.pumpAndSettle();
   }
   await desk.use(tool);

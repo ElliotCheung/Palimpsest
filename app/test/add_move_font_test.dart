@@ -10,6 +10,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:palimpsest/session.dart';
 import 'package:palimpsest/ui/signature.dart';
 import 'package:palimpsest_core/palimpsest_core.dart';
+import 'package:paper_clay/look.dart' show AppKeys;
 
 import 'support.dart';
 
@@ -55,7 +56,7 @@ void main() {
   /// Makes the pages small enough for all of page 1 to be in view.
   Future<void> wholePage(WidgetTester tester) async {
     for (var i = 0; i < 5; i++) {
-      await tester.tap(find.byTooltip('Smaller (Ctrl −)'));
+      await tester.tap(find.byTooltip(AppKeys.name('Smaller (Ctrl −)')));
       await tester.pumpAndSettle();
     }
   }

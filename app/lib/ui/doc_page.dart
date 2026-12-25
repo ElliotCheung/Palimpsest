@@ -217,6 +217,9 @@ class DocPage extends StatelessWidget {
 void afterMenu(Future<void> Function() action) =>
     unawaited(Future<void>.delayed(Duration.zero, action));
 
+/// What a button does, with its key as this computer writes it.
+String _hint(String words, String key) => '$words (${AppKeys.name(key)})';
+
 /// The bar over the pages: the tool in hand, undo and redo, how large the
 /// pages are, and what to do with the file.
 class _Bar extends StatelessWidget {
@@ -433,7 +436,7 @@ class _Bar extends StatelessWidget {
     return Tooltip(
       message: last == null
           ? 'Nothing to undo'
-          : 'Undo: ${last.words} (Ctrl Z)',
+          : _hint('Undo: ${last.words}', 'Ctrl Z'),
       child: IconButton(
         key: const ValueKey('bar-undo'),
         icon: const Icon(AppIcons.undo, size: 16),
@@ -447,7 +450,7 @@ class _Bar extends StatelessWidget {
     return Tooltip(
       message: next == null
           ? 'Nothing to put back'
-          : 'Put back: ${next.words} (Ctrl Y)',
+          : _hint('Put back: ${next.words}', 'Ctrl Y'),
       child: IconButton(
         key: const ValueKey('bar-redo'),
         icon: const Icon(AppIcons.redo, size: 16),
@@ -457,7 +460,7 @@ class _Bar extends StatelessWidget {
   }
 
   Widget _smaller() => Tooltip(
-    message: 'Smaller (Ctrl −)',
+    message: _hint('Smaller', 'Ctrl −'),
     child: IconButton(
       icon: const Icon(AppIcons.zoom_out, size: 16),
       onPressed: () => view.zoomTo(view.shownZoom.value / 1.2),
@@ -469,7 +472,7 @@ class _Bar extends StatelessWidget {
     builder: (context, zoom, _) => Tooltip(
       message: view.fitWidth
           ? 'The page fills the width of the window'
-          : 'Fit the page to the width of the window (Ctrl 0)',
+          : _hint('Fit the page to the width of the window', 'Ctrl 0'),
       child: HyperlinkButton(
         key: const ValueKey('bar-zoom'),
         onPressed: view.fit,
@@ -479,7 +482,7 @@ class _Bar extends StatelessWidget {
   );
 
   Widget _larger() => Tooltip(
-    message: 'Larger (Ctrl +)',
+    message: _hint('Larger', 'Ctrl +'),
     child: IconButton(
       icon: const Icon(AppIcons.zoom_in, size: 16),
       onPressed: () => view.zoomTo(view.shownZoom.value * 1.2),
@@ -488,8 +491,8 @@ class _Bar extends StatelessWidget {
 
   Widget _paper() => Tooltip(
     message: dark
-        ? 'Show the pages in their own colours (Ctrl Shift L)'
-        : 'Show the pages on dark paper (Ctrl Shift L)',
+        ? _hint('Show the pages in their own colours', 'Ctrl Shift L')
+        : _hint('Show the pages on dark paper', 'Ctrl Shift L'),
     child: IconButton(
       key: const ValueKey('bar-paper'),
       icon: Icon(dark ? AppIcons.sun : AppIcons.moon, size: 16),
@@ -533,8 +536,8 @@ class _Bar extends StatelessWidget {
 
   Widget _bookmark(BuildContext context) => Tooltip(
     message: session.pageMark(session.page) == null
-        ? 'Bookmark this page (Ctrl D)'
-        : 'Take the bookmark off this page (Ctrl D)',
+        ? _hint('Bookmark this page', 'Ctrl D')
+        : _hint('Take the bookmark off this page', 'Ctrl D'),
     child: IconButton(
       key: const ValueKey('bar-bookmark'),
       icon: Icon(
@@ -547,7 +550,7 @@ class _Bar extends StatelessWidget {
   );
 
   Widget _find() => Tooltip(
-    message: 'Find words in the file (Ctrl F)',
+    message: _hint('Find words in the file', 'Ctrl F'),
     child: IconButton(
       key: const ValueKey('bar-find'),
       icon: const Icon(AppIcons.search, size: 16),
@@ -615,7 +618,7 @@ class _Bar extends StatelessWidget {
   );
 
   String get _saveSays => session.changed
-      ? 'Save the changes to ${session.name} (Ctrl S)'
+      ? _hint('Save the changes to ${session.name}', 'Ctrl S')
       : 'Nothing has changed since the file was saved';
 }
 
@@ -1274,9 +1277,7 @@ class _TypingBarState extends State<_TypingBar> {
                 ),
                 const SizedBox(width: 6),
                 Tooltip(
-                  message: AppKeys.name(
-                    bold ? 'Not bold (Ctrl B)' : 'Bold (Ctrl B)',
-                  ),
+                  message: _hint(bold ? 'Not bold' : 'Bold', 'Ctrl B'),
                   child: ToggleButton(
                     key: const ValueKey('typing-bold'),
                     checked: bold,
@@ -1291,9 +1292,7 @@ class _TypingBarState extends State<_TypingBar> {
                 ),
                 const SizedBox(width: 4),
                 Tooltip(
-                  message: AppKeys.name(
-                    italic ? 'Upright (Ctrl I)' : 'Italic (Ctrl I)',
-                  ),
+                  message: _hint(italic ? 'Upright' : 'Italic', 'Ctrl I'),
                   child: ToggleButton(
                     key: const ValueKey('typing-italic'),
                     checked: italic,
@@ -1311,13 +1310,11 @@ class _TypingBarState extends State<_TypingBar> {
           ),
           if (fresh == null)
             Tooltip(
-              message: AppKeys.name(
-                link != null
-                    ? 'Change or remove this link (Ctrl K)'
-                    : selected
-                    ? 'Link what is selected (Ctrl K)'
-                    : 'Select the words to link first',
-              ),
+              message: link != null
+                  ? _hint('Change or remove this link', 'Ctrl K')
+                  : selected
+                  ? _hint('Link what is selected', 'Ctrl K')
+                  : 'Select the words to link first',
               child: ToggleButton(
                 key: const ValueKey('typing-link'),
                 checked: link != null,
@@ -1385,7 +1382,7 @@ class _TypingBarState extends State<_TypingBar> {
               ),
               const SizedBox(width: 8),
               Tooltip(
-                message: AppKeys.name('Keep what was typed (Ctrl Enter)'),
+                message: _hint('Keep what was typed', 'Ctrl Enter'),
                 child: FilledButton(
                   key: const ValueKey('typing-done'),
                   onPressed: () => _end(keep: true),

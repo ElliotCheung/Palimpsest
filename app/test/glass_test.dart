@@ -55,7 +55,7 @@ void main() {
     // The bar is beside the sidebar, and beside the window's three buttons
     // once the sidebar is hidden.
     expect(tester.getRect(find.byType(PaperBar)).left, sidebarWidth + 8);
-    await tester.tap(find.byTooltip('Hide the sidebar (Ctrl+B)'));
+    await tester.tap(find.byTooltip(AppKeys.name('Hide the sidebar (Ctrl+B)')));
     await tester.pumpAndSettle();
     expect(tester.getRect(find.byType(PaperBar)).left, 76 + 8);
     expect(tester.getRect(page(0)).center.dx, moreOrLessEquals(800));
@@ -85,7 +85,7 @@ void main() {
     }
 
     final before = middle();
-    await tester.tap(find.byTooltip('Larger (Ctrl +)'));
+    await tester.tap(find.byTooltip(AppKeys.name('Larger (Ctrl +)')));
     await tester.pumpAndSettle();
     expect(middle(), moreOrLessEquals(before, epsilon: .01));
     await closeShell(tester);
@@ -122,6 +122,18 @@ void main() {
       expect(caret.top, greaterThan(PaperFrame.head));
       expect(caret.bottom, lessThan(panel.top));
     }
+    await closeShell(tester);
+  });
+
+  testWidgets('a Mac\'s buttons name the keys of a Mac', (tester) async {
+    await openShell(tester, file: data('book.pdf'), look: macLook);
+    final here = AppKeys.mac;
+    addTearDown(() => AppKeys.mac = here);
+    await tester.tap(find.byTooltip(AppKeys.name('Larger (Ctrl +)')));
+    AppKeys.mac = true;
+    await tester.pumpAndSettle();
+    expect(find.byTooltip('Larger (⌘ +)'), findsOneWidget);
+    expect(find.byTooltip('Find words in the file (⌘ F)'), findsOneWidget);
     await closeShell(tester);
   });
 

@@ -70,7 +70,7 @@ jobs:
           if ! tool/build.sh --package > build/ci/build.log 2>&1; then
             # Test failures are reported where they happen, which can be far
             # above the end of the log.
-            grep -n -A12 -E '\[E\]$|^\s*(Expected|Actual|Which):|error:|error -|Error:' build/ci/build.log | head -120 || true
+            grep -n -A12 -E '❌|\[E\]$|^\s*(Expected|Actual|Which):|error:|error -|Error:' build/ci/build.log | head -120 || true
             tail -120 build/ci/build.log
             echo 'Build or tests failed.'
             exit 1
