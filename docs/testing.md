@@ -35,9 +35,7 @@ underlined words):
 - the same in the built app, as the system sees it (`tool/window_test.sh`,
   `tool/window_test.ps1`): its title, where it comes back, the full screen, files
   dragged onto it with the mouse; on Windows the taskbar's list and shutting down
-  with changes; on a Mac the menu bar and a file opened as the Finder opens it.
-  GitHub's Intel Macs begin no drag, so nothing is dropped there, and the check
-  says so;
+  with changes; on a Mac the menu bar and a file opened as the Finder opens it;
 - the assistant link through `app/test/agent*` (permission, every tool, the MCP
   protocol itself), and on Linux and macOS the socket itself
   (`core/test/agent_socket_test.dart`);

@@ -178,6 +178,12 @@ wait_for 5 "it stands where it stood, $kept" is frame "$kept"
 echo "place kept: $kept"
 echo "Open Recent: $(ask 'get name of every menu item of menu 1 of menu item "Open Recent" of menu 1 of menu bar item "File" of menu bar 1')"
 
+# An entry for the window does nothing while the app is not the one in front.
+front() {
+  ask 'set frontmost to true' && ask 'get frontmost' | grep -q true &&
+    ask 'get value of attribute "AXMain" of window 1' | grep -q true
+}
+wait_for 20 'it comes to the front' front
 choose View 'Enter Full Screen'
 wait_for 30 'View fills the screen' full
 osascript -e 'tell application "System Events" to keystroke "f" using {control down, command down}'
@@ -186,16 +192,14 @@ sleep 2
 
 # drop <file> <what comes of it> <command…>
 drop() {
-  local file="$1" what="$2" how=0
+  local file="$1" what="$2"
   shift 2
-  "$work/drag_file" "$work/$file" 640 400 || how=$?
-  case $how in
-    0) wait_for 10 "$what" "$@" ;;
-    4) untried="$untried $file" ;;
-    *) fail "The window did not take $file." ;;
-  esac
+  if "$work/drag_file" "$work/$file" 640 400; then
+    wait_for 10 "$what" "$@"
+  else
+    fail "The window did not take $file."
+  fi
 }
-untried=
 drop pictures.pdf 'a PDF dropped on it is open' is title pictures.pdf
 drop red.png 'a picture dropped on a page is a change, and the close button says so' edited
 shot dropped
@@ -209,8 +213,4 @@ if [ -n "$pictures" ]; then
   wait $! || true
 fi
 
-if [ -n "$untried" ]; then
-  echo "NOT TRIED: this Mac begins no drag, so nothing was dropped on the window:$untried"
-  finish 'Menu bar, Finder, place and full screen are right.'
-fi
 finish 'Menu bar, Finder, place, dropped files and full screen are right.'
