@@ -2,6 +2,7 @@ import 'package:fluent_ui/fluent_ui.dart';
 
 import 'agent/bridge.dart';
 import 'app_settings.dart';
+import 'desktop.dart';
 import 'engine.dart';
 import 'ui/shell.dart';
 import 'ui/theme.dart';
@@ -17,12 +18,16 @@ class PalimpsestApp extends StatefulWidget {
   /// The assistant connection (none in tests).
   final AgentBridge? bridge;
 
+  /// The window as the system has it (none in tests).
+  final Desktop? desktop;
+
   const PalimpsestApp({
     super.key,
     this.initialFile,
     this.settings,
     this.engine = const IsolateEngine(),
     this.bridge,
+    this.desktop,
   });
 
   @override
@@ -49,6 +54,7 @@ class _PalimpsestAppState extends State<PalimpsestApp> {
           settings: _settings,
           engine: widget.engine,
           bridge: widget.bridge,
+          desktop: widget.desktop,
         ),
       );
     },

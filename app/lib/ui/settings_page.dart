@@ -24,20 +24,10 @@ Future<void> showPalimpsestSettings(
         builder: (context, _) => Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            SettingRow(
-              title: 'Theme',
-              control: ComboBox<ThemeChoice>(
-                value: settings.theme,
-                items: const [
-                  ComboBoxItem(
-                    value: ThemeChoice.system,
-                    child: Text('Use Windows setting'),
-                  ),
-                  ComboBoxItem(value: ThemeChoice.light, child: Text('Light')),
-                  ComboBoxItem(value: ThemeChoice.dark, child: Text('Dark')),
-                ],
-                onChanged: (v) => settings.theme = v ?? ThemeChoice.system,
-              ),
+            ThemeSetting(
+              value: ThemeMode.values.byName(settings.theme.name),
+              onChanged: (mode) =>
+                  settings.theme = ThemeChoice.values.byName(mode.name),
             ),
             SettingRow(
               title: 'Dark pages in the dark theme',

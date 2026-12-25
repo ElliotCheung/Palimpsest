@@ -78,15 +78,15 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
   }
 
   // Initialize COM, so that it is available for use in the library and/or
-  // plugins.
-  ::CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+  // plugins, with OLE, which files dropped on the window come through.
+  ::OleInitialize(nullptr);
 
   // Every launch is a window of its own, so two files can sit side by
   // side: a file named on the command line opens in this one.
 
   project.set_dart_entrypoint_arguments(std::move(command_line_arguments));
 
-  FlutterWindow window(project);
+  FlutterWindow window(project, show_command);
   Win32Window::Point origin(10, 10);
   Win32Window::Size size(1440, 900);
   if (!window.Create(L"Palimpsest", origin, size)) {
@@ -100,6 +100,6 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
     ::DispatchMessage(&msg);
   }
 
-  ::CoUninitialize();
+  ::OleUninitialize();
   return EXIT_SUCCESS;
 }

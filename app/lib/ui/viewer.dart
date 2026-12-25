@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:fluent_ui/fluent_ui.dart';
@@ -89,6 +90,7 @@ class _DocViewerState extends State<DocViewer> {
     _vertical.addListener(_scrolled);
     _listen(session);
     widget.view.go = _go;
+    widget.view.pageAt = _placeAt;
   }
 
   void _listen(DocSession session) {
@@ -118,6 +120,8 @@ class _DocViewerState extends State<DocViewer> {
   void dispose() {
     _unlisten(session);
     if (widget.view.go == _go) widget.view.go = null;
+    if (widget.view.pageAt == _placeAt) widget.view.pageAt = null;
+    _settles?.cancel();
     _vertical.dispose();
     _horizontal.dispose();
     super.dispose();
@@ -257,14 +261,35 @@ class _DocViewerState extends State<DocViewer> {
     });
   }
 
+  /// Where the left edge of [page] is in the part of the window that shows the
+  /// pages, while they are not scrolled across.
+  double _leftOf(int page) =>
+      _covered.left +
+      (_width - _covered.horizontal - session.info.sizes[page].$1 * _zoom) / 2;
+
+  (int, double, double)? _placeAt(Offset global) {
+    final box = context.findRenderObject();
+    if (box is! RenderBox || !_vertical.hasClients || _tops.isEmpty) {
+      return null;
+    }
+    final at = box.globalToLocal(global);
+    if (!box.size.contains(at)) return null;
+    final page = _pageAt(at.dy + _vertical.offset);
+    final (w, h) = session.info.sizes[page];
+    final x =
+        (at.dx +
+            (_horizontal.hasClients ? _horizontal.offset : 0) -
+            _leftOf(page)) /
+        _zoom;
+    final y = (at.dy + _vertical.offset - _tops[page]) / _zoom;
+    return x < 0 || y < 0 || x > w || y > h ? null : (page, x, y);
+  }
+
   /// Where [caret] is in the part of the window that shows the pages.
   Rect _caretBox(Caret caret) {
     final (page, (x0, y0, x1, y1)) = caret;
     final sheet = Offset(
-      _covered.left +
-          (_width - _covered.horizontal - session.info.sizes[page].$1 * _zoom) /
-              2 -
-          (_horizontal.hasClients ? _horizontal.offset : 0),
+      _leftOf(page) - (_horizontal.hasClients ? _horizontal.offset : 0),
       _tops[page] - (_vertical.hasClients ? _vertical.offset : 0),
     );
     final foot = Offset(x0, y0) * _zoom, head = Offset(x1, y1) * _zoom;
@@ -320,44 +345,59 @@ class _DocViewerState extends State<DocViewer> {
     scroll.jumpTo((view.pixels + by).clamp(0.0, view.maxScrollExtent));
   }
 
-  /// The pages are about to be drawn at another zoom, however it was set:
-  /// what is in the middle of the window stays there. Asked before the new
-  /// places are known.
-  void _keepPlace() {
+  /// The point of the window that stays over the same place of its page when
+  /// the zoom changes: the mouse, or what is between two fingers. Null for the
+  /// middle of what is seen, as when a key or a button asked.
+  Offset? _about;
+
+  /// The pages are about to be drawn at another zoom, however it was set.
+  /// Asked before the new places are known; answers with what puts the pages
+  /// back, for when they are.
+  VoidCallback? _keepPlace(double viewport, double wide) {
     final old = _zoom;
-    if (!_vertical.hasClients || _tops.isEmpty || _viewport <= 0) return;
-    final half = _covered.top + (_viewport - _covered.vertical) / 2;
-    final middle = _vertical.offset + half;
-    final page = _pageAt(middle);
-    final within = (middle - _tops[page]) / old;
-    final across = _across;
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted || !_vertical.hasClients || page >= _tops.length) return;
-      final half = _covered.top + (_viewport - _covered.vertical) / 2;
-      // Where all of a page is to be seen, it starts at the head.
-      final target = widget.view.fitPage
-          ? _tops[page] - 8 - _covered.top
-          : _tops[page] + within * _zoom - half;
-      _vertical.jumpTo(target.clamp(0.0, _vertical.position.maxScrollExtent));
-      if (_horizontal.hasClients) {
-        final view = _horizontal.position;
-        final wide = view.maxScrollExtent + view.viewportDimension;
-        _horizontal.jumpTo(
-          (across * wide - view.viewportDimension / 2).clamp(
-            0.0,
-            view.maxScrollExtent,
-          ),
+    if (!_vertical.hasClients || _tops.isEmpty || _viewport <= 0) return null;
+    final about =
+        _about ??
+        Offset(
+          _covered.left + (wide - _covered.horizontal) / 2,
+          _covered.top + (_viewport - _covered.vertical) / 2,
         );
-      }
-    });
+    final page = _pageAt(_vertical.offset + about.dy);
+    final down = (_vertical.offset + about.dy - _tops[page]) / old;
+    final across =
+        ((_horizontal.hasClients ? _horizontal.offset : 0) +
+            about.dx -
+            _leftOf(page)) /
+        old;
+    return () {
+      if (page >= _tops.length) return;
+      final (_, lastHigh) = session.info.sizes.last;
+      final high = _tops.last + lastHigh * _zoom + DocViewer.margin;
+      // Where all of a page is to be seen, it starts at the head.
+      _putAt(
+        _vertical,
+        widget.view.fitPage
+            ? _tops[page] - 8 - _covered.top
+            : _tops[page] + down * _zoom - about.dy,
+        high + _covered.bottom - viewport,
+      );
+      _putAt(
+        _horizontal,
+        _leftOf(page) + across * _zoom - about.dx,
+        _width - wide,
+      );
+      // Nothing says that by itself.
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _scrolled();
+      });
+    };
   }
 
-  /// How far across the pages the middle of the window is, from 0 to 1.
-  double get _across {
-    if (!_horizontal.hasClients) return 0.5;
-    final view = _horizontal.position;
-    return (view.pixels + view.viewportDimension / 2) /
-        (view.maxScrollExtent + view.viewportDimension);
+  /// Scrolls to [to] while the pages are being laid out, so that they are
+  /// never seen at their new size in the old place.
+  static void _putAt(ScrollController scroll, double to, double most) {
+    if (!scroll.hasClients) return;
+    scroll.position.correctPixels(to.clamp(0.0, math.max(0.0, most)));
   }
 
   /// A press on the pages takes the keys from a button that Tab went to, so
@@ -371,12 +411,48 @@ class _DocViewerState extends State<DocViewer> {
   }
 
   void _signal(PointerSignalEvent event) {
-    if (event is! PointerScrollEvent || !commandPressed) {
-      return;
+    final by = switch (event) {
+      PointerScrollEvent() when commandPressed =>
+        event.scrollDelta.dy < 0 ? 1.1 : 1 / 1.1,
+      PointerScaleEvent(:final scale) => scale,
+      _ => null,
+    };
+    if (by == null) return;
+    GestureBinding.instance.pointerSignalResolver.register(
+      event,
+      (_) => _zoomAbout(event.localPosition, _zoom * by),
+    );
+  }
+
+  Timer? _settles;
+
+  /// Another size, with what is at [about] staying there. The pages are drawn
+  /// finely again once the size stays.
+  void _zoomAbout(Offset about, double zoom) {
+    widget.images.held = true;
+    _settles?.cancel();
+    _settles = Timer(const Duration(milliseconds: 160), _settled);
+    _about = about;
+    widget.view.zoomTo(zoom);
+  }
+
+  void _settled() {
+    _settles?.cancel();
+    _about = null;
+    widget.images.held = false;
+    if (mounted) setState(() {});
+  }
+
+  /// The size when two fingers began to pinch; null until they do. Two fingers
+  /// that scroll are never quite the same way apart: that is no pinch yet.
+  double? _pinched;
+
+  void _pinch(PointerPanZoomUpdateEvent event) {
+    if (_pinched == null) {
+      if ((event.scale - 1).abs() < 0.03) return;
+      _pinched = _zoom / event.scale;
     }
-    GestureBinding.instance.pointerSignalResolver.register(event, (_) {
-      widget.view.zoomTo(_zoom * (event.scrollDelta.dy < 0 ? 1.1 : 1 / 1.1));
-    });
+    _zoomAbout(event.localPosition, _pinched! * event.scale);
   }
 
   @override
@@ -399,10 +475,13 @@ class _DocViewerState extends State<DocViewer> {
                   )
                   .clamp(ViewState.minZoom, ViewState.maxZoom)
             : view.zoom;
+        VoidCallback? keep;
         if (zoom != _zoom ||
             covered.top != _covered.top ||
             _tops.length != session.pageCount) {
-          if (_tops.length == session.pageCount) _keepPlace();
+          if (_tops.length == session.pageCount) {
+            keep = _keepPlace(constraints.maxHeight, constraints.maxWidth);
+          }
           _zoom = zoom;
           _covered = covered;
           _layOut(zoom);
@@ -419,6 +498,7 @@ class _DocViewerState extends State<DocViewer> {
           widest * zoom + 2 * DocViewer.margin + covered.horizontal,
         );
         _width = width;
+        keep?.call();
         final sizes = session.info.sizes;
         final pages = SizedBox(
           width: width,
@@ -461,24 +541,39 @@ class _DocViewerState extends State<DocViewer> {
         return TapRegion(
           groupId: TypingField.group,
           child: Listener(
-            onPointerSignal: _signal,
             onPointerDown: (_) => _takeKeys(),
+            onPointerPanZoomStart: (_) => _pinched = null,
+            onPointerPanZoomUpdate: _pinch,
+            onPointerPanZoomEnd: (_) {
+              if (_pinched != null) _settled();
+              _pinched = null;
+            },
             child: ColoredBox(
               color: context.chrome,
               child: Stack(
                 children: [
                   Positioned.fill(
                     child: GlassScroll(
-                      child: width > constraints.maxWidth + 0.5
-                          ? Scrollbar(
-                              controller: _horizontal,
-                              child: SingleChildScrollView(
-                                controller: _horizontal,
-                                scrollDirection: Axis.horizontal,
-                                child: pages,
-                              ),
-                            )
-                          : pages,
+                      // Also where there is nothing beside the pages: with
+                      // and without it they would be two lists, and the place
+                      // in the one be lost to the other.
+                      child: Scrollbar(
+                        controller: _horizontal,
+                        child: SingleChildScrollView(
+                          controller: _horizontal,
+                          scrollDirection: Axis.horizontal,
+                          child: pages,
+                        ),
+                      ),
+                    ),
+                  ),
+                  // Over the pages, and in the way of nothing: with the command
+                  // key the wheel is asked for here before the list would
+                  // scroll by it.
+                  Positioned.fill(
+                    child: Listener(
+                      behavior: HitTestBehavior.translucent,
+                      onPointerSignal: _signal,
                     ),
                   ),
                   Positioned(

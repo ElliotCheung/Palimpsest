@@ -1,3 +1,5 @@
+import 'dart:ui' show Offset;
+
 import 'package:flutter/foundation.dart';
 import 'package:paper_clay/window.dart' show SidebarState;
 
@@ -73,6 +75,10 @@ class ViewState extends ChangeNotifier {
   /// Takes the pages a step on, or back, as a key asks. The viewer sets it
   /// while it shows.
   void Function(Go go)? go;
+
+  /// Which page is at a place in the window, and where on it, in points; null
+  /// beside the pages. The viewer sets it while it shows.
+  (int page, double x, double y)? Function(Offset global)? pageAt;
 
   bool _findOpen = false;
   bool get findOpen => _findOpen;

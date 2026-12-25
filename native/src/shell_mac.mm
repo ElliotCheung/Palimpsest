@@ -1,5 +1,5 @@
-// The file dialogs on macOS: the system's open and save panels, shown by
-// this process on its main thread. The same request and answer as
+// The file dialogs on macOS: the system's open and save panels, let down from
+// the head of the window they are for. The same request and answer as
 // shell_win.cpp:
 //
 //   palimpsest_pick({"kind":"open"|"openMany"|"save"|"folder", "title":"...",
@@ -46,9 +46,22 @@ NSArray<NSString*>* extensions(const json& request) {
   return out.count ? out : nil;
 }
 
-json pick(const json& request) {
+// The window a panel belongs to: the one in use, or the first there is.
+NSWindow* ownWindow() {
+  NSWindow* own = NSApp.mainWindow;
+  if (own == nil)
+    for (NSWindow* window in NSApp.orderedWindows)
+      if (window.isVisible && window.canBecomeMainWindow) {
+        own = window;
+        break;
+      }
+  return own.attachedSheet == nil && !own.isMiniaturized ? own : nil;
+}
+
+// Shows the panel, and gives the answer to [done] once it closes. On the main
+// thread.
+void pick(const json& request, void (^done)(json)) {
   const auto kind = request.value("kind", std::string("open"));
-  json paths = json::array();
   const bool save = kind == "save";
   NSSavePanel* panel = save ? [NSSavePanel savePanel] : [NSOpenPanel openPanel];
   if (request.contains("title")) {
@@ -77,37 +90,50 @@ json pick(const json& request) {
     if (allowed != nil) panel.allowedFileTypes = allowed;
 #pragma clang diagnostic pop
   }
+  void (^closed)(NSModalResponse) = ^(NSModalResponse how) {
+    json paths = json::array();
+    if (how == NSModalResponseOK) {
+      if (save) {
+        if (panel.URL.path != nil) paths.push_back(std::string(panel.URL.path.UTF8String));
+      } else {
+        for (NSURL* url in ((NSOpenPanel*)panel).URLs)
+          if (url.path != nil) paths.push_back(std::string(url.path.UTF8String));
+      }
+    }
+    done({{"ok", true}, {"paths", paths}});
+  };
   [NSApp activateIgnoringOtherApps:YES];
-  if ([panel runModal] != NSModalResponseOK) return {{"ok", true}, {"paths", paths}};
-  if (save) {
-    if (panel.URL.path != nil) paths.push_back(std::string(panel.URL.path.UTF8String));
+  if (NSWindow* own = ownWindow()) {
+    panel.appearance = own.appearance;
+    [panel beginSheetModalForWindow:own completionHandler:closed];
   } else {
-    for (NSURL* url in ((NSOpenPanel*)panel).URLs)
-      if (url.path != nil) paths.push_back(std::string(url.path.UTF8String));
+    closed([panel runModal]);
   }
-  return {{"ok", true}, {"paths", paths}};
 }
 }  // namespace
 
 extern "C" __attribute__((visibility("default"))) char* palimpsest_pick(const char* request) {
   const std::string copy(request);
   __block json response;
-  void (^show)(void) = ^{
+  const auto closed = dispatch_semaphore_create(0);
+  dispatch_async(dispatch_get_main_queue(), ^{
     @autoreleasepool {
       try {
-        response = pick(json::parse(copy));
+        pick(json::parse(copy), ^(json answer) {
+          response = answer;
+          dispatch_semaphore_signal(closed);
+        });
       } catch (const std::exception& error) {
         response = {{"ok", false}, {"error", error.what()}};
+        dispatch_semaphore_signal(closed);
       } catch (...) {
         response = {{"ok", false}, {"error", "The file dialog could not be shown"}};
+        dispatch_semaphore_signal(closed);
       }
     }
-  };
-  if ([NSThread isMainThread]) {
-    show();
-  } else {
-    dispatch_sync(dispatch_get_main_queue(), show);
-  }
+  });
+  dispatch_semaphore_wait(closed, DISPATCH_TIME_FOREVER);
+  dispatch_release(closed);
   const auto dumped = response.dump(-1, ' ', false, json::error_handler_t::replace);
   auto* result = static_cast<char*>(std::malloc(dumped.size() + 1));
   std::memcpy(result, dumped.c_str(), dumped.size() + 1);

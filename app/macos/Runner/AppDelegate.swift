@@ -7,6 +7,11 @@ class AppDelegate: FlutterAppDelegate {
     return true
   }
 
+  /// A file from Finder: a double click, Open With, or let go on the Dock.
+  override func application(_ application: NSApplication, open urls: [URL]) {
+    Desktop.shared.open(urls.filter(\.isFileURL).map(\.path))
+  }
+
   override func applicationSupportsSecureRestorableState(_ app: NSApplication) -> Bool {
     return true
   }

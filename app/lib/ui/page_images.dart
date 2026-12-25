@@ -36,6 +36,10 @@ class PageImages {
   /// saved, exported or sent to an assistant keeps the file's own colours.
   bool dark = false;
 
+  /// While the size goes on changing, as under two fingers: a page keeps the
+  /// picture it has, however rough, and is drawn once the size stays.
+  bool held = false;
+
   static final _night = DarkPaper(
     paper: _parts(nightSheet),
     ink: _parts(nightInk),
@@ -81,7 +85,7 @@ class PageImages {
     if (_disposed || session.locked) return;
     final stamp = session.stamp(page);
     final have = _images[page];
-    if (have != null && fresh(page) && have.scale == scale) {
+    if (have != null && fresh(page) && (held || have.scale == scale)) {
       _touch(page);
       return;
     }

@@ -5,6 +5,7 @@ library;
 
 import 'dart:io';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:paper_clay/look.dart' show AppKeys;
 import 'package:path/path.dart' as p;
@@ -56,6 +57,13 @@ String assistantProgram([String? program, String? system]) {
   final exe = program ?? Platform.resolvedExecutable;
   return (system ?? Platform.operatingSystem) == 'windows' ? exe : '$exe-mcp';
 }
+
+/// What the button is called that shows a file where it lies.
+String get showInFolderWords => switch (defaultTargetPlatform) {
+  TargetPlatform.macOS => 'Show in Finder',
+  TargetPlatform.windows => 'Show in File Explorer',
+  _ => 'Show in its folder',
+};
 
 /// Hands a web or mail address to the system, which opens it in the
 /// person's own browser or mail program. Errors are swallowed: the address

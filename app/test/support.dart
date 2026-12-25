@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:palimpsest/agent/bridge.dart';
 import 'package:palimpsest/app_settings.dart';
+import 'package:palimpsest/desktop.dart';
 import 'package:palimpsest/engine.dart';
 import 'package:palimpsest/session.dart';
 import 'package:palimpsest/ui/keys.dart';
@@ -115,6 +116,7 @@ Future<AppShellState> openShell(
   AgentBridge? bridge,
   bool dark = false,
   GlassLook? look,
+  Desktop? desktop,
 }) async {
   final kept = settings ?? AppSettings.memory();
   final direct = engine ?? DirectEngine();
@@ -130,6 +132,7 @@ Future<AppShellState> openShell(
           settings: kept,
           engine: direct,
           bridge: bridge,
+          desktop: desktop,
         ),
       ),
       dark: dark,
@@ -355,6 +358,64 @@ class Clip {
       () => messenger.setMockMethodCallHandler(SystemChannels.platform, null),
     );
   }
+}
+
+/// The system the window stands in, as far as the app sees it: what it is told,
+/// and what it says itself.
+class Around {
+  final WidgetTester tester;
+  final Desktop desktop;
+
+  /// The calls the app made, newest last.
+  final told = <(String, Object?)>[];
+
+  /// What it answers to a call of that name.
+  final answers = <String, Object?>{};
+
+  Around(this.tester, {String? places})
+    : desktop = Desktop(places: WindowPlaces(places)) {
+    final messenger = tester.binding.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(Desktop.channel, (call) async {
+      told.add((call.method, call.arguments));
+      return answers[call.method];
+    });
+    addTearDown(() {
+      messenger.setMockMethodCallHandler(Desktop.channel, null);
+      desktop.dispose();
+    });
+  }
+
+  Object? last(String method) =>
+      told.where((t) => t.$1 == method).lastOrNull?.$2;
+
+  int times(String method) => told.where((t) => t.$1 == method).length;
+
+  /// The runner says something.
+  Future<void> says(String method, [Object? arguments]) async {
+    const codec = StandardMethodCodec();
+    await tester.binding.defaultBinaryMessenger.handlePlatformMessage(
+      Desktop.channel.name,
+      codec.encodeMethodCall(MethodCall(method, arguments)),
+      (_) {},
+    );
+    await tester.pumpAndSettle();
+  }
+
+  /// The lines of the Mac's menu bar that have a name, by that name.
+  Map<String, Map<Object?, Object?>> get menu {
+    final lines = <String, Map<Object?, Object?>>{};
+    void gather(Object? entries) {
+      for (final e in (entries as List? ?? const []).cast<Map>()) {
+        if (e['id'] case final String id) lines[id] = e;
+        gather(e['items']);
+      }
+    }
+
+    gather(last('menus'));
+    return lines;
+  }
+
+  bool offers(String id) => menu[id]!['off'] != true;
 }
 
 /// Presses [key] with what is held beside it. [command] is Ctrl, or a Mac's

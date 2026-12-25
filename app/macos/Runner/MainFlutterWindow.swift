@@ -2,7 +2,7 @@ import Cocoa
 import FlutterMacOS
 import paper_clay
 
-class MainFlutterWindow: NSWindow {
+class MainFlutterWindow: NSWindow, NSDraggingDestination {
   override func awakeFromNib() {
     // A file named on the command line reaches the app as it does on
     // Windows and Linux: as an argument to main().
@@ -22,8 +22,35 @@ class MainFlutterWindow: NSWindow {
 
     RegisterGeneratedPlugins(registry: flutterViewController)
     showFramePointers(flutterViewController)
+    Desktop.shared.attach(self, to: flutterViewController)
+    takePlace()
 
     super.awakeFromNib()
+  }
+
+  /// Where it stood the last time. A second copy of the app opens a step
+  /// beside the first, and not over it.
+  private func takePlace() {
+    let name = "palimpsest"
+    setFrameUsingName(name)
+    let running = NSRunningApplication.runningApplications(
+      withBundleIdentifier: Bundle.main.bundleIdentifier ?? "")
+    if running.count > 1 {
+      setFrameTopLeftPoint(NSPoint(x: frame.minX + 28, y: frame.maxY - 28))
+    }
+    setFrameAutosaveName(name)
+  }
+
+  func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
+    Desktop.shared.dragEnters(sender)
+  }
+
+  func draggingExited(_ sender: NSDraggingInfo?) {
+    Desktop.shared.dragLeaves()
+  }
+
+  func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
+    Desktop.shared.drops(sender)
   }
 
   /// The pointers for the edges and the corners of a frame, which Flutter has

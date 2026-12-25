@@ -7,6 +7,8 @@ import 'agent/bridge.dart';
 import 'agent/stdio.dart';
 import 'app.dart';
 import 'app_settings.dart';
+import 'desktop.dart';
+import 'engine.dart';
 
 Future<void> main(List<String> arguments) async {
   // `palimpsest.exe --mcp`: an assistant host's connection to the open window
@@ -17,12 +19,16 @@ Future<void> main(List<String> arguments) async {
   WidgetsFlutterBinding.ensureInitialized();
   await Glass.prepare();
   final settings = AppSettings.load();
+  final desktop = Desktop(places: WindowPlaces.beside(settings.path));
+  await desktop.restore();
   final bridge = AgentBridge(settings)..start();
   runApp(
     PalimpsestApp(
       initialFile: launchFile(arguments),
       settings: settings,
+      engine: IsolateEngine(desktop),
       bridge: bridge,
+      desktop: desktop,
     ),
   );
 }

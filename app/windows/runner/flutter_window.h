@@ -8,13 +8,16 @@
 
 #include <memory>
 
+#include "desktop.h"
 #include "win32_window.h"
 
 // A window that does nothing but host a Flutter view.
 class FlutterWindow : public Win32Window {
  public:
   // Creates a new FlutterWindow hosting a Flutter view running |project|.
-  explicit FlutterWindow(const flutter::DartProject& project);
+  // |show| is how whoever started the app asked for the window to be shown.
+  explicit FlutterWindow(const flutter::DartProject& project,
+                         int show = SW_SHOWNORMAL);
   virtual ~FlutterWindow();
 
  protected:
@@ -27,13 +30,16 @@ class FlutterWindow : public Win32Window {
  private:
   // The project to run.
   flutter::DartProject project_;
+  int show_;
 
   // The Flutter instance hosted by this window.
   std::unique_ptr<flutter::FlutterViewController> flutter_controller_;
 
-  // Window frame: the app's light/dark choice.
+  // The app's end of what is round the pages: the light of the frame, and
+  // all that desktop_ does.
   std::unique_ptr<flutter::MethodChannel<flutter::EncodableValue>>
       window_channel_;
+  std::unique_ptr<Desktop> desktop_;
 };
 
 #endif  // RUNNER_FLUTTER_WINDOW_H_

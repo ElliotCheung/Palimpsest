@@ -6,8 +6,8 @@
 
 #include "flutter/generated_plugin_registrant.h"
 
-FlutterWindow::FlutterWindow(const flutter::DartProject& project)
-    : project_(project) {}
+FlutterWindow::FlutterWindow(const flutter::DartProject& project, int show)
+    : project_(project), show_(show) {}
 
 FlutterWindow::~FlutterWindow() {}
 
@@ -43,14 +43,20 @@ bool FlutterWindow::OnCreate() {
           }
           SetDarkMode(*dark);
           result->Success();
+        } else if (desktop_ &&
+                   desktop_->Handle(call.method_name(), call.arguments())) {
+          result->Success();
         } else {
           result->NotImplemented();
         }
       });
   SetChildContent(flutter_controller_->view()->GetNativeWindow());
+  desktop_ = std::make_unique<Desktop>(
+      GetHandle(), flutter_controller_->view()->GetNativeWindow(),
+      window_channel_.get(), show_);
 
   flutter_controller_->engine()->SetNextFrameCallback([&]() {
-    this->Show();
+    this->Show(desktop_->Show());
   });
 
   // Flutter can complete the first frame before the "show window" callback is
@@ -62,6 +68,7 @@ bool FlutterWindow::OnCreate() {
 }
 
 void FlutterWindow::OnDestroy() {
+  desktop_ = nullptr;
   window_channel_ = nullptr;
   if (flutter_controller_) {
     flutter_controller_ = nullptr;
@@ -74,6 +81,12 @@ LRESULT
 FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
                               WPARAM const wparam,
                               LPARAM const lparam) noexcept {
+  if (desktop_) {
+    if (const auto answer = desktop_->Message(message, wparam, lparam)) {
+      return *answer;
+    }
+  }
+
   // Give Flutter, including plugins, an opportunity to handle window messages.
   if (flutter_controller_) {
     std::optional<LRESULT> result =

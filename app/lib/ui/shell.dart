@@ -4,6 +4,8 @@ import 'dart:math' as math;
 import 'dart:ui' show AppExitResponse, AppExitType;
 
 import 'package:fluent_ui/fluent_ui.dart';
+import 'package:flutter/gestures.dart'
+    show kBackMouseButton, kForwardMouseButton;
 import 'package:flutter/services.dart';
 import 'package:palimpsest_core/palimpsest_core.dart';
 import 'package:path/path.dart' as p;
@@ -11,6 +13,7 @@ import 'package:path/path.dart' as p;
 import '../agent/bridge.dart';
 import '../app_settings.dart';
 import '../bookmarks.dart';
+import '../desktop.dart';
 import '../engine.dart';
 import '../findings.dart';
 import '../host.dart';
@@ -19,8 +22,10 @@ import '../view_state.dart';
 import 'assistant.dart';
 import 'dialogs.dart';
 import 'doc_page.dart';
+import 'drop_place.dart';
 import 'findings.dart';
 import 'keys.dart';
+import 'menu_bar.dart';
 import 'page_images.dart';
 import 'pointers.dart';
 import 'review.dart';
@@ -47,12 +52,16 @@ class AppShell extends StatefulWidget {
   /// The assistant connection, told which file is open.
   final AgentBridge? bridge;
 
+  /// The window as the system has it: its title, its place, its menu bar.
+  final Desktop? desktop;
+
   const AppShell({
     super.key,
     this.initialFile,
     required this.settings,
     required this.engine,
     this.bridge,
+    this.desktop,
   });
 
   @override
@@ -97,11 +106,30 @@ class AppShellState extends State<AppShell> {
     widget.bridge?.opener = _openForAssistant;
     final initial = widget.initialFile;
     if (initial != null) unawaited(_open(initial));
+    if (widget.desktop case final desktop?) {
+      desktop
+        ..onOpen = _openFromSystem
+        ..onDrop = _dropped;
+      widget.settings.addListener(_tellRecent);
+      _view.addListener(_tellMenus);
+      FocusManager.instance.addListener(_tellMenus);
+      _tellTitle();
+      _tellRecent();
+      unawaited(desktop.ready());
+    }
   }
 
   @override
   void dispose() {
     _lifecycle.dispose();
+    if (widget.desktop case final desktop?) {
+      desktop
+        ..onOpen = null
+        ..onDrop = null;
+      widget.settings.removeListener(_tellRecent);
+      _view.removeListener(_tellMenus);
+      FocusManager.instance.removeListener(_tellMenus);
+    }
     if (widget.bridge?.opener == _openForAssistant) {
       widget.bridge?.opener = null;
     }
@@ -119,7 +147,10 @@ class AppShellState extends State<AppShell> {
     final oldImages = _images, oldThumbs = _thumbs;
     old?.unplaced.removeListener(_unplaced);
     session?.unplaced.addListener(_unplaced);
+    old?.removeListener(_tellSystem);
+    session?.addListener(_tellSystem);
     _session = session;
+    _tellSystem();
     _images = session == null ? null : PageImages(session);
     _thumbs = session == null
         ? null
@@ -129,6 +160,134 @@ class AppShellState extends State<AppShell> {
     oldImages?.dispose();
     oldThumbs?.dispose();
     old?.dispose();
+  }
+
+  // -------------------------------------------------------------------
+  // The window as the system has it.
+
+  void _tellSystem() {
+    _tellTitle();
+    _tellMenus();
+  }
+
+  void _tellTitle() {
+    final session = _session;
+    widget.desktop?.title(
+      WindowTitle(session?.path, changed: session?.changed ?? false),
+    );
+  }
+
+  void _tellRecent() {
+    widget.desktop?.recent(widget.settings.recent);
+    _tellMenus();
+  }
+
+  bool _menusDue = false;
+
+  /// A Mac's menu bar says what can be done now. Much changes it, often
+  /// several things at once: it is told once, when they have.
+  void _tellMenus() {
+    final desktop = widget.desktop;
+    if (desktop == null || !AppKeys.mac || _menusDue) return;
+    _menusDue = true;
+    scheduleMicrotask(() {
+      _menusDue = false;
+      if (mounted) desktop.menus(_menuBar());
+    });
+  }
+
+  /// Whether nothing stands over the window: no question, no menu.
+  bool _front = true;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final front = ModalRoute.isCurrentOf(context) ?? true;
+    if (front != _front) _tellMenus();
+    _front = front;
+    _tellMenus();
+  }
+
+  /// The system asks for [files] to be opened, which on a Mac it asks of the
+  /// program that runs: a double click in Finder, a file let go on the Dock.
+  /// The first one opens here when nothing is open, any other in a window of
+  /// its own, as it does by itself on Windows and Linux.
+  void _openFromSystem(List<String> files) {
+    final open = _session?.path;
+    var here = open == null && _opening == null && _front;
+    for (final file in files) {
+      if (here) {
+        here = false;
+        unawaited(_open(file));
+      } else if (open == null || !p.equals(open, file)) {
+        widget.desktop?.openBeside(file);
+      }
+    }
+  }
+
+  static bool _isPicture(String file) =>
+      const {'.png', '.jpg', '.jpeg'}.contains(p.extension(file).toLowerCase());
+
+  /// Files that were let go over the window: a PDF is opened, and a picture
+  /// put on the page where it was let go.
+  Future<void> _dropped(List<String> files, Offset at) async {
+    // Not under a question that waits for its answer.
+    if (files.isEmpty || !_front || _opening != null) return;
+    final session = _session;
+    final file = files.first;
+    if (_isPicture(file) && session != null && !session.locked) {
+      if (!session.info.mayChange) {
+        notify(
+          context,
+          'The owner of this file does not allow changes to it',
+          message: 'With the owner password (under File facts) you can.',
+          severity: InfoBarSeverity.warning,
+        );
+        return;
+      }
+      session.tool = Tool.edit;
+      if (_view.pageAt?.call(at) case (final page, final x, final y)) {
+        await attempt(
+          context,
+          () => session.putPicture(page, file, x: x, y: y),
+        );
+      } else {
+        // Beside the pages: the next click says where.
+        session.placing = PlacingPicture(file);
+      }
+      return;
+    }
+    final pdf = files.firstWhere(
+      (f) => p.extension(f).toLowerCase() == '.pdf',
+      orElse: () => file,
+    );
+    await _open(pdf);
+    if (mounted && files.length > 1 && _session?.path == pdf) {
+      notify(
+        context,
+        'A window shows one file: ${p.basename(pdf)} was opened',
+        message: 'Drop the others one at a time.',
+      );
+    }
+  }
+
+  /// The buttons many mice have at the side, as in a browser.
+  void _sideButtons(PointerDownEvent event) {
+    final session = _session;
+    if (session == null || session.locked || !_front) return;
+    if (event.buttons & kBackMouseButton != 0) session.goBack();
+    if (event.buttons & kForwardMouseButton != 0) session.goForth();
+  }
+
+  /// Whether this window goes to the full screen by itself. A Mac's does by
+  /// its green button and its menu.
+  bool get _fills => widget.desktop != null && !AppKeys.mac;
+
+  void _fullScreen() => widget.desktop?.toggleFullScreen();
+
+  void _showInFolder() {
+    final session = _session;
+    if (session != null) widget.desktop?.reveal(session.path);
   }
 
   /// A typing ended by itself with words the page did not take.
@@ -563,7 +722,7 @@ class AppShellState extends State<AppShell> {
   /// then closes the find bar.
   void _escape() {
     final session = _session;
-    if (session == null) return;
+    if (session == null) return _leaveFullScreen();
     if (session.stopDrag case final stop?) {
       stop();
     } else if (session.shaping != null) {
@@ -574,8 +733,12 @@ class AppShellState extends State<AppShell> {
     } else if (_view.findOpen) {
       _closeFind();
     } else {
-      session.pick(null);
+      _leaveFullScreen();
     }
+  }
+
+  void _leaveFullScreen() {
+    if (widget.desktop?.fullScreen.value ?? false) _fullScreen();
   }
 
   void _closeFind() {
@@ -1311,6 +1474,14 @@ class AppShellState extends State<AppShell> {
             keywords: 'outline toc chapter heading entry',
             onRun: _addEntry,
           ),
+        if (widget.desktop != null)
+          PaletteItem(
+            group: 'Actions',
+            icon: AppIcons.folder_open,
+            label: showInFolderWords,
+            keywords: 'reveal path location explorer finder files folder',
+            onRun: _showInFolder,
+          ),
         if (session.changed)
           PaletteItem(
             group: 'Actions',
@@ -1412,6 +1583,17 @@ class AppShellState extends State<AppShell> {
             onRun: _paper,
           ),
       ],
+      if (_fills)
+        PaletteItem(
+          group: 'Actions',
+          icon: AppIcons.fit_page,
+          label: widget.desktop!.fullScreen.value
+              ? 'Leave the full screen'
+              : 'Fill the screen',
+          detail: 'F11',
+          keywords: 'full screen fullscreen maximize presentation',
+          onRun: _fullScreen,
+        ),
       if (session != null)
         PaletteItem(
           group: 'Actions',
@@ -1582,15 +1764,56 @@ class AppShellState extends State<AppShell> {
         ),
       ),
     );
+    final desktop = widget.desktop;
     return PointerHold(
-      child: Focus(
-        canRequestFocus: false,
-        skipTraversal: true,
-        onKeyEvent: _plainKey,
-        child: window,
+      child: Listener(
+        onPointerDown: _sideButtons,
+        child: Focus(
+          canRequestFocus: false,
+          skipTraversal: true,
+          onKeyEvent: _plainKey,
+          child: desktop == null
+              ? window
+              : DropPlace(over: desktop.dropping, child: window),
+        ),
       ),
     );
   }
+
+  List<MenuEntry> _menuBar() => macMenus(
+    MacMenuState(
+      session: _session,
+      view: _view,
+      recent: widget.settings.recent,
+      front: _front,
+      dark: context.dark,
+      darkPages: widget.settings.darkPages,
+    ),
+    _menuActions,
+  );
+
+  late final _menuActions = MacMenuActions(
+    doc: _actions,
+    open: _choose,
+    openRecent: _open,
+    forgetRecent: () => widget.settings.recent.forEach(widget.settings.forget),
+    reveal: _showInFolder,
+    settings: _settings,
+    shortcuts: _shortcuts,
+    search: _search,
+    toggleSidebar: _toggleSidebar,
+    paste: _paste,
+    cut: () => _copy(cut: true),
+    remove: _remove,
+    selectAll: _selectAll,
+    find: _view.find,
+    nextHit: _nextHit,
+    findSelected: _findSelected,
+    goToPage: _goToPage,
+    actualSize: _actualSize,
+    zoomBy: _zoomBy,
+    paper: _paper,
+  );
 
   /// The keys that do something wherever the focus is, but for a text field,
   /// which has its own ([FieldKeys]). They are Ctrl on Windows and Linux and
@@ -1618,6 +1841,10 @@ class AppShellState extends State<AppShell> {
       AppKeys.command(LogicalKeyboardKey.slash, shift: true): _shortcuts,
       if (linuxKeys)
         const SingleActivator(LogicalKeyboardKey.f9): _toggleSidebar,
+      if (_fills) ...{
+        const SingleActivator(LogicalKeyboardKey.f11): _fullScreen,
+        if (!open) const SingleActivator(LogicalKeyboardKey.escape): _escape,
+      },
       if (mac)
         const SingleActivator(
           LogicalKeyboardKey.keyS,
