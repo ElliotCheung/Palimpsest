@@ -228,20 +228,24 @@ void main() {
     await tester.pumpAndSettle();
     await shot('4-changed');
 
-    // Moving: a click picks the paragraph up, whole.
-    await tester.tap(find.byKey(const ValueKey('tool-Tool.move')));
-    await tester.pumpAndSettle();
-    final moving = (await session.model(
-      0,
-    )).lines.firstWhere((l) => l.text.contains('nearest boundary'));
-    await tester.tapAt(
-      await onPage(
-        0,
-        (moving.quad.bounds.left + moving.quad.bounds.right) / 2,
-        (moving.quad.bounds.top + moving.quad.bounds.bottom) / 2,
-      ),
-    );
-    await tester.pumpAndSettle();
+    // Moving: a click on its edge picks the paragraph up, whole.
+    Future<void> pick(DocSession of, int page, String words) async {
+      final model = await of.model(page);
+      final line = model.lines.firstWhere((l) => l.text.contains(words));
+      final b = line.quad.bounds;
+      await tester.tapAt(
+        await onPage(
+              page,
+              PickedBlock.of(model, line).box.left,
+              (b.top + b.bottom) / 2,
+            ) -
+            const Offset(6, 0),
+        kind: PointerDeviceKind.mouse,
+      );
+      await tester.pumpAndSettle();
+    }
+
+    await pick(session, 0, 'nearest boundary');
     await shot('4b-a-paragraph-picked-up');
 
     // A picture put on the page waits to be dragged and sized.
@@ -369,15 +373,9 @@ void main() {
     await tester.pumpAndSettle();
 
     // Its block is sized: the text follows the hand.
-    await tester.tap(find.byKey(const ValueKey('tool-Tool.move')));
-    await tester.pumpAndSettle();
     book.goTo(1);
     await tester.pumpAndSettle();
-    await tester.tapAt(
-      await middleOf(1, 'The boats had names'),
-      kind: PointerDeviceKind.mouse,
-    );
-    await tester.pumpAndSettle();
+    await pick(book, 1, 'The boats had names');
     await shot('7c-a-block-with-its-handles');
     final block = (book.picked! as PickedBlock).para!.parts.single.box;
     final hand = await tester.startGesture(
