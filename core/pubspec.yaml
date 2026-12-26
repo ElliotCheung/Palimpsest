@@ -1,7 +1,7 @@
 name: palimpsest_core
 description: Palimpsest core, the binding to the PDF engine (palimpsest_native) and what it answers with.
 publish_to: none
-version: 0.2.2
+version: 0.2.3
 environment:
   sdk: '>=3.12.0 <4.0.0'
 dependencies:
