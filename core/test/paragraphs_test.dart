@@ -3,7 +3,6 @@
 // testdata/pages.pdf, the list testdata/list.pdf and the other samples,
 // through the same binding the app uses (see engine_test.dart for what it
 // needs).
-import 'dart:io';
 import 'dart:math';
 
 import 'package:palimpsest_core/palimpsest_core.dart';
@@ -16,21 +15,8 @@ import 'support.dart';
 typedef Found = ({int page, int line, PagePara para});
 
 void main() {
-  late PalimpsestNative native;
-  late Directory tmp;
-  final opened = <int>[];
-
-  setUpAll(() {
-    native = PalimpsestNative.load();
-    tmp = Directory.systemTemp.createTempSync('palimpsest-test');
-  });
-  tearDown(() {
-    for (final doc in opened) {
-      native.call('close', {'doc': doc});
-    }
-    opened.clear();
-  });
-  tearDownAll(() => tmp.deleteSync(recursive: true));
+  closeOpened();
+  removeFolder();
 
   int openFile(String path) {
     final info = DocInfo.fromJson(native.call('open', {'path': path}));

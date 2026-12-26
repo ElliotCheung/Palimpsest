@@ -235,21 +235,8 @@ class _Paper {
 }
 
 void main() {
-  late PalimpsestNative native;
-  late Directory tmp;
-  final opened = <int>[];
-
-  setUpAll(() {
-    native = PalimpsestNative.load();
-    tmp = Directory.systemTemp.createTempSync('palimpsest-test');
-  });
-  tearDown(() {
-    for (final doc in opened) {
-      native.call('close', {'doc': doc});
-    }
-    opened.clear();
-  });
-  tearDownAll(() => tmp.deleteSync(recursive: true));
+  closeOpened();
+  removeFolder();
 
   _Paper open(String path) {
     final info = DocInfo.fromJson(native.call('open', {'path': path}));

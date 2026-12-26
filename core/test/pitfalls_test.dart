@@ -11,21 +11,8 @@ import 'package:test/test.dart';
 import 'support.dart';
 
 void main() {
-  late PalimpsestNative native;
-  late Directory tmp;
-  final opened = <int>[];
-
-  setUpAll(() {
-    native = PalimpsestNative.load();
-    tmp = Directory.systemTemp.createTempSync('palimpsest-test');
-  });
-  tearDown(() {
-    for (final doc in opened) {
-      native.call('close', {'doc': doc});
-    }
-    opened.clear();
-  });
-  tearDownAll(() => tmp.deleteSync(recursive: true));
+  closeOpened();
+  removeFolder();
 
   DocInfo openFile(String path, {String? password}) {
     final info = DocInfo.fromJson(

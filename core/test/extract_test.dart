@@ -7,15 +7,7 @@ import 'package:test/test.dart';
 import 'support.dart';
 
 void main() {
-  late PalimpsestNative native;
-  final opened = <int>[];
-  setUpAll(() => native = PalimpsestNative.load());
-  tearDown(() {
-    for (final doc in opened) {
-      native.call('close', {'doc': doc});
-    }
-    opened.clear();
-  });
+  closeOpened();
 
   int open(String name) {
     final doc = native.call('open', {'path': data(name)})['doc'] as int;

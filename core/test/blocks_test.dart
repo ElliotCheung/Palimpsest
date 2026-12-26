@@ -9,19 +9,12 @@ import 'package:test/test.dart';
 import 'support.dart';
 
 void main() {
-  late PalimpsestNative native;
-  late Directory tmp;
+  removeFolder();
   var doc = 0;
 
   const fox =
       'One quick brown fox jumps over the lazy dog while seven wizards quietly '
       'fix the broken lamps of an old harbour town before the winter sets in.';
-
-  setUpAll(() {
-    native = PalimpsestNative.load();
-    tmp = Directory.systemTemp.createTempSync('palimpsest-blocks');
-  });
-  tearDownAll(() => tmp.deleteSync(recursive: true));
 
   Map<String, dynamic> ask(String op, Map<String, dynamic> args) =>
       native.call(op, {'doc': doc, ...args});

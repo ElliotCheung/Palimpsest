@@ -1,7 +1,27 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:palimpsest_core/palimpsest_core.dart';
 import 'package:path/path.dart' as p;
+import 'package:test/test.dart';
+
+/// The engine, through the same binding the app uses.
+final native = PalimpsestNative.load();
+
+/// The files a test opened, for [closeOpened] to close after it.
+final opened = <int>[];
+
+void closeOpened() => tearDown(() {
+  for (final doc in opened) {
+    native.call('close', {'doc': doc});
+  }
+  opened.clear();
+});
+
+/// A folder for what the tests of one file write; see [removeFolder].
+final tmp = Directory.systemTemp.createTempSync('palimpsest-test');
+
+void removeFolder() => tearDownAll(() => tmp.deleteSync(recursive: true));
 
 /// Where the made-up file [name] is.
 String data(String name) {
@@ -45,9 +65,7 @@ void writePage(
       '<< /Type /Annot /Subtype /Link /Rect [$x0 $y0 $x1 $y1] '
           '/A << /S /URI /URI (http://example.com) >> >>',
   ].join(' ');
-  final out = StringBuffer('%PDF-1.4\n');
-  final at = <int>[];
-  for (final (i, object) in [
+  _writeObjects(path, [
     '<< /Type /Catalog /Pages 2 0 R >>',
     '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
     '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 400 400] '
@@ -58,20 +76,7 @@ void writePage(
     '<< /Type /XObject /Subtype /Image /Width 1 /Height 1 '
         '/ColorSpace /DeviceGray /BitsPerComponent 8 /Length 1 >>\n'
         'stream\n@\nendstream',
-  ].indexed) {
-    at.add(out.length);
-    out.write('${i + 1} 0 obj\n$object\nendobj\n');
-  }
-  final table = out.length;
-  out.write('xref\n0 ${at.length + 1}\n0000000000 65535 f \n');
-  for (final place in at) {
-    out.write('${'$place'.padLeft(10, '0')} 00000 n \n');
-  }
-  out.write(
-    'trailer\n<< /Size ${at.length + 1} /Root 1 0 R >>\n'
-    'startxref\n$table\n%%EOF\n',
-  );
-  File(path).writeAsStringSync('$out', encoding: ascii);
+  ]);
 }
 
 /// Writes a file at [path] with one page of 400 by 400 points for each list
@@ -92,7 +97,7 @@ void writeContents(String path, List<String> contents) {
   final kids = [
     for (var i = 0; i < contents.length; i++) '${4 + 2 * i} 0 R',
   ].join(' ');
-  final objects = <String>[
+  _writeObjects(path, [
     '<< /Type /Catalog /Pages 2 0 R >>',
     '<< /Type /Pages /Kids [$kids] /Count ${contents.length} >>',
     '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',
@@ -101,7 +106,12 @@ void writeContents(String path, List<String> contents) {
           '/Resources << /Font << /F1 3 0 R >> >> /Contents ${5 + 2 * i} 0 R >>',
       '<< /Length ${content.length} >>\nstream\n$content\nendstream',
     ],
-  ];
+  ]);
+}
+
+/// Writes a PDF of [objects] at [path], numbered from 1; the first is the
+/// catalog.
+void _writeObjects(String path, List<String> objects) {
   final out = StringBuffer('%PDF-1.4\n');
   final at = <int>[];
   for (final (i, object) in objects.indexed) {

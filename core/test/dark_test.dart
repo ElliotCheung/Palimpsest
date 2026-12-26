@@ -10,10 +10,8 @@ import 'support.dart';
 const night = DarkPaper(paper: [38, 37, 34], ink: [224, 220, 210]);
 
 void main() {
-  late PalimpsestNative native;
   late int doc;
 
-  setUpAll(() => native = PalimpsestNative.load());
   setUp(
     () =>
         doc = native.call('open', {'path': data('pictures.pdf')})['doc'] as int,

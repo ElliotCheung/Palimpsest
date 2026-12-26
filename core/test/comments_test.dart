@@ -11,19 +11,12 @@ import 'package:test/test.dart';
 import 'support.dart';
 
 void main() {
-  late PalimpsestNative native;
   late Directory tmp;
-  final opened = <int>[];
 
-  setUpAll(() => native = PalimpsestNative.load());
   setUp(() => tmp = Directory.systemTemp.createTempSync('palimpsest-comments'));
-  tearDown(() {
-    for (final doc in opened) {
-      native.call('close', {'doc': doc});
-    }
-    opened.clear();
-    tmp.deleteSync(recursive: true);
-  });
+  // What is named last runs first: the files are closed when the folder goes.
+  tearDown(() => tmp.deleteSync(recursive: true));
+  closeOpened();
 
   int open(String path, {String? password}) {
     final info = DocInfo.fromJson(
