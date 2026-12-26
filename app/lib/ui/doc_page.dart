@@ -931,15 +931,7 @@ class _PickedPanel extends StatelessWidget {
             picked: picked,
             actions: actions,
           ),
-          PickedLine() => _LineEditor(
-            // A line that changed under it is a new line to edit.
-            key: ValueKey(
-              'line-${picked.page}-${picked.line.line}-${picked.line.text}',
-            ),
-            session: session,
-            picked: picked,
-            actions: actions,
-          ),
+          PickedLine() => _LinePanel(session: session, picked: picked),
           PickedSeveral() => _SeveralPanel(
             session: session,
             picked: picked,
@@ -1682,177 +1674,29 @@ void _typed(BuildContext context, Typing typed, bool kept) {
   }
 }
 
-/// How a changed line is fitted, in the person's words.
-const _fits = [
-  ('auto', 'Decide for me'),
-  ('keep', 'Keep where the line ends'),
-  ('shift', 'Let the line end move'),
-];
-
-/// The picked line's text, to change where it stands.
-class _LineEditor extends StatefulWidget {
+/// Text that cannot be changed, and why. A click in any other puts a caret
+/// there.
+class _LinePanel extends StatelessWidget {
   final DocSession session;
   final PickedLine picked;
-  final DocActions actions;
-  const _LineEditor({
-    super.key,
-    required this.session,
-    required this.picked,
-    required this.actions,
-  });
+  const _LinePanel({required this.session, required this.picked});
 
   @override
-  State<_LineEditor> createState() => _LineEditorState();
-}
-
-class _LineEditorState extends State<_LineEditor> {
-  late final _text = TextEditingController(text: widget.picked.line.text);
-  final _keys = FocusNode();
-  var _fit = 'auto';
-  bool _working = false;
-
-  @override
-  void initState() {
-    super.initState();
-    giveKeys(_keys);
-  }
-
-  @override
-  void dispose() {
-    _keys.dispose();
-    _text.dispose();
-    super.dispose();
-  }
-
-  bool get _changedText => _text.text != widget.picked.line.text;
-
-  Future<void> _apply() async {
-    if (!_changedText || _working) return;
-    final picked = widget.picked;
-    setState(() => _working = true);
-    final result = await attempt(
-      context,
-      () => widget.session.editLine(
-        picked.page,
-        picked.line.line,
-        _text.text,
-        fit: _fit,
+  Widget build(BuildContext context) => Row(
+    children: [
+      Expanded(
+        child: Notice(
+          tone: ChipTone.neutral,
+          title: const Text('This text cannot be changed'),
+          content: Text(
+            '${_reason(picked.line.why)} It can still be read, searched and copied.',
+          ),
+        ),
       ),
-    );
-    if (!mounted) return;
-    setState(() => _working = false);
-    if (result == null) return;
-    if (result.note case final note?) {
-      notify(context, 'Changed, with one thing to know', message: note);
-    } else {
-      showToast(
-        context,
-        'Changed text on page ${picked.page + 1}',
-        actionLabel: 'Undo',
-        onAction: widget.actions.undo,
-      );
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final line = widget.picked.line;
-    final about = [
-      'Page ${widget.picked.page + 1}',
-      if (line.font.isNotEmpty) line.font,
-      if (line.size > 0) '${_points(line.size)} pt',
-    ].join('  ·  ');
-    if (!line.editable) {
-      return Row(
-        children: [
-          Expanded(
-            child: Notice(
-              tone: ChipTone.neutral,
-              title: const Text('This text cannot be changed'),
-              content: Text(
-                '${_reason(line.why)} It can still be read, searched and copied.',
-              ),
-            ),
-          ),
-          const SizedBox(width: 12),
-          Button(
-            onPressed: () => widget.session.pick(null),
-            child: const Text('Let go'),
-          ),
-        ],
-      );
-    }
-    return CallbackShortcuts(
-      bindings: {
-        AppKeys.command(LogicalKeyboardKey.enter): _apply,
-        const SingleActivator(LogicalKeyboardKey.escape): () =>
-            widget.session.pick(null),
-      },
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Row(
-            children: [
-              Expanded(child: Text(about, style: context.caption)),
-              Text('How it is fitted', style: context.caption),
-              const SizedBox(width: 8),
-              ComboBox<String>(
-                key: const ValueKey('line-fit'),
-                value: _fit,
-                items: [
-                  for (final (value, label) in _fits)
-                    ComboBoxItem(value: value, child: Text(label)),
-                ],
-                onChanged: (v) => setState(() => _fit = v ?? 'auto'),
-              ),
-            ],
-          ),
-          const SizedBox(height: 8),
-          TextBox(
-            key: const ValueKey('line-text'),
-            controller: _text,
-            focusNode: _keys,
-            decoration: fieldBox(context),
-            foregroundDecoration: fieldEdge,
-            style: context.bodyLarge,
-            onChanged: (_) => setState(() {}),
-            onSubmitted: (_) => _apply(),
-          ),
-          const SizedBox(height: 10),
-          Row(
-            children: [
-              Expanded(
-                child: Text(
-                  'The line is changed where it stands; the rest of the page '
-                  'stays as it is.',
-                  style: context.caption.copyWith(color: context.text3),
-                ),
-              ),
-              HyperlinkButton(
-                key: const ValueKey('line-remove'),
-                onPressed: _working
-                    ? null
-                    : () => widget.actions.removePicked(widget.picked),
-                child: const Text('Remove the line'),
-              ),
-              const SizedBox(width: 8),
-              Button(
-                onPressed: () => widget.session.pick(null),
-                child: const Text('Leave it'),
-              ),
-              const SizedBox(width: 8),
-              FilledButton(
-                key: const ValueKey('line-apply'),
-                onPressed: _changedText && !_working ? _apply : null,
-                child: const Text('Change'),
-              ),
-            ],
-          ),
-        ],
-      ),
-    );
-  }
+      const SizedBox(width: 12),
+      Button(onPressed: () => session.pick(null), child: const Text('Let go')),
+    ],
+  );
 
   static String _reason(String? why) => switch (why) {
     'a drawn (Type 3) font' =>
