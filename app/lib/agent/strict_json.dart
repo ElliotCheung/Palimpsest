@@ -1,7 +1,7 @@
 import 'dart:convert';
 
 /// Rejects ambiguous (duplicate) keys, deep nesting and excessive input before
-/// the standard JSON decoder. From Imprint's agent boundary.
+/// the standard JSON decoder.
 dynamic decodeStrictJson(String source, {int maxBytes = 8 * 1024 * 1024}) {
   if (source.length > maxBytes || utf8.encode(source).length > maxBytes) {
     throw const FormatException('JSON exceeds the input size limit.');

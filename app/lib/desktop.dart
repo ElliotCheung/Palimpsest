@@ -3,9 +3,9 @@
 ///
 /// Flutter draws what is inside the window. What is round it belongs to the
 /// system, and each runner does its part of it over one channel:
-/// `windows/runner/flutter_window.cpp`, `linux/runner/window.cc` and
-/// `macos/Runner/MainFlutterWindow.swift`. A runner leaves out what its system
-/// has not, or has in another way, and nothing here depends on an answer.
+/// `windows/runner/desktop.cpp`, `linux/runner/window.cc` and
+/// `macos/Runner/Desktop.swift`. A runner leaves out what its system has not,
+/// or has in another way, and nothing here depends on an answer.
 library;
 
 import 'dart:async';
@@ -16,7 +16,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:path/path.dart' as p;
 
-import 'ui/theme.dart' show AppKeys, windowChannel;
+import 'ui/theme.dart' show AppKeys;
 
 /// Where a window stands, in the runner's own units. Linux gives no place: the
 /// desktop puts its windows where it likes.
@@ -243,7 +243,9 @@ class MenuEntry {
 /// This window's side of the channel to the runner.
 class Desktop {
   final WindowPlaces places;
-  static const channel = MethodChannel(windowChannel);
+
+  /// Each runner listens on it. PaperApp says there whether the look is dark.
+  static const channel = MethodChannel('palimpsest/window');
 
   Desktop({this.places = const WindowPlaces(null)}) {
     channel.setMethodCallHandler(_heard);

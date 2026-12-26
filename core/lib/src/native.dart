@@ -1,5 +1,5 @@
 /// FFI binding to palimpsest_native (native/src/api.cpp): the PDF engine, the
-/// Windows file dialogs and the local assistant connection. One JSON request
+/// system's file dialogs and the local assistant connection. One JSON request
 /// in, one JSON reply out; page pictures come back as raw pixels.
 library;
 
@@ -24,9 +24,9 @@ typedef _FreePixelsDart = void Function(Pointer<Uint8>);
 ///
 /// Codes: `not-pdf`, `locked`, `wrong-password`, `stale` (the page changed
 /// since it was read), `not-found`, `ambiguous`, `no-glyph`, `no-item`,
-/// `no-room` (the text finds no place on its pages), `no-page`,
-/// `no-document`, `write`, `bad-request`, `pdf` (MuPDF's own complaint) and
-/// `failed`.
+/// `no-room` (the text finds no place on its pages), `no-font`, `no-page`,
+/// `no-document`, `restricted` (the file's owner does not allow it), `write`,
+/// `bad-request`, `memory`, `pdf` (MuPDF's own complaint) and `failed`.
 class EngineError implements Exception {
   final String code, message;
   const EngineError(this.code, this.message);

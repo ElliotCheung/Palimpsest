@@ -13,8 +13,9 @@
 //   flutter test tool/draw_icon.dart
 //
 // It writes windows/runner/resources/app_icon.ico, the mark the sidebar
-// shows (images/mark.png), the setup's picture (../installer/mark.png) and,
-// for a look at each size, build/icon/icon_<size>.png.
+// shows (images/mark.png), the setup's picture (../installer/mark.png), the
+// icons of the Mac app (macos/Runner/Assets.xcassets) and, for a look at each
+// size, build/icon/icon_<size>.png.
 import 'dart:io';
 import 'dart:math' as math;
 import 'dart:typed_data';

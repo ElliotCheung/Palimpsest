@@ -151,4 +151,4 @@ use when, and how the apps speak. Build on it before building anything here.
 Still Palimpsest's own, until a second app needs them: the page sheet and its marks
 (`app/lib/ui/page_sheet.dart`), the unseen field that takes the keys for all sheets
 (`app/lib/ui/typing_field.dart`), the dialogs in `app/lib/ui/dialogs.dart` (built on
-`PaperDialog`), and the assistant pieces in `app/lib/ui/assistant.dart`, which began as Folio's.
+`PaperDialog`), and the assistant pieces in `app/lib/ui/assistant.dart`.

@@ -18,13 +18,14 @@ core/     palimpsest_core: Dart binding to the engine (FFI) and its models
 native/   palimpsest_native.dll: the engine, C++ on MuPDF     JSON in, JSON out
 ```
 
-- **Engine.** One C entry point, `palimpsest_call(op, json)`, answers JSON;
+- **Engine.** One C entry point, `palimpsest_call`, takes and answers JSON;
   `palimpsest_render` returns page pixels. Everything that touches the PDF is here,
   so the window, the tests and an assistant all go through the same code.
 - **MuPDF 1.28.7** does the parsing, drawing, encryption and saving. It comes
-  prebuilt from the PyMuPDF 2.3 wheel (`tool/fetch_mupdf.ps1`, pinned by
-  SHA-256), so nothing of MuPDF is compiled here. MuPDF is AGPL, and
-  so is Palimpsest (see "Licence" in the README).
+  prebuilt from the PyMuPDF 2.3 wheel (`tool/fetch_mupdf.ps1` and `.sh`,
+  pinned by SHA-256), so nothing of MuPDF is compiled here, except for Intel
+  Macs ("Two kinds of Mac"). MuPDF is AGPL, and so is Palimpsest (see
+  "Licence" in the README).
 - **Window.** One file per window. Each engine call runs off the UI thread.
 
 ## Reading
@@ -494,8 +495,8 @@ Two columns of prose, a list or a formula are none.
 
 ## Assistants (MCP)
 
-The design follows Folio and Imprint: the app is the server. `palimpsest.exe --mcp`
-is a small stdio helper that an MCP client starts; it relays each call over a
+The app is the server. `palimpsest.exe --mcp` is a small stdio helper that an
+MCP client starts; it relays each call over a
 local named pipe to the open window, which checks it again and acts. Nothing
 listens on the network. On Linux and macOS the helper is a program of its own
 beside the app (`palimpsest-mcp`, taking the same arguments), because there a
@@ -586,7 +587,7 @@ tools.
   but not edited.
 - Comments are highlights, underlines, strike-outs and notes: no text boxes or
   drawings are made here, and no answers to somebody's comment (they are shown).
-  A drag marks words on one page. Assistants neither see comments nor make them.
+  A drag marks words on one page.
 - No page reorder or merge, no OCR for scans (an assistant can
   read a scan from its picture).
 - No signing with a certificate: a signature is a picture on the page and

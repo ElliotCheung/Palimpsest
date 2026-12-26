@@ -127,8 +127,7 @@ class IsolateEngine implements Engine {
       );
 }
 
-/// The engine on the calling isolate, answered at once (tests, and the
-/// command line).
+/// The engine on the calling isolate, answered at once: for tests.
 class DirectEngine implements Engine {
   final PalimpsestNative native;
 

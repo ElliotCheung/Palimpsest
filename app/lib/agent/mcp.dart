@@ -19,8 +19,7 @@ const agentProtocolVersion = '2025-11-25';
 
 /// A minimal stdio MCP server: tools, read-only resources (with
 /// subscriptions) and prompts. It holds no state about the document: every call
-/// goes to the Palimpsest window, which owns every decision. Adapted from
-/// Imprint.
+/// goes to the Palimpsest window, which owns every decision.
 class AgentMcp {
   final AgentCall call;
 

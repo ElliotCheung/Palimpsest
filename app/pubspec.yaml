@@ -1,5 +1,5 @@
 name: palimpsest
-description: Palimpsest, a PDF viewer and editor for Windows that changes text where it stands and keeps the page as it was.
+description: Palimpsest, a PDF viewer and editor for Windows, Linux and macOS that changes text where it stands and keeps the page as it was.
 publish_to: none
 version: 0.2.2+2
 environment:

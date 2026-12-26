@@ -89,7 +89,7 @@ press on the page number at the end of a row shows where the figure stands. A wa
 that its words were not found on that page, so check that row first. Copy it, or save it as a CSV,
 Markdown or picture file. It is kept only while the file is open.
 
- It sees pages as pictures only while **Share pictures of pages** is on in
+It sees pages as pictures only while **Share pictures of pages** is on in
 **Settings › Assistants**; it can read the text either way. What an assistant reads may leave
 this computer through the company that runs it.
 

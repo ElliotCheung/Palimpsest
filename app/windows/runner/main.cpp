@@ -48,8 +48,8 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
   std::vector<std::string> command_line_arguments =
       GetCommandLineArguments();
 
-  // Flutter 3.47 draws a Windows app with Impeller unless it is told not to,
-  // and on Windows Impeller still starts and draws slower than Skia, the
+  // Flutter draws a Windows app with Impeller unless it is told not to, and
+  // on Windows Impeller still starts and draws slower than Skia, the
   // renderer before it (flutter/flutter#191860, #191353). So the window is
   // drawn with Skia. Started with `--impeller` it is drawn with Impeller,
   // to compare the two on one build; Dart never sees that argument.

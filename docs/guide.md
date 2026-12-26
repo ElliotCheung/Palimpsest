@@ -86,10 +86,10 @@
   its width, the ones before the last keep their height, and words move from
   one to the next as you type or size them. An arrow shows the way the text
   takes. The file remembers it, and you can part the blocks again.
-- **Links**: Ctrl+K puts a link on what you selected, or on the block or picture
-  you picked: to a web or e-mail address, to a page, or to a line you point
-  at. The same key changes a link or takes it off, and while you edit, Ctrl
-  and a click follows one.
+- **Links**: Ctrl+K puts a link on the words you selected, and **Link…** on the
+  block or picture you picked: to a web or e-mail address, to a page, or to a
+  line you point at. The same way you change a link or take it off, and while
+  you edit, Ctrl and a click follows one.
 - **Edit the rest**: remove a line or a paragraph; replace or remove a
   picture; fill a form, with Tab from one field to the next. Undo and redo for all of it.
 - **Save a picture**: a right click on a picture of a page, in any tool,

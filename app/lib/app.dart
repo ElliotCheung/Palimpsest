@@ -43,7 +43,7 @@ class _PalimpsestAppState extends State<PalimpsestApp> {
     builder: (context, _) {
       return PaperApp(
         title: 'Palimpsest',
-        channel: windowChannel,
+        channel: Desktop.channel.name,
         themeMode: switch (_settings.theme) {
           ThemeChoice.system => ThemeMode.system,
           ThemeChoice.light => ThemeMode.light,
