@@ -712,7 +712,11 @@ Donor* donorFor(Doc& doc, pdf_page* page, const FontInfo& font, const std::u32st
                     contains(lower, "cmbx") || (flags & (1 << 18));
   const bool italic = contains(lower, "italic") || contains(lower, "oblique") || contains(lower, "cmti") ||
                       (flags & 64);
-  const char* style = bold ? (italic ? "Bold Italic" : "Bold") : (italic ? "Italic" : "");
+  std::vector<std::string> styles;
+  if (italic)
+    for (const char* slant : {"Italic", "Oblique"}) styles.push_back(std::string(bold ? "Bold " : "") + slant);
+  else if (bold)
+    styles = {"Bold"};
   std::vector<std::string> families;
   if (mono)
     families = {"Courier New", "Liberation Mono", "DejaVu Sans Mono", "Consolas"};
@@ -726,7 +730,8 @@ Donor* donorFor(Doc& doc, pdf_page* page, const FontInfo& font, const std::u32st
         "WenQuanYi Zen Hei", "Arial Unicode MS", "Segoe UI Symbol", "DejaVu Sans"})
     families.push_back(cjk);
   for (const std::string& family : families) {
-    for (const FontFile* f : index.named(family + style)) candidates.push_back({f, false});
+    for (const std::string& style : styles)
+      for (const FontFile* f : index.named(family + style)) candidates.push_back({f, false});
     for (const FontFile* f : index.named(family)) candidates.push_back({f, false});
   }
 
@@ -753,8 +758,10 @@ Donor* donorFor(Doc& doc, pdf_page* page, const FontInfo& font, const std::u32st
   }
 
   // MuPDF's own base fonts, when the computer has nothing closer.
-  const char* base = mono ? (bold ? "Courier-Bold" : "Courier")
-                          : sans ? (bold ? "Helvetica-Bold" : "Helvetica")
+  const char* base = mono ? (bold ? (italic ? "Courier-BoldOblique" : "Courier-Bold")
+                                  : (italic ? "Courier-Oblique" : "Courier"))
+                          : sans ? (bold ? (italic ? "Helvetica-BoldOblique" : "Helvetica-Bold")
+                                         : (italic ? "Helvetica-Oblique" : "Helvetica"))
                                  : (bold ? (italic ? "Times-BoldItalic" : "Times-Bold")
                                          : (italic ? "Times-Italic" : "Times-Roman"));
   fz_font* builtin = nullptr;

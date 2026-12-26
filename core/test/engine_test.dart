@@ -130,6 +130,30 @@ void main() {
     );
   });
 
+  test('a letter the font lacks comes from one as slanted and as heavy', () {
+    for (final (font, heavy) in [
+      ('Courier-Oblique', false),
+      ('Courier-BoldOblique', true),
+      ('Helvetica-Oblique', false),
+      ('Helvetica-BoldOblique', true),
+      ('Times-BoldItalic', true),
+    ]) {
+      final path = p.join(tmp.path, '$font.pdf');
+      writePage(path, [(50, 300, 'The angle is small here')], font: font);
+      final info = open(path);
+      final r = native.call('replace', {
+        'doc': info.doc,
+        'page': 0,
+        'find': 'angle',
+        'replace': 'angle ω',
+      });
+      final used = '${(r['font'] as Json)['name']}';
+      printOnFailure('$font: $used');
+      expect(used, matches(RegExp('Italic|Oblique')));
+      expect(used.contains('Bold'), heavy);
+    }
+  });
+
   test('says when the words are not there, or are there twice', () {
     final info = open('writer.pdf');
     expect(

@@ -39,11 +39,13 @@ String data(String name) {
 /// No brackets that are round. A letter after `_` is an index, one after `^`
 /// an exponent. [picture]: a grey one, by its left and lower edge, how wide
 /// it is and how high. [links]: by their left, lower, right and upper edges.
+/// [font]: one of the fourteen that every reader has.
 void writePage(
   String path,
   List<(int, int, String)> lines, {
   (int, int, int, int)? picture,
   List<(int, int, int, int)> links = const [],
+  String font = 'Helvetica',
 }) {
   String shown(String text) => [
     for (final part in RegExp(r'([_^]?)([^_^]+)').allMatches(text))
@@ -72,7 +74,7 @@ void writePage(
         '/Resources << /Font << /F1 5 0 R >> /XObject << /Im1 6 0 R >> >> '
         '/Contents 4 0 R /Annots [$annots] >>',
     '<< /Length ${content.length} >>\nstream\n$content\nendstream',
-    '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',
+    '<< /Type /Font /Subtype /Type1 /BaseFont /$font >>',
     '<< /Type /XObject /Subtype /Image /Width 1 /Height 1 '
         '/ColorSpace /DeviceGray /BitsPerComponent 8 /Length 1 >>\n'
         'stream\n@\nendstream',
