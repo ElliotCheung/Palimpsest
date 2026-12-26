@@ -15,6 +15,11 @@ import 'side_places.dart';
 import 'theme.dart';
 import 'widgets/side_tabs.dart';
 
+/// Whether the sidebar and the menus list what an assistant took out of the
+/// file: only once there is something, or while the place for it is open.
+bool listsExtracted(DocSession session, ViewState view) =>
+    session.findings.isNotEmpty || view.view == SideView.extracted;
+
 /// What the sidebar lists of the open file: its pages, its own table of
 /// contents, the places the person bookmarked, the comments on it, or what was
 /// changed and what an assistant suggests.
@@ -56,9 +61,7 @@ class SidePane extends StatelessWidget {
                   AppIcons.history,
                   waiting == 0 ? 'Changes' : 'Changes ($waiting)',
                 ),
-                // Only once an assistant took something out for the person.
-                if (session.findings.isNotEmpty ||
-                    view.view == SideView.extracted)
+                if (listsExtracted(session, view))
                   (SideView.extracted, AppIcons.table, 'Extracted'),
               ],
               waiting: {

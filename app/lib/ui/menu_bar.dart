@@ -14,6 +14,7 @@ import '../session.dart';
 import '../view_state.dart';
 import 'doc_page.dart' show DocActions, afterMenu;
 import 'keys.dart';
+import 'side_panes.dart' show listsExtracted;
 
 /// Where the guide is, for the Help menu.
 const guideAddress =
@@ -290,12 +291,14 @@ List<MenuEntry> macMenus(MacMenuState now, MacMenuActions act) {
         keys: 'Control Ctrl S',
         when: front,
       ),
-      for (final (side, name) in const [
+      for (final (side, name) in [
         (SideView.pages, 'Pages'),
         (SideView.contents, 'Contents'),
         (SideView.bookmarks, 'Bookmarks'),
         (SideView.comments, 'Comments'),
         (SideView.changes, 'Changes'),
+        if (session != null && listsExtracted(session, view))
+          (SideView.extracted, 'Extracted'),
       ])
         item(
           'side-${side.name}',

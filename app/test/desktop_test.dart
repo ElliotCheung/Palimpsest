@@ -11,6 +11,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:palimpsest/app_settings.dart';
 import 'package:palimpsest/desktop.dart';
+import 'package:palimpsest/findings.dart';
 import 'package:palimpsest/host.dart';
 import 'package:palimpsest/main.dart' show launchFile;
 import 'package:palimpsest/session.dart';
@@ -414,6 +415,14 @@ void main() {
       expect(around.menu['sidebar']!['title'], 'Hide Sidebar');
       await around.says('menu', 'sidebar');
       expect(around.menu['sidebar']!['title'], 'Show Sidebar');
+      // What an assistant took out is listed once there is something.
+      expect(around.menu.containsKey('side-extracted'), isFalse);
+      session.addFinding(
+        Finding(id: 'f1', by: 'Claude Code', title: 'Notes', text: 'One'),
+      );
+      await tester.pumpAndSettle();
+      await around.says('menu', 'side-extracted');
+      expect(around.menu['side-extracted']!['checked'], isTrue);
       await around.says('menu', 'close');
       expect(shell.session, isNull);
       expect(around.menu.containsKey('close'), isFalse);
