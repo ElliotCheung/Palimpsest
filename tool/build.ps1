@@ -55,8 +55,8 @@ if ($SkipApp) {
 Push-Location (Join-Path $root 'app')
 try {
     Invoke-Step 'pub get (app)' { & $Flutter pub get }
-    Invoke-Step 'Format check (app; run dart format lib test)' {
-        & $Dart format --output=none --set-exit-if-changed lib test test_screens tool
+    Invoke-Step 'Format check (app; run dart format lib bin test test_screens tool)' {
+        & $Dart format --output=none --set-exit-if-changed lib bin test test_screens tool
     }
     Invoke-Step 'flutter analyze (app)' { & $Flutter analyze --fatal-infos }
     if (!$SkipTests) { Invoke-Step 'App tests' { & $Flutter test } }

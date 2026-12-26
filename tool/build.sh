@@ -54,11 +54,16 @@ step() { printf '\n== %s\n' "$1"; }
 # The engine, with MuPDF's library beside it, where the tests and the app
 # look for it.
 mupdf="$root/third_party/mupdf"
-mupdf_lib="$(find "$mupdf/lib" -maxdepth 1 \( -name 'libmupdf.so.*' -o -name 'libmupdf.dylib' \) 2>/dev/null | head -1)"
+# Nothing, and no error, where it was not fetched yet.
+find_mupdf() {
+  [ ! -d "$mupdf/lib" ] ||
+    find "$mupdf/lib" -maxdepth 1 \( -name 'libmupdf.so.*' -o -name 'libmupdf.dylib' \) | head -1
+}
+mupdf_lib="$(find_mupdf)"
 if [ -z "$mupdf_lib" ] || [ ! -f "$mupdf/include/mupdf/fitz.h" ]; then
   step 'Fetch MuPDF'
   "$root/tool/fetch_mupdf.sh"
-  mupdf_lib="$(find "$mupdf/lib" -maxdepth 1 \( -name 'libmupdf.so.*' -o -name 'libmupdf.dylib' \) | head -1)"
+  mupdf_lib="$(find_mupdf)"
 fi
 step 'Engine'
 cmake -S "$root/native" -B "$root/build/native" -DCMAKE_BUILD_TYPE=Release \
