@@ -526,6 +526,9 @@ struct Body {
   std::vector<Column> columns;
   std::vector<Thing> things;
   std::vector<std::pair<int, int>> where;  // of each line: its column and its row there, or -1
+  std::pair<int, int> placeOf(int line) const {
+    return where.empty() ? std::pair<int, int>{-1, -1} : where[static_cast<size_t>(line)];
+  }
 };
 
 bool across(float a0, float a1, float b0, float b1) { return std::min(a1, b1) - std::max(a0, b0) > 1.0f; }
@@ -1603,7 +1606,7 @@ Reading readingOfTwo(Doc& doc, int page, int line, int otherPage, int otherLine,
   // the first ends in.
   auto columnOf = [&](int li, float* left) {
     const Body& body = bodies.at(out.page(li));
-    const int c = body.where.empty() ? -1 : body.where[static_cast<size_t>(out.number(li))].first;
+    const int c = body.placeOf(out.number(li)).first;
     if (c < 0) return false;
     *left = body.columns[static_cast<size_t>(c)].left + out.sheet(li).dx;
     return true;
@@ -1680,7 +1683,7 @@ bool neighbourOf(Doc& doc, int page, int line, bool after, int* otherPage, int* 
         throw Error("locked", "Something stands beside this text, as in a table, a formula or a list, so the two stay apart.");
   };
   const Body& body = bodies.at(part.page);
-  const std::pair<int, int> at = body.where.empty() ? std::pair<int, int>{-1, -1} : body.where[static_cast<size_t>(li)];
+  const std::pair<int, int> at = body.placeOf(li);
   if (at.first >= 0) {
     const Body::Column& column = body.columns[static_cast<size_t>(at.first)];
     plain(m, column.rows[static_cast<size_t>(at.second)]);
@@ -1765,7 +1768,7 @@ std::vector<std::pair<float, float>> columnsIn(Bodies& bodies, const Reading& re
     }
     const int li = para.lines[static_cast<size_t>(part.from)];
     const Body& body = bodies.at(reading.page(li));
-    const int c = body.where.empty() ? -1 : body.where[static_cast<size_t>(reading.number(li))].first;
+    const int c = body.placeOf(reading.number(li)).first;
     if (c < 0) {
       out.push_back({0.0f, 0.0f});
       continue;
@@ -2260,7 +2263,7 @@ struct Flow::State {
   // The note that a sign is the mark of, when that is known.
   bool noteBy(const Anew::Name& sign, Cited* out) const {
     const Body& body = bodies.at(sign.page);
-    const int c = body.where.empty() ? -1 : body.where[static_cast<size_t>(sign.line)].first;
+    const int c = body.placeOf(sign.line).first;
     if (c < 0 || !body.columns[static_cast<size_t>(c)].feet.known) return false;
     const std::vector<Note>& notes = body.columns[static_cast<size_t>(c)].feet.notes;
     for (size_t n = 0; n < notes.size(); n++)
@@ -2274,7 +2277,7 @@ struct Flow::State {
   // clear which note is whose.
   bool doubtful(const Anew::Name& sign) const {
     const Body& body = bodies.at(sign.page);
-    const int c = body.where.empty() ? -1 : body.where[static_cast<size_t>(sign.line)].first;
+    const int c = body.placeOf(sign.line).first;
     if (c < 0 || !body.columns[static_cast<size_t>(c)].notes || body.columns[static_cast<size_t>(c)].feet.known) return false;
     for (const Raised& one : raisedIn(*body.m, sign.line))
       if (one.atom == sign.atom) return !one.power;
